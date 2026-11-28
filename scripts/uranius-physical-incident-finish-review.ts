@@ -9,15 +9,16 @@ import {applyMultiGroupFinish} from '../src/race-engine/simulation/applyMultiGro
 import {validateSimulationState} from '../src/race-engine/validation/validateSimulationState'
 import {carryoverDigest} from './uranius-multistage-carryover-review.mjs'
 import {captureAutomaticOverlappingFinishPrefix} from './uranius-automatic-overlapping-incident-review'
-import {multiRiderIncidentTick} from './uranius-multi-rider-incident-motion-review'
+import {startMultiRiderIncident,type multiRiderIncidentTick} from './uranius-multi-rider-incident-motion-review'
 import type {EnergyMultipliers} from './uranius-resource-energy-review'
 import {reviewCourseWindGroupTick} from '../src/race-engine/simulation/reviewCourseWindGroupTick'
 import {calculateWeatherPerformanceEffects} from '../src/race-engine/simulation/weatherPerformanceEffects'
 import {applyOptionalPreparedWeatherEnergy,type PreparedWeather} from './uranius-prepared-physical-weather-review'
 type Episode=Parameters<typeof multiRiderIncidentTick>[1][number]
 type FinalEpisode=Omit<Episode,'phase'>&{phase:Episode['phase']|'finished'}
+type ExactWindMode=boolean|'incident-pursuit'
 const req=(x:unknown,m:string)=>{if(!x)throw Error('043AD: '+m)}
-export function physicalFinishTick(state:SimulationState,episodes:readonly FinalEpisode[],targetId:string,multipliers?:EnergyMultipliers,capabilityAdjustments?:Readonly<Record<string,number>>,terrainCapability=false,weather?:PreparedWeather,exactCourseWind=false){
+export function physicalFinishTick(state:SimulationState,episodes:readonly FinalEpisode[],targetId:string,multipliers?:EnergyMultipliers,capabilityAdjustments?:Readonly<Record<string,number>>,terrainCapability=false,weather?:PreparedWeather,exactCourseWind:ExactWindMode=false){
  req(!state.completed&&state.input.orders.length===0,'active no-command state required')
  const segmented=weather?.weather.courseBearingSegments!==undefined
  const base=calculateMultiGroupMovement(state,capabilityAdjustments,terrainCapability,!exactCourseWind&&!!weather&&!weather.neutral),dt=base.tickSeconds/3600
@@ -27,15 +28,41 @@ export function physicalFinishTick(state:SimulationState,episodes:readonly Final
  const ids=active.flatMap(e=>[e.groupId,...(e.helperGroupId?[e.helperGroupId]:[])])
  req(new Set(ids).size===ids.length&&active.every(e=>e.targetId===targetId)&&base.proposals.every(p=>p.groupId===targetId||ids.includes(p.groupId))&&ids.every(id=>base.proposals.some(p=>p.groupId===id)),'untracked group')
  const limit=state.stageDistanceKm
- // First opt-in runtime slice: ordinary incident-free continuation only.
- // Pursuit/contact constraints and post-stage workload consumers are not yet admitted.
+ const incidentWind=exactCourseWind==='incident-pursuit'
+ if(incidentWind&&!target)req(state.groups[targetId]?.distanceKm===limit,'missing finished target evidence')
+ const exactWeather=incidentWind&&weather?calculateWeatherPerformanceEffects(weather.weather):undefined
+ if(incidentWind)req(active.every(e=>Number.isSafeInteger(e.repairUntil)&&e.repairUntil>=0&&
+  (e.repairUntil-state.raceSecond)%base.tickSeconds===0&&
+  state.riders[e.affected]?.stageStatus==='racing'&&state.riders[e.affected]?.currentGroupId===e.groupId&&
+  (!e.helperGroupId||(e.helper&&state.riders[e.helper]?.stageStatus==='racing'&&
+   state.riders[e.helper]?.currentGroupId===e.helperGroupId))),
+  'invalid exact incident episode or fractional repair deadline')
  if(exactCourseWind)req(segmented&&weather&&weather.weather.source==='synthetic_review_fixture'&&
   state.weatherPerformanceEffectsEnabled===true&&JSON.stringify(state.input.weather)===JSON.stringify(weather.weather)&&
-  weather.effects.fatigueGainMultiplier===1&&multipliers&&active.length===0&&
+  weather.effects.fatigueGainMultiplier===1&&multipliers&&(incidentWind||active.length===0)&&
+  (!incidentWind||(weather.weather.condition==='clear'&&weather.weather.precipitationMm===0&&exactWeather&&
+   Object.values(exactWeather.temperatureContribution).every(value=>value===1)))&&
   !state.groupShelterEnergyEnabled&&!state.experimentalAbsoluteSpeedEffortEnabled,
-  'exact course wind requires incident-free synthetic wind-only workload')
+  'exact course wind requires supported synthetic wind-only workload and explicit incident opt-in')
+ const localFactor=(km:number)=>calculateWeatherPerformanceEffects(weather!.weather,km).speedMultiplier
+ const exactSpeed=(p:typeof base.proposals[number])=>{
+  const episode=active.find(e=>e.groupId===p.groupId||e.helperGroupId===p.groupId)
+  if(!episode)return {neutralSpeedKmh:p.appliedSpeedKmh}
+  const repair=state.raceSecond<episode.repairUntil
+  const ownPace=terrainCapability||!target||localFactor(p.previousDistanceKm)!==localFactor(target.previousDistanceKm)
+  if(p.groupId===episode.helperGroupId)return {
+   neutralSpeedKmh:repair?(ownPace?p.appliedSpeedKmh:target!.appliedSpeedKmh)*.25:0,
+   contactTargetId:repair?target?.groupId:undefined,
+  }
+  if(repair)return {neutralSpeedKmh:0}
+  return {
+   neutralSpeedKmh:!target?p.appliedSpeedKmh:ownPace?p.appliedSpeedKmh+8*p.terrainMultiplier:
+    Math.max(p.appliedSpeedKmh,target.appliedSpeedKmh+8),
+   contactTargetId:episode.helperGroupId??target?.groupId,
+  }
+ }
  const exact=exactCourseWind?reviewCourseWindGroupTick(weather!.weather,limit,base.tickSeconds,state.raceSecond,
-  base.proposals.map(p=>({groupId:p.groupId,startKm:p.previousDistanceKm,neutralSpeedKmh:p.appliedSpeedKmh,
+  base.proposals.map(p=>({groupId:p.groupId,startKm:p.previousDistanceKm,...exactSpeed(p),
    maximumSpeedKmh:state.input.settings.maximumSpeedKmh,riders:p.riderIds.map(riderId=>{
     const r=state.riders[riderId]
     return {riderId,supplyMultiplier:multipliers![riderId],workload:{currentEnergy:r.energy,
@@ -99,10 +126,11 @@ export function physicalFinishTick(state:SimulationState,episodes:readonly Final
   const ep={...e}
   if(ep.phase==='joined'||ep.phase==='finished'||state.raceSecond<ep.repairUntil)return ep
   ep.phase='chase'
-  if(ep.helperGroupId&&next.groups[ep.helperGroupId].distanceKm<limit&&Math.abs(next.groups[ep.groupId].distanceKm-next.groups[ep.helperGroupId].distanceKm)<1e-8){
+  const witnessedTarget=exact?.groups.find(g=>g.groupId===ep.groupId)?.contactTargetId
+  if(ep.helperGroupId&&(!incidentWind||witnessedTarget===ep.helperGroupId)&&next.groups[ep.helperGroupId].distanceKm<limit&&Math.abs(next.groups[ep.groupId].distanceKm-next.groups[ep.helperGroupId].distanceKm)<1e-8){
    merge(ep.helperGroupId,ep.groupId);ep.helperGroupId=null;pickups.push(ep.affected)
   }
-  if(!ep.helperGroupId&&next.groups[targetId].active&&next.groups[targetId].distanceKm<limit&&Math.abs(next.groups[ep.groupId].distanceKm-next.groups[targetId].distanceKm)<1e-8){
+  if(!ep.helperGroupId&&(!incidentWind||witnessedTarget===targetId)&&next.groups[targetId].active&&next.groups[targetId].distanceKm<limit&&Math.abs(next.groups[ep.groupId].distanceKm-next.groups[targetId].distanceKm)<1e-8){
    merge(ep.groupId,targetId);ep.phase='joined';rejoins.push(ep.affected)
   }
   return ep
@@ -119,7 +147,7 @@ export function physicalFinishTick(state:SimulationState,episodes:readonly Final
  validateSimulationState(next)
  return {state:next,episodes:updated,pickups,rejoins,movement,energy:energy.applications,results:applied?.newResults??[],crossings:detection.candidates,...(exact?{exactCourseWind:exact}:{}),official:false,hostedWriteAllowed:false}
 }
-export function finishPhysicalIncidentStage(initial:SimulationState,initialEpisodes:readonly Episode[],targetId:string,maximumTicks=1440,multipliers?:EnergyMultipliers,capabilityAdjustments?:Readonly<Record<string,number>>,terrainCapability=false,weather?:PreparedWeather,exactCourseWind=false){
+export function finishPhysicalIncidentStage(initial:SimulationState,initialEpisodes:readonly Episode[],targetId:string,maximumTicks=1440,multipliers?:EnergyMultipliers,capabilityAdjustments?:Readonly<Record<string,number>>,terrainCapability=false,weather?:PreparedWeather,exactCourseWind:ExactWindMode=false){
  req(!initial.completed&&Number.isSafeInteger(maximumTicks)&&maximumTicks>0&&maximumTicks<=1440,'invalid continuation scope')
  req(Object.values(initial.riders).every(r=>r.stageStatus==='racing'||r.stageStatus==='dnf'),'pre-finish prefix required')
  let state=initial,episodes:readonly FinalEpisode[]=initialEpisodes
@@ -136,6 +164,15 @@ export function finishPhysicalIncidentStage(initial:SimulationState,initialEpiso
  }
  const classification=[...results,...withdrawn.map(r=>({riderId:r.riderId,teamId:r.teamId,status:'dnf',rank:null,elapsedSeconds:null,gapSeconds:null}))]
  return {version:'043AD_physical_finish_review_v1',state,episodes,ticks,classification,classificationSha256:carryoverDigest(classification),physicalClassificationComputed:true,official:false,hostedWriteAllowed:false,accountingAllowed:false,authoritativeSourceVerified:false,finalClassificationVerified:false}
+}
+// The controlled card uses the accepted incident admission and consequences.
+// Historical candidate selection and post-stage accounting stay separate.
+export function reviewControlledExactWindIncident(initial:SimulationState,rows:Parameters<typeof startMultiRiderIncident>[1],
+ multipliers:EnergyMultipliers,weather:PreparedWeather,terrainCapability=false){
+ req(rows.every(row=>row.statusImpact==='finished'),'controlled mechanical repair only')
+ const incident=startMultiRiderIncident(initial,rows)
+ return finishPhysicalIncidentStage(incident.state,incident.episodes,incident.targetId,1440,
+  multipliers,undefined,terrainCapability,weather,'incident-pursuit')
 }
 export function reviewAutomaticPhysicalFinish(args:any){
  const prefix=captureAutomaticOverlappingFinishPrefix(args),p=prefix.finishPrefix!
