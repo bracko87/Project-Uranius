@@ -9,6 +9,8 @@ const req=(x:unknown,m:string)=>{if(!x)throw Error('043AE: '+m)}
 const num=(v:unknown,min:number,max:number)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max
 const round=(x:number)=>Number(x.toFixed(9))
 export function reviewSportingClassification({finish,policy,incidents,expectedPolicySha256,expectedIncidentsSha256}:{finish:Finish,policy:Policy,incidents:Incident[],expectedPolicySha256:string,expectedIncidentsSha256:string}){
+ req(!finish.ticks.some(t=>t.energy.some(a=>'exactCourseWindWorkload' in a)),
+  'exact course wind workload is not supported by post-stage accounting')
  req(policy.provenance==='synthetic_review_fixture'&&carryoverDigest(policy)===expectedPolicySha256&&carryoverDigest(incidents)===expectedIncidentsSha256,'frozen explicit policy and incidents required')
  req(num(policy.groupGapSeconds,0.001,10)&&num(policy.timeLimitPercent,0,100)&&num(policy.sprintZoneKm,0,5)&&typeof policy.flatFinish==='boolean','invalid policy')
  req(finish.state.completed&&finish.official===false&&carryoverDigest(finish.classification)===finish.classificationSha256,'verified physical result required')
