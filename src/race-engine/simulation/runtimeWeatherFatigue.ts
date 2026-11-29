@@ -90,6 +90,20 @@ export function calculateRuntimeWeatherFatigue(
   input:
     RuntimeWeatherFatigueInput,
 ): RuntimeWeatherFatigueResult {
+  return calculateExposure(input, false)
+}
+
+/** Exact physical review can stop exposure at a fractional finish time. */
+export function calculateWeatherFatigueForExposure(
+  input: RuntimeWeatherFatigueInput,
+): RuntimeWeatherFatigueResult {
+  return calculateExposure(input, true)
+}
+
+function calculateExposure(
+  input: RuntimeWeatherFatigueInput,
+  allowFractionalSeconds: boolean,
+): RuntimeWeatherFatigueResult {
   assertFiniteRange(
     input.currentRuntimeFatigue,
     0,
@@ -98,13 +112,13 @@ export function calculateRuntimeWeatherFatigue(
   )
 
   if (
-    !Number.isInteger(
-      input.tickSeconds,
-    ) ||
+    !(allowFractionalSeconds ? Number.isFinite(input.tickSeconds) : Number.isInteger(input.tickSeconds)) ||
     input.tickSeconds <= 0
   ) {
     throw new Error(
-      'calculateRuntimeWeatherFatigue: tickSeconds must be a positive integer.',
+      allowFractionalSeconds
+        ? 'calculateWeatherFatigueForExposure: exposure seconds must be finite and positive.'
+        : 'calculateRuntimeWeatherFatigue: tickSeconds must be a positive integer.',
     )
   }
 
