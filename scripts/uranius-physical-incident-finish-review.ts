@@ -13,10 +13,11 @@ import {startMultiRiderIncident,type multiRiderIncidentTick} from './uranius-mul
 import type {EnergyMultipliers} from './uranius-resource-energy-review'
 import {reviewCourseWindGroupTick} from '../src/race-engine/simulation/reviewCourseWindGroupTick'
 import {calculateWeatherPerformanceEffects} from '../src/race-engine/simulation/weatherPerformanceEffects'
+import {calculateWeatherFatigueForExposure} from '../src/race-engine/simulation/runtimeWeatherFatigue'
 import {applyOptionalPreparedWeatherEnergy,type PreparedWeather} from './uranius-prepared-physical-weather-review'
 type Episode=Parameters<typeof multiRiderIncidentTick>[1][number]
 type FinalEpisode=Omit<Episode,'phase'>&{phase:Episode['phase']|'finished'}
-type ExactWindMode=boolean|'incident-pursuit'
+type ExactWindMode=boolean|'incident-pursuit'|'mountain-weather'
 const req=(x:unknown,m:string)=>{if(!x)throw Error('043AD: '+m)}
 export function physicalFinishTick(state:SimulationState,episodes:readonly FinalEpisode[],targetId:string,multipliers?:EnergyMultipliers,capabilityAdjustments?:Readonly<Record<string,number>>,terrainCapability=false,weather?:PreparedWeather,exactCourseWind:ExactWindMode=false){
  req(!state.completed&&state.input.orders.length===0,'active no-command state required')
@@ -28,9 +29,21 @@ export function physicalFinishTick(state:SimulationState,episodes:readonly Final
  const ids=active.flatMap(e=>[e.groupId,...(e.helperGroupId?[e.helperGroupId]:[])])
  req(new Set(ids).size===ids.length&&active.every(e=>e.targetId===targetId)&&base.proposals.every(p=>p.groupId===targetId||ids.includes(p.groupId))&&ids.every(id=>base.proposals.some(p=>p.groupId===id)),'untracked group')
  const limit=state.stageDistanceKm
- const incidentWind=exactCourseWind==='incident-pursuit'
+ const mountainWeather=exactCourseWind==='mountain-weather'
+ const incidentWind=exactCourseWind==='incident-pursuit'||mountainWeather
  if(incidentWind&&!target)req(state.groups[targetId]?.distanceKm===limit,'missing finished target evidence')
  const exactWeather=incidentWind&&weather?calculateWeatherPerformanceEffects(weather.weather):undefined
+ if(mountainWeather){
+  const snapshot=weather?.weather
+  req(terrainCapability&&state.input.stageFormat==='road_race'&&snapshot&&exactWeather&&snapshot.authority==='stage_weather_snapshot'&&
+   ['clear','drizzle','rain','heavy_rain'].includes(snapshot.condition??'')&&
+   snapshot.averageTemperatureC!==null&&Number.isFinite(snapshot.averageTemperatureC)&&snapshot.averageTemperatureC>=-10&&snapshot.averageTemperatureC<=45&&
+   snapshot.precipitationMm!==null&&Number.isFinite(snapshot.precipitationMm)&&snapshot.precipitationMm>=0&&snapshot.precipitationMm<=100&&
+   exactWeather.windContribution.fatigueGainMultiplier===1,
+   'exact mountain weather requires bounded synthetic terrain and stage-wide fatigue')
+  req(Object.values(state.riders).every(r=>r.stageStatus==='racing'||r.stageStatus==='finished'),
+   'exact mountain weather does not support withdrawal states')
+ }
  if(incidentWind)req(active.every(e=>Number.isSafeInteger(e.repairUntil)&&e.repairUntil>=0&&
   (e.repairUntil-state.raceSecond)%base.tickSeconds===0&&
   state.riders[e.affected]?.stageStatus==='racing'&&state.riders[e.affected]?.currentGroupId===e.groupId&&
@@ -39,8 +52,8 @@ export function physicalFinishTick(state:SimulationState,episodes:readonly Final
   'invalid exact incident episode or fractional repair deadline')
  if(exactCourseWind)req(segmented&&weather&&weather.weather.source==='synthetic_review_fixture'&&
   state.weatherPerformanceEffectsEnabled===true&&JSON.stringify(state.input.weather)===JSON.stringify(weather.weather)&&
-  weather.effects.fatigueGainMultiplier===1&&multipliers&&(incidentWind||active.length===0)&&
-  (!incidentWind||(weather.weather.condition==='clear'&&weather.weather.precipitationMm===0&&exactWeather&&
+  (mountainWeather||weather.effects.fatigueGainMultiplier===1)&&multipliers&&(incidentWind||active.length===0)&&
+  (mountainWeather||!incidentWind||(weather.weather.condition==='clear'&&weather.weather.precipitationMm===0&&exactWeather&&
    Object.values(exactWeather.temperatureContribution).every(value=>value===1)))&&
   !state.groupShelterEnergyEnabled&&!state.experimentalAbsoluteSpeedEffortEnabled,
   'exact course wind requires supported synthetic wind-only workload and explicit incident opt-in')
@@ -103,13 +116,26 @@ export function physicalFinishTick(state:SimulationState,episodes:readonly Final
  const energy=exact?(()=>{
   const riders={...moved.riders}
   const applications=baselineEnergy.applications.map(a=>{
-   const workload=exact.groups.find(g=>g.groupId===a.groupId)!.riders.find(r=>r.riderId===a.riderId)!
-   riders[a.riderId]={...riders[a.riderId],energy:workload.nextEnergy}
+   const group=exact.groups.find(g=>g.groupId===a.groupId)!
+   const workload=group.riders.find(r=>r.riderId===a.riderId)!
+   const rider=riders[a.riderId]
+   // Wind has no fatigue contribution. Temperature and rain apply for the
+   // whole exposure, including stationary repairs, and stop at the line.
+   const fatigue=mountainWeather&&group.movement.finished&&exactWeather!.fatigueGainMultiplier>1
+    ?calculateWeatherFatigueForExposure({currentRuntimeFatigue:rider.runtimeFatigue??0,
+     tickSeconds:workload.elapsedSeconds,
+     fatigueGainMultiplier:exactWeather!.fatigueGainMultiplier,
+     resistance:rider.attributes.resistance,recovery:rider.attributes.recovery})
+    :mountainWeather?a.runtimeFatigueResult:undefined
+   riders[a.riderId]={...rider,energy:workload.nextEnergy,...(fatigue?{runtimeFatigue:fatigue.nextRuntimeFatigue}:{})}
    // Single-speed gross metadata is not a segmented workload witness.
    // Carry the exact per-slice receipt separately; consumers must use it.
    return {...a,nextEnergy:workload.nextEnergy,energyCost:workload.energyCost,
     result:{...a.result,nextEnergy:workload.nextEnergy,energyCost:workload.energyCost},
-    exactCourseWindWorkload:workload}
+    exactCourseWindWorkload:workload,...(fatigue?{
+     previousRuntimeFatigue:fatigue.previousRuntimeFatigue,nextRuntimeFatigue:fatigue.nextRuntimeFatigue,
+     runtimeFatigueGain:fatigue.fatigueGain,runtimeFatigueResult:fatigue,
+    }:{})}
   })
   return {state:{...moved,riders},applications}
  })():applyOptionalPreparedWeatherEnergy(baselineEnergy,multipliers,weather)
@@ -173,6 +199,13 @@ export function reviewControlledExactWindIncident(initial:SimulationState,rows:P
  const incident=startMultiRiderIncident(initial,rows)
  return finishPhysicalIncidentStage(incident.state,incident.episodes,incident.targetId,1440,
   multipliers,undefined,terrainCapability,weather,'incident-pursuit')
+}
+export function reviewExactMountainWeatherStage(initial:SimulationState,rows:Parameters<typeof startMultiRiderIncident>[1],
+ multipliers:EnergyMultipliers,weather:PreparedWeather){
+ req(rows.every(row=>row.statusImpact==='finished'),'controlled mechanical repair only')
+ const incident=rows.length?startMultiRiderIncident(initial,rows):{state:initial,episodes:[],targetId:'peloton_main'}
+ return finishPhysicalIncidentStage(incident.state,incident.episodes,incident.targetId,1440,
+  multipliers,undefined,true,weather,'mountain-weather')
 }
 export function reviewAutomaticPhysicalFinish(args:any){
  const prefix=captureAutomaticOverlappingFinishPrefix(args),p=prefix.finishPrefix!

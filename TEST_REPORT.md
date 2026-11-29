@@ -742,3 +742,7 @@ Current deployment status comes from `009_DEPLOYMENT_STATUS.json`, while `009_cl
 ## 043BD controlled exact-wind incident and pursuit review
 
 The isolated review branch ran 50/50 local acceptance groups across the new exact-wind incident runner and 12 regression suites. The full 20 km synthetic stage conserved chronological rider workload and verified physical contact, helper pickup, independent fractional trailing finish and deterministic classification. Local bundle and translation checks passed. Repository TypeScript exited 2 on both base and review with 2,509 identical normalized diagnostics. Details, limitations and Windows CMD commands are in database/reconstruction/worker/043BD_INCIDENT_PURSUIT_IMPLEMENTATION_REVIEW.md. Owner-verified acceptance remains 276/276.
+
+## 043BD.5 exact mountain and severe weather review
+
+Local acceptance passed all 24 offline suites and 94 groups, including 4 new mountain and severe weather groups and 90 existing regression groups. The 80 km hot-rain fixture tested fractional weather fatigue, stationary repair, pursuit and independent trailing finish. The application build passed. TypeScript exited 2 on both clean baseline and review with 2,509 diagnostics and zero normalized differences. The CRLF-aware Git diff check passed. See database/reconstruction/worker/043BD_MOUNTAIN_SEVERE_WEATHER_IMPLEMENTATION_REVIEW.md for scope and Windows CMD reproduction. The owner-verified total remains 280/280.
