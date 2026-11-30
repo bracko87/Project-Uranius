@@ -105,8 +105,10 @@ export function reviewCrosswindSeparationStage(evidence:CrosswindStageEvidence,e
  while(!state.completed){
   req(ticks.length<1440,'crosswind race horizon exceeded')
   const targets:Record<string,string>={},groups={...state.groups},pursuits:Record<string,string>={}
+  const trackedPhysicalGroupIds:string[]=[]
   for(const group of Object.values(state.groups).filter(g=>g.active).sort((a,b)=>a.groupId.localeCompare(b.groupId))){
    if(group.groupType!=='dropped'&&group.groupType!=='chase')continue
+   trackedPhysicalGroupIds.push(group.groupId)
    const local=currentLocalCrosswind(timeline.intervals[timeline.indexAt(state.raceSecond)].weather,group.distanceKm)
    const target=local<=policy.pursuitWindKmh?Object.values(state.groups).filter(g=>g.active&&g.groupId!==group.groupId&&
     g.groupType!=='dropped'&&g.groupType!=='chase'&&g.distanceKm>group.distanceKm&&g.distanceKm<input.distanceKm)
@@ -118,7 +120,8 @@ export function reviewCrosswindSeparationStage(evidence:CrosswindStageEvidence,e
   }
   req(Object.keys(targets).length<=16,'unsupported crosswind pursuit network exceeds bound')
   const movingState={...state,groups,livePursuits:pursuits}
-  const tick=physicalFinishTick(movingState,[],'peloton_main',supply,undefined,true,weather,'mountain-weather',timeline,targets)
+  const tick=physicalFinishTick(movingState,[],'peloton_main',supply,undefined,true,weather,'mountain-weather',timeline,
+   Object.keys(targets).length?targets:undefined,trackedPhysicalGroupIds.length?trackedPhysicalGroupIds:undefined)
   const before=state
   state=tick.state
   for(const sourceGroupId of Object.keys(targets).sort()){
@@ -175,7 +178,7 @@ export function reviewCrosswindSeparationStage(evidence:CrosswindStageEvidence,e
      experimentalTerrainGradientPercent:getStageTerrainSample(state.input,group.distanceKm).gradientPercent,
      minimumSpeedKmh:state.input.settings.minimumSpeedKmh,maximumSpeedKmh:state.input.settings.maximumSpeedKmh})
     const deficit=pace.baseSpeedKmh-cohort.baseSpeedKmh
-    if(deficit<policy.minimumPaceDeficitKmh)continue
+    if(deficit<=0||deficit<policy.minimumPaceDeficitKmh)continue
     req(Object.values(state.groups).filter(g=>g.active).length<policy.maximumActiveGroups,
      'crosswind review group limit reached; refusing further topology')
     const newGroupId='crosswind_drop_'+String(nextGroupNumber++).padStart(4,'0')

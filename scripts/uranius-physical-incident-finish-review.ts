@@ -23,8 +23,16 @@ type Episode=Parameters<typeof multiRiderIncidentTick>[1][number]
 type FinalEpisode=Omit<Episode,'phase'>&{phase:Episode['phase']|'finished'}
 type ExactWindMode=boolean|'incident-pursuit'|'mountain-weather'
 const req=(x:unknown,m:string)=>{if(!x)throw Error('043AD: '+m)}
-export function physicalFinishTick(state:SimulationState,episodes:readonly FinalEpisode[],targetId:string,multipliers?:EnergyMultipliers,capabilityAdjustments?:Readonly<Record<string,number>>,terrainCapability=false,weather?:PreparedWeather,exactCourseWind:ExactWindMode=false,timeline?:DynamicRaceWeather,physicalContactTargets?:Readonly<Record<string,string>>){
+export function physicalFinishTick(state:SimulationState,episodes:readonly FinalEpisode[],targetId:string,multipliers?:EnergyMultipliers,capabilityAdjustments?:Readonly<Record<string,number>>,terrainCapability=false,weather?:PreparedWeather,exactCourseWind:ExactWindMode=false,timeline?:DynamicRaceWeather,physicalContactTargets?:Readonly<Record<string,string>>,trackedPhysicalGroupIds?:readonly string[]){
  req(!state.completed&&state.input.orders.length===0,'active no-command state required')
+ if(physicalContactTargets!==undefined)req(physicalContactTargets!==null&&Object.keys(physicalContactTargets).length>0&&
+  Object.keys(physicalContactTargets).length<=16&&exactCourseWind==='mountain-weather'&&timeline instanceof DynamicRaceWeather,
+  'physical contact targets require nonempty targets and explicit matched exact-weather opt-in')
+ if(trackedPhysicalGroupIds!==undefined)req(exactCourseWind==='mountain-weather'&&timeline instanceof DynamicRaceWeather&&
+  trackedPhysicalGroupIds.length>0&&trackedPhysicalGroupIds.length<=16&&new Set(trackedPhysicalGroupIds).size===trackedPhysicalGroupIds.length&&
+  trackedPhysicalGroupIds.every(id=>state.groups[id]?.active&&['dropped','chase'].includes(state.groups[id].groupType)),
+  'tracked physical groups require a bounded exact-weather opt-in and active experimental groups')
+ const explicitlyTrackedPhysicalGroups=new Set([...(trackedPhysicalGroupIds??[]),...Object.keys(physicalContactTargets??{})])
  const segmented=weather?.weather.courseBearingSegments!==undefined
  const base=calculateMultiGroupMovement(state,capabilityAdjustments,terrainCapability,!exactCourseWind&&!!weather&&!weather.neutral),dt=base.tickSeconds/3600
  const target=base.proposals.find(p=>p.groupId===targetId)
@@ -32,8 +40,8 @@ export function physicalFinishTick(state:SimulationState,episodes:readonly Final
  const active=episodes.filter(e=>e.phase!=='joined'&&e.phase!=='finished')
  const ids=active.flatMap(e=>[e.groupId,...(e.helperGroupId?[e.helperGroupId]:[])])
  req(new Set(ids).size===ids.length&&active.every(e=>e.targetId===targetId)&&
-  (physicalContactTargets?base.proposals.every(p=>Object.hasOwn(state.groups,p.groupId)):
-   base.proposals.every(p=>p.groupId===targetId||ids.includes(p.groupId)))&&ids.every(id=>base.proposals.some(p=>p.groupId===id)),
+  base.proposals.every(p=>p.groupId===targetId||ids.includes(p.groupId)||explicitlyTrackedPhysicalGroups.has(p.groupId))&&
+  ids.every(id=>base.proposals.some(p=>p.groupId===id)),
   'untracked group')
  const limit=state.stageDistanceKm
  if(physicalContactTargets){

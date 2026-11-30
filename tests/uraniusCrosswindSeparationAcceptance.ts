@@ -47,6 +47,11 @@ const calm=fixture(3,5,0,90,undefined,3)
 const head=fixture(3,5,40,0,undefined,3)
 const tail=fixture(3,5,40,180,undefined,3)
 for(const evidence of [calm.evidence,head.evidence,tail.evidence])noSplit(evidence)
+const noPositiveDeficit=fixture(2,40,30,90,undefined,2)
+noPositiveDeficit.evidence.input={...noPositiveDeficit.evidence.input,settings:{...noPositiveDeficit.evidence.input.settings,minimumSpeedKmh:40,maximumSpeedKmh:40}}
+noPositiveDeficit.policy.minimumCapabilityGap=1;noPositiveDeficit.policy.minimumPaceDeficitKmh=0
+noPositiveDeficit.evidence.policy=noPositiveDeficit.policy
+noSplit(noPositiveDeficit.evidence)
 assert.equal(calculateDirectionalWindEffects(calm.evidence.openingWeather).crosswindKmh,0)
 assert.equal(calculateDirectionalWindEffects(head.evidence.openingWeather).crosswindKmh,0)
 assert.equal(calculateDirectionalWindEffects(tail.evidence.openingWeather).crosswindKmh,0)
@@ -117,6 +122,7 @@ console.log('PASS complete physical separation, tick-end common position, subseq
 
 // 3. Weakening wind enters the existing physical chase rule; contact can merge only before the line.
 const chase=fixture(400,40,30,90,120,400,true)
+chase.evidence.input={...chase.evidence.input,profilePoints:[{kilometre:0,elevationMetres:100},{kilometre:10,elevationMetres:100},{kilometre:30,elevationMetres:1100},{kilometre:400,elevationMetres:1100}],riders:chase.evidence.input.riders.map((r,i)=>({...r,attributes:{...r.attributes,climbing:i<6?100:20}}))}
 chase.policy.minimumCapabilityGap=1;chase.policy.minimumPaceDeficitKmh=0;chase.policy.requiredExposureSeconds=90
 chase.evidence.policy=chase.policy
 const chaseRace=run(chase.evidence)
@@ -124,12 +130,34 @@ const chases=chaseRace.events.filter(x=>x.kind==='crosswind_physical_rejoin')
 assert.ok(chaseRace.events.some(x=>x.kind==='crosswind_separation'))
 assert.ok(chaseRace.ticks.some(t=>t.movement.proposals.some(p=>p.groupType==='chase'&&(p.chaseEffortResult?.chaseBonusPercent??0)>0)),
  'weakened wind should activate the existing energy-limited physical chase rule')
-assert.ok(chases.every(e=>e.contactDistanceKm<chase.evidence.input.distanceKm))
+assert.equal(chases.length,1,'the full synthetic race should naturally rejoin once after the wind weakens')
+const rejoin=chases[0] as Extract<typeof chaseRace.events[number],{kind:'crosswind_physical_rejoin'}>
+const contactTickIndex=chaseRace.ticks.findIndex(t=>t.exactCourseWind?.groups.some(g=>g.groupId===rejoin.sourceGroupId&&
+ g.contactTargetId===rejoin.targetGroupId&&g.movement.contact!==null))
+assert.ok(contactTickIndex>0,'rejoin must be witnessed inside a simulated tick')
+const pursuitContactTick=chaseRace.ticks[contactTickIndex],priorState=chaseRace.ticks[contactTickIndex-1].state
+const pursuitContactWitness=pursuitContactTick.exactCourseWind!.groups.find(g=>g.groupId===rejoin.sourceGroupId)!.movement.contact!
+const sourceBefore=priorState.groups[rejoin.sourceGroupId],targetBefore=priorState.groups[rejoin.targetGroupId]
+assert.ok(sourceBefore.active&&targetBefore.active)
+assert.equal(sourceBefore.riderIds.length,6);assert.equal(targetBefore.riderIds.length,6)
+assert.ok(Math.abs(rejoin.raceSecond-(priorState.raceSecond+pursuitContactWitness.seconds))<1e-8,'event time must equal physical contact time')
+assert.ok(Math.abs(rejoin.contactSecond-pursuitContactWitness.seconds)<1e-8)
+assert.ok(Math.abs(rejoin.contactDistanceKm-pursuitContactWitness.distanceKm)<1e-8)
+assert.ok(rejoin.contactDistanceKm<chase.evidence.input.distanceKm)
+assert.equal(pursuitContactTick.state.groups[rejoin.sourceGroupId].active,false)
+assert.deepEqual(pursuitContactTick.state.groups[rejoin.sourceGroupId].riderIds,[])
+assert.equal(pursuitContactTick.state.groups[rejoin.targetGroupId].riderIds.length,12)
+assert.deepEqual(pursuitContactTick.state.groups[rejoin.targetGroupId].riderIds.slice().sort(),[...sourceBefore.riderIds,...targetBefore.riderIds].sort())
+const contactEnergy=pursuitContactTick.energy.reduce((sum,a)=>sum+a.energyCost,0)
+const beforeEnergy=Object.values(priorState.riders).reduce((sum,r)=>sum+r.energy,0)
+const afterEnergy=Object.values(pursuitContactTick.state.riders).reduce((sum,r)=>sum+r.energy,0)
+assert.ok(Math.abs(beforeEnergy-afterEnergy-contactEnergy)<1e-7,'contact tick energy equals canonical once-only rider debits')
 assert.ok(chaseRace.ticks.some(t=>Object.values(t.state.riders).some(r=>r.energy<=20)),'fixture should exercise a low-reserve rider')
 assert.equal(chaseRace.classification.length,12)
 assert.ok(chaseRace.classification.every(r=>Number.isFinite(r.elapsedSeconds)))
-assert.ok(new Set(chaseRace.classification.map(r=>r.elapsedSeconds)).size>1,'split groups must retain their actual trailing finishes')
-assert.ok(chases.every(e=>e.contactDistanceKm<chase.evidence.input.distanceKm),'no merge can be recorded at or after the finish')
+assert.equal(new Set(chaseRace.classification.map(r=>r.elapsedSeconds)).size,1,'all riders finish together after the physical rejoin')
+assert.equal(chaseRace.ticks.at(-1)!.state.groups[rejoin.targetGroupId].riderIds.length,12)
+console.log(`PASS natural full-race rejoin at ${rejoin.raceSecond.toFixed(3)}s / ${rejoin.contactDistanceKm.toFixed(6)}km; 12 riders merged; contact-tick energy debit ${contactEnergy.toFixed(6)}`)
 const contact=fixture(20,5,0,0,120,20),baseState=createInitialState(contact.evidence.input)
 const weather=contact.evidence.openingWeather
 const prepared=resolvePreparedPhysicalWeather(contact.evidence.input,{weatherCondition:'clear',precipitationMm:0,
@@ -152,9 +180,15 @@ assert.equal(contactTick.state.groups[chaseGroup.groupId].active,false)
 assert.equal(contactTick.state.groups.peloton_main.riderIds.length,12)
 const finishedTargetState={...contactState,groups:{...contactState.groups,
  peloton_main:{...targetGroup,distanceKm:20,createdAtKm:20},[chaseGroup.groupId]:{...chaseGroup,distanceKm:19.999}}}
+assert.throws(()=>physicalFinishTick(contactState,[],'peloton_main',contact.evidence.supply,undefined,true,prepared),/untracked group/)
+assert.throws(()=>physicalFinishTick(contactState,[],'peloton_main',contact.evidence.supply,undefined,true,prepared,'mountain-weather',timeline,{}),/nonempty targets and explicit matched exact-weather opt-in/)
+assert.throws(()=>physicalFinishTick(contactState,[],'peloton_main',contact.evidence.supply,undefined,true,prepared,false,undefined,
+ {[chaseGroup.groupId]:'peloton_main'}),/nonempty targets and explicit matched exact-weather opt-in/)
+assert.throws(()=>physicalFinishTick(contactState,[],'peloton_main',contact.evidence.supply,undefined,true,prepared,'mountain-weather',undefined,
+ {[chaseGroup.groupId]:'peloton_main'}),/nonempty targets and explicit matched exact-weather opt-in/)
 assert.throws(()=>physicalFinishTick(finishedTargetState,[],'peloton_main',contact.evidence.supply,undefined,true,prepared,
  'mountain-weather',timeline,{[chaseGroup.groupId]:'peloton_main'}),/invalid bounded physical contact targets/)
-console.log('PASS weakened-wind pursuit, physically witnessed contact when available, low reserve and trailing classification')
+console.log('PASS weakened-wind pursuit, terrain-enabled natural contact, membership, energy and complete classification')
 
 // 4. Deterministic evidence replay, tamper refusal, topology bounds and downstream authority.
 assert.equal(verifyCrosswindSeparationReceipt(chase.evidence,carryoverDigest(chase.evidence),chaseRace),true)

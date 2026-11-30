@@ -4,7 +4,7 @@
 
 - Isolated branch: `review/043bf-crosswind-separation`.
 - Base: `origin/main` at `4ecd1c381431b8f69555707bc72812da1b0c80ce`.
-- Owner-verified native baseline: 292/292 groups. This implementation does not change that count.
+- The implementation's original four groups were owner-verified, bringing the owner baseline to 296/296 before these refinements. The new refinement checks are locally verified but have not been included in a later owner-native count.
 - Offline synthetic code only. No hosted database, production service, official race authority, merge to main, deployment, or production game was accessed or changed.
 - No calibrated archived crosswind separation rule was found in the examined source. All new thresholds are explicitly labeled synthetic review parameters and are included in frozen evidence hashes; they are not represented as recovered sporting rules.
 
@@ -14,7 +14,11 @@ Added `scripts/uranius-crosswind-separation-review.ts`, an opt-in deterministic 
 
 At the tick-end event boundary, the selected riders form a real dropped group at the parent group's actual position. No initial gap is fabricated; further separation follows later simulated speeds. Canonical movement and energy are applied once before the topology change. Events record measured slices, exposure, capabilities, pace deficit, membership transition and energy witness. Complete replay receipts bind input, timeline and policy hashes and fail on tampering. The runner bounds the stage to 200 riders and active topology to 32 groups and refuses unsupported weather/preparation, equipment, orders or roster states. Output remains explicitly non-authoritative and disallows accounting and hosted writes.
 
-When local crosswind falls below the pursuit threshold, the runner uses existing chase state/effort mechanics. The physical finish review helper gained an optional bounded contact-target input. It merges only if the exact course-wind movement result contains a contact witness for that target and both groups remain active before the finish; finished targets and unsupported targets are rejected. Existing callers that omit this option retain the existing behavior and result shape.
+When local crosswind falls below the pursuit threshold, the runner uses existing chase state/effort mechanics. The physical finish review helper gained optional bounded contact-target and tracked-crosswind-group inputs. Supplying contact targets requires a nonempty map, the explicit `mountain-weather` exact mode and a matched dynamic weather timeline; even `{}` is rejected. Tracking non-incident dropped/chase groups also requires a bounded exact-weather opt-in, and IDs must refer to active experimental groups. This keeps them from bypassing the legacy incident group-tracking checks. A merge occurs only if the exact course-wind movement result contains a contact witness for that target and both groups remain active before the finish. Existing callers that omit the options retain the existing behavior and result shape.
+
+The runner also refuses separation unless the computed pace deficit is strictly positive, even when `minimumPaceDeficitKmh` is configured as zero. The zero-deficit acceptance fixture pins min and max speed together while retaining exposure and capability eligibility and verifies that it does not split.
+
+The revised complete-race fixture uses the unchanged physical engine coefficients: a 400 km synthetic race with a 30 km/h crosswind through 120 seconds, followed by calm wind, and a 5% climb between km 10 and km 30. The vulnerable cohort has lower initial flat capability but higher climbing attributes, while the target peloton has the reciprocal profile. Existing energy-limited pursuit activates after the wind weakens; actual course movement records contact at **980.152 seconds / 11.700088 km**, and the 12 riders merge. The test independently matches the event timestamp and distance to the engine contact witness and verifies that the contact-tick total energy debit (**1.348956**) equals the total rider energy decrease for that tick.
 
 ## Changed files
 
@@ -28,7 +32,7 @@ When local crosswind falls below the pursuit threshold, the runner uses existing
 
 | Verification | Result |
 |---|---|
-| Focused 043BF acceptance | 4/4 groups passed |
+| Focused 043BF acceptance, including refinements | 4/4 groups passed; natural rejoin and negative guard cases included |
 | Existing physical/weather/race regression matrix | 118/118 groups across 30 suites passed |
 | Related native Node regression tests | 30/30 passed |
 | Application build and translation validation | `npm.cmd run build`, exit 0 |
@@ -41,7 +45,7 @@ The TypeScript result is unchanged baseline parity, not a clean compile. The det
 
 - The policy is synthetic and uncalibrated. A parameter sensitivity test is evidence about this bounded review policy only, not sporting equivalence.
 - Group membership changes at tick end. The runner does not claim an exact intra-tick split point.
-- The full weakened-wind race activated existing chase effort and produced a trailing finish, but did not naturally rejoin. A distinct analytic state verified exact trajectory contact and merge behavior. A naturally successful full-race catch remains unverified.
+- The successful full-race catch depends on a deliberately synthetic terrain/attribute contrast and bounded, uncalibrated crosswind policy. It demonstrates the mechanics end to end, not calibrated sporting equivalence or typical real-world rejoin frequency.
 - Only clear synthetic road stages with complete supply, no orders and no equipment are admitted. Repair coexistence, severe weather, wet-road effects, road width/echelons/shelter, geography-based weather cells, automatic incident selection, and post-stage workload changes are outside this runner and must fail closed or remain unsupported.
 - Exposure uses each group's movement trajectory samples; it does not model within-group spatial position or rider-specific wind shelter. Existing calibrated capability and movement primitives are reused, but the new separation coefficients are not calibrated.
 - This runner and contact integration are experimental and are not wired to the official race engine, authority, result persistence or hosted services.
