@@ -10,7 +10,7 @@ export interface WindGroupInput {
  readonly neutralSpeedKmh:number
  readonly maximumSpeedKmh:number
  readonly contactTargetId?:string
- readonly riders:readonly {riderId:string;workload:RiderWorkload;supplyMultiplier:number}[]
+ readonly riders:readonly {riderId:string;workload:RiderWorkload;supplyMultiplier:number;shelterBySnapshotId?:Readonly<Record<string,number>>}[]
 }
 type Movement=Omit<ReturnType<typeof integrateCourseWindTick>,'slices'>&{
  slices:WeatherAwareWindTickSlice[]
@@ -98,7 +98,7 @@ export function reviewCourseWindGroupTick(
   const riders=g.riders.slice().sort((a,b)=>a.riderId.localeCompare(b.riderId)).map(r=>{
    if(!r.riderId||riderIds.has(r.riderId))throw Error('duplicate wind rider')
    riderIds.add(r.riderId)
-   return {riderId:r.riderId,...calculateCourseWindEnergy(r.workload,movement.slices,r.supplyMultiplier)}
+   return {riderId:r.riderId,...calculateCourseWindEnergy(r.workload,movement.slices,r.supplyMultiplier,r.shelterBySnapshotId,weather)}
   })
   return {groupId:g.groupId,movement,riders,finishTimeSeconds:movement.finished?raceSecond+movement.elapsedSeconds:null,
    ...(movement.contact?{contactTargetId:g.contactTargetId}:{})}

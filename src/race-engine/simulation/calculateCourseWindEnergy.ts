@@ -1,10 +1,13 @@
 // 043BD offline workload primitive. Uses canonical one-second gross cost
 // scaled by exact slice duration; no intermediate energy cap or rounding.
 import {calculateRiderEnergyCost,type RiderEnergyCostInput} from './energyCost'
-import type {WindTickSlice} from './integrateCourseWindTick'
+import type {WeatherAwareWindTickSlice,WindTickSlice} from './integrateCourseWindTick'
+import type {StageWeatherInput} from '../domain/StageInput'
 type RiderInput=Omit<RiderEnergyCostInput,'speedKmh'|'tickSeconds'>
 export function calculateCourseWindEnergy(
  rider:RiderInput,slices:readonly WindTickSlice[],supplyMultiplier:number,
+ shelterBySnapshotId?:Readonly<Record<string,number>>,
+ courseWeather?:StageWeatherInput,
 ){
  if(!Number.isFinite(supplyMultiplier)||supplyMultiplier<.9||supplyMultiplier>1)
   throw Error('invalid wind energy supply multiplier')
@@ -17,10 +20,19 @@ export function calculateCourseWindEnergy(
    (i>0&&s.fromKm!==slices[i-1].toKm)||
    Math.abs(s.toKm-s.fromKm-s.speedKmh*s.seconds/3600)>1e-9)
    throw Error('invalid wind workload slice')
+  const weatherWitness=(s as WeatherAwareWindTickSlice).weather
+  const snapshotId=weatherWitness?.snapshotId
+  const bearingIndex=courseWeather?.courseBearingSegments?.findIndex(segment=>s.fromKm>=segment.fromKm&&s.fromKm<segment.toKm)??-1
+  const compositeKey=snapshotId===undefined?undefined:`${snapshotId}#${bearingIndex}`
+  const scheduleKey=compositeKey&&Object.hasOwn(shelterBySnapshotId??{},compositeKey)?compositeKey:snapshotId
+  const shelterMultiplier=shelterBySnapshotId===undefined?1:scheduleKey&&Object.hasOwn(shelterBySnapshotId,scheduleKey)
+   ?shelterBySnapshotId[scheduleKey]:NaN
+  if(!Number.isFinite(shelterMultiplier)||shelterMultiplier<.9||shelterMultiplier>1)
+   throw Error('missing or invalid exact-slice echelon shelter multiplier')
   const canonical=calculateRiderEnergyCost({...rider,speedKmh:s.speedKmh,tickSeconds:1})
   const grossCost=canonical.grossEnergyCost*s.seconds
   return {...s,grossCost,efficiencyMultiplier:canonical.efficiencyMultiplier,
-   uncappedCost:grossCost*canonical.efficiencyMultiplier*s.energyMultiplier*supplyMultiplier}
+   uncappedCost:grossCost*canonical.efficiencyMultiplier*s.energyMultiplier*supplyMultiplier*shelterMultiplier}
  })
  const uncappedCost=rows.reduce((n,s)=>n+s.uncappedCost,0)
  const nextEnergy=Math.max(0,rider.currentEnergy-uncappedCost)
