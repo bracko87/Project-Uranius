@@ -34,20 +34,36 @@ export function physicalFinishTick(state:SimulationState,episodes:readonly Final
   'tracked physical groups require a bounded exact-weather opt-in and active experimental groups')
  if(echelonShelterByRider!==undefined){
   const courseSegments=weather?.weather.courseBearingSegments
-  const maximumSchedules=(timeline instanceof DynamicRaceWeather?timeline.intervals.length:0)*(courseSegments?.length??0)
+  const tickEnd=state.raceSecond+state.input.settings.tickSeconds
+  const snapshotIndexes=timeline instanceof DynamicRaceWeather?
+   [timeline.indexAt(state.raceSecond),...timeline.intervals.map((interval,index)=>({interval,index}))
+    .filter(({interval})=>interval.fromSecond>state.raceSecond&&interval.fromSecond<tickEnd).map(({index})=>index)]:[]
+  const expectedSchedules=new Map<string,Set<string>>()
+  let duplicateScheduleRider=false
+  if(courseSegments&&timeline instanceof DynamicRaceWeather&&!episodes.length){
+   for(const group of Object.values(state.groups).filter(group=>group.active)){
+    const members=group.riderIds.filter(id=>state.riders[id]?.stageStatus==='racing')
+    const maximumReach=group.distanceKm+state.input.settings.maximumSpeedKmh*1.07*state.input.settings.tickSeconds/3600
+    const applicableSegments=courseSegments.map((segment,index)=>({segment,index}))
+     .filter(({segment})=>segment.toKm>group.distanceKm&&segment.fromKm<=maximumReach).map(({index})=>index)
+    for(const id of members){
+     if(expectedSchedules.has(id)){duplicateScheduleRider=true;continue}
+     expectedSchedules.set(id,new Set(snapshotIndexes.flatMap(snapshotIndex=>applicableSegments
+      .map(segmentIndex=>`${timeline!.intervals[snapshotIndex].id}#${segmentIndex}`))))
+    }
+   }
+  }
   req(exactCourseWind==='mountain-weather'&&timeline instanceof DynamicRaceWeather&&
    weather?.weather.source==='synthetic_review_fixture'&&Array.isArray(courseSegments)&&courseSegments.length>0&&
-   !state.groupShelterEnergyEnabled&&Object.keys(echelonShelterByRider).length>0&&Object.keys(echelonShelterByRider).length<=200&&
+   !state.groupShelterEnergyEnabled&&episodes.length===0&&!duplicateScheduleRider&&expectedSchedules.size>0&&expectedSchedules.size<=200&&
+   Object.keys(echelonShelterByRider).length===expectedSchedules.size&&
    Object.entries(echelonShelterByRider).every(([id,bySnapshot])=>{
-    if(state.riders[id]?.stageStatus!=='racing'||!bySnapshot||typeof bySnapshot!=='object'||Array.isArray(bySnapshot))return false
+    if(!expectedSchedules.has(id)||!bySnapshot||typeof bySnapshot!=='object'||Array.isArray(bySnapshot))return false
     const entries=Object.entries(bySnapshot)
-    return entries.length>0&&entries.length<=maximumSchedules&&entries.every(([key,multiplier])=>{
-     const delimiter=key.lastIndexOf('#'),snapshotId=key.slice(0,delimiter),segmentText=key.slice(delimiter+1),segmentIndex=Number(segmentText)
-     return delimiter>0&&/^\d+$/.test(segmentText)&&timeline.intervals.some(interval=>interval.id===snapshotId)&&Number.isSafeInteger(segmentIndex)&&
-      segmentIndex>=0&&segmentIndex<courseSegments.length&&Number.isFinite(multiplier)&&multiplier>=.9&&multiplier<=1
-    })
+    return entries.length>0&&entries.length===expectedSchedules.get(id)!.size&&
+     entries.every(([key,multiplier])=>expectedSchedules.get(id)!.has(key)&&Number.isFinite(multiplier)&&multiplier>=.9&&multiplier<=1)
    }),
-   'individual echelon shelter requires bounded exact-slice energy opt-in without legacy group shelter')
+   'individual echelon shelter requires complete exact-slice schedules for every active rider without legacy group shelter')
  }
  const explicitlyTrackedPhysicalGroups=new Set([...(trackedPhysicalGroupIds??[]),...Object.keys(physicalContactTargets??{})])
  const segmented=weather?.weather.courseBearingSegments!==undefined

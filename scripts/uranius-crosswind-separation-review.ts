@@ -49,8 +49,9 @@ type SeparationEvent={
  tickEnergyDebit:number;energyAfterTick:number;boundary:'tick_end';
 }
 type RejoinEvent={kind:'crosswind_physical_rejoin';raceSecond:number;sourceGroupId:string;targetGroupId:string;contactSecond:number;contactDistanceKm:number}
-type EchelonRotationEvent={kind:'front_rider_rotation';reason:'initial'|'scheduled'|'group_topology';raceSecond:number;groupId:string;
- rotationOrdinal:number;frontRiderId:string|null;eligibleRiderIds:readonly string[]}
+type EchelonRotationEvent={kind:'front_rider_rotation';reason:'initial'|'scheduled'|'group_topology'|'eligibility_change';raceSecond:number;groupId:string;
+ rotationOrdinal:number;frontRiderId:string|null;eligibleRiderIds:readonly string[];rotationPoolRiderIds:readonly string[];rotationSlot:number;
+ scheduledRotation:boolean;membershipChanged:boolean;eligibilityChanged:boolean}
 type EchelonEnergyWitness={riderId:string;groupId:string;uncappedCost:number;reserveBefore:number;reserveAfter:number;energyDebit:number;
  slices:readonly {snapshotId:string;courseSegmentIndex:number;shelterEnergyMultiplier:number;grossCost:number;
   efficiencyMultiplier:number;weatherAndWindEnergyMultiplier:number;supplyMultiplier:number;uncappedCost:number}[]}
@@ -110,8 +111,11 @@ export function reviewCrosswindEchelonStage(evidence:CrosswindEchelonStageEviden
  return runCrosswindStage(evidence,expectedSha256,true) as CrosswindEchelonStageReceipt
 }
 function runCrosswindStage(evidence:CrosswindStageEvidence|CrosswindEchelonStageEvidence,expectedSha256:string,echelonMode:boolean):CrosswindStageReviewReceipt{
+ req(evidence!==null&&typeof evidence==='object'&&!Array.isArray(evidence),'frozen synthetic input object required')
  const frozenEvidence=structuredClone(evidence)
  const echelonEvidence=echelonMode?(frozenEvidence as CrosswindEchelonStageEvidence).echelon:undefined
+ if(echelonMode)req(echelonEvidence!==null&&typeof echelonEvidence==='object'&&!Array.isArray(echelonEvidence),
+  'explicit valid echelon configuration required')
  req(frozenEvidence?.provenance==='synthetic_review_fixture'&&carryoverDigest(frozenEvidence)===expectedSha256&&
   Object.keys(frozenEvidence).sort().join(',')===(echelonMode?'echelon,input,intervals,openingWeather,policy,provenance,supply':'input,intervals,openingWeather,policy,provenance,supply'),
   'frozen synthetic input, supply and policy evidence required')
@@ -141,7 +145,7 @@ function runCrosswindStage(evidence:CrosswindStageEvidence|CrosswindEchelonStage
   'crosswind stage must start as one complete active peloton')
  const exposure=new Map<string,number>(),trail=new Map<string,ExposureWitness[]>(),cooldown=new Map<string,number>()
  const ticks:ReturnType<typeof physicalFinishTick>[]=[],events:(SeparationEvent|RejoinEvent)[]=[]
- const echelonTicks:EchelonTickReceipt[]=[],lastRotation=new Map<string,{ordinal:number;members:string}>()
+ const echelonTicks:EchelonTickReceipt[]=[],lastRotation=new Map<string,{ordinal:number;members:string;eligible:string}>()
  let nextGroupNumber=1
  while(!state.completed){
   req(ticks.length<1440,'crosswind race horizon exceeded')
@@ -200,17 +204,23 @@ function runCrosswindStage(evidence:CrosswindStageEvidence|CrosswindEchelonStage
      }
     }
     const membership=members.join(',')
+    const formationForEvent=echelonFormations.find(x=>x.groupId===group.groupId&&x.snapshotId===timeline.intervals[snapshots[0]].id)
+    req(formationForEvent,'missing initial rotation formation witness')
+    const frontId=formationForEvent.formation.frontRiderId
+    const eligible=formationForEvent.formation.eligibleRiderIds
+    const eligibility=eligible.join(',')
     const previous=lastRotation.get(group.groupId)
-    const reason:EchelonRotationEvent['reason']|undefined=!previous?'initial':previous.members!==membership?'group_topology':
-     previous.ordinal!==rotationOrdinal?'scheduled':undefined
+    const membershipChanged=!!previous&&previous.members!==membership
+    const eligibilityChanged=!!previous&&previous.eligible!==eligibility
+    const scheduledRotation=!!previous&&previous.ordinal!==rotationOrdinal
+    const reason:EchelonRotationEvent['reason']|undefined=!previous?'initial':membershipChanged?'group_topology':
+     eligibilityChanged?'eligibility_change':scheduledRotation?'scheduled':undefined
     if(reason){
-     const frontId=echelonFormations.find(x=>x.groupId===group.groupId&&x.snapshotId===timeline.intervals[snapshots[0]].id)?.formation.frontRiderId??null
-     const eligible=members.filter(id=>state.riders[id].energy>=echelonEvidence.policy.minimumPullerEnergy&&
-      state.riders[id].attributes.teamwork>=echelonEvidence.policy.minimumPullerTeamwork)
      echelonRotationEvents.push({kind:'front_rider_rotation',reason,raceSecond:state.raceSecond,groupId:group.groupId,
-      rotationOrdinal,frontRiderId:frontId,eligibleRiderIds:eligible})
+      rotationOrdinal,frontRiderId:frontId,eligibleRiderIds:eligible,rotationPoolRiderIds:formationForEvent.formation.rotationPoolRiderIds,
+      rotationSlot:formationForEvent.formation.rotationSlot,scheduledRotation,membershipChanged,eligibilityChanged})
     }
-    lastRotation.set(group.groupId,{ordinal:rotationOrdinal,members:membership})
+    lastRotation.set(group.groupId,{ordinal:rotationOrdinal,members:membership,eligible:eligibility})
    }
   }
   const movingState={...state,groups,livePursuits:pursuits}
@@ -267,8 +277,9 @@ function runCrosswindStage(evidence:CrosswindStageEvidence|CrosswindEchelonStage
       const exposureRate=position?.exposureRate??1
       const creditedSeconds=slice.seconds*exposureRate
       seconds+=creditedSeconds
+      req(!echelonEvidence||position,'missing exact individual exposure position')
       const exposureRow:ExposureWitness={fromSecond:witness.fromSecond,toSecond:witness.toSecond,fromKm:slice.fromKm,toKm:slice.toKm,
-       snapshotId:witness.snapshotId,crosswindKmh:lateral,creditedSeconds,groupId:groupResult.groupId,...(position?{positionId:position.positionId,
+       snapshotId:witness.snapshotId,crosswindKmh:lateral,creditedSeconds,...(position?{groupId:groupResult.groupId,positionId:position.positionId,
         positionKind:position.kind,exposureRate,shelterEnergyMultiplier:position.shelterEnergyMultiplier,row:position.row,
         lane:position.lane,roadWidthMeters:position.roadWidthMeters,courseSegmentIndex:bearingIndex,
         lateralFromRightKmh:position.lateralFromRightKmh}:{})}

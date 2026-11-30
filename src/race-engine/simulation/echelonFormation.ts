@@ -40,6 +40,7 @@ export interface EchelonPosition {
   readonly lane:number
   readonly lateralOffsetMeters:number
   readonly longitudinalOffsetMeters:number
+  readonly crosswindShelterLateralOffsetMeters:number
   readonly kind:'puller'|'echelon_sheltered'|'echelon_gutter'|'paceline_sheltered'|'unprotected'
   readonly shelterEnergyMultiplier:number
   readonly exposureRate:number
@@ -98,33 +99,43 @@ export function buildEchelonFormation(input:{
  const crosswind=Math.abs(lateralFromRightKmh)>=policy.minimumCrosswindKmh
  const windSide: 'left'|'right'|'none'=crosswind?(lateralFromRightKmh>0?'right':'left'):'none'
  const eligible=riders.filter(r=>r.energy>=policy.minimumPullerEnergy&&r.teamwork>=policy.minimumPullerTeamwork)
-  .slice().sort((a,b)=>(b.teamwork*.45+b.flat*.25+b.energy*.3)-(a.teamwork*.45+a.flat*.25+a.energy*.3)||a.riderId.localeCompare(b.riderId))
- const front=eligible.length?eligible[rotationOrdinal%eligible.length]:riders.slice().sort((a,b)=>b.energy-a.energy||b.teamwork-a.teamwork||b.flat-a.flat||a.riderId.localeCompare(b.riderId))[0]
- const remainder=riders.filter(r=>r.riderId!==front.riderId).slice().sort((a,b)=>a.energy-b.energy||a.teamwork-b.teamwork||a.flat-b.flat||a.riderId.localeCompare(b.riderId))
+  .slice().sort((a,b)=>(b.teamwork*.45+b.flat*.55)-(a.teamwork*.45+a.flat*.55)||a.riderId.localeCompare(b.riderId))
+ // Rotation is indexed over a stable, energy-independent roster order. Energy only
+ // determines whether the scheduled candidate may pull; it never re-ranks the roster.
+ const rotationPool=riders.slice().sort((a,b)=>(b.teamwork*.45+b.flat*.55)-(a.teamwork*.45+a.flat*.55)||a.riderId.localeCompare(b.riderId))
+ const scheduled=rotationOrdinal%rotationPool.length
+ const front=eligible.length?Array.from({length:rotationPool.length},(_,offset)=>rotationPool[(scheduled+offset)%rotationPool.length])
+  .find(r=>eligible.some(candidate=>candidate.riderId===r.riderId))??rotationPool[scheduled]:rotationPool[scheduled]
+ const remainder=riders.filter(r=>r.riderId!==front.riderId).slice().sort((a,b)=>(a.teamwork*.45+a.flat*.55)-(b.teamwork*.45+b.flat*.55)||a.riderId.localeCompare(b.riderId))
  const ordered=[front,...remainder],positions:EchelonPosition[]=[],used=new Set<string>()
- const shelteredCapacity=columnCount*policy.maximumShelteredRows
+ const frontLane=crosswind&&windSide==='right'?columnCount-1:0
+ const frontLateralOffset=(frontLane-(columnCount-1)/2)*policy.slotSpacingMeters
  for(const [rank,rider] of ordered.entries()){
-  const row=rank===0?0:Math.ceil(rank/columnCount)
-  const column=rank===0?0:(rank-1)%columnCount
+  const row=crosswind?(rank===0?0:Math.ceil(rank/columnCount)):rank
+  const column=crosswind?(rank===0?0:(rank-1)%columnCount):Math.floor((columnCount-1)/2)
   const baseLane=crosswind?Math.min(columnCount-1,column):column
   const lane=crosswind&&windSide==='right'?columnCount-1-baseLane:baseLane
+  const lateralOffsetMeters=(lane-(columnCount-1)/2)*policy.slotSpacingMeters
+  const crosswindShelterLateralOffsetMeters=crosswind?
+   (windSide==='right'?frontLateralOffset-lateralOffsetMeters:lateralOffsetMeters-frontLateralOffset):0
   const positionId=`${groupId}:${row}:${lane}`
   if(used.has(positionId))throw Error('overlapping echelon slots')
   used.add(positionId)
-  const inCrosswindShelter=crosswind&&rank>0&&rank<=shelteredCapacity
+  const inCrosswindShelter=crosswind&&rank>0&&row<=policy.maximumShelteredRows&&
+   crosswindShelterLateralOffsetMeters>=policy.slotSpacingMeters*.5
   const inPacelineShelter=!crosswind&&rank>0&&(headwindKmh>=policy.minimumCrosswindKmh||tailwindKmh>=policy.minimumCrosswindKmh)
   const kind:EchelonPosition['kind']=rank===0?'puller':inCrosswindShelter?'echelon_sheltered':
    crosswind?'echelon_gutter':inPacelineShelter?'paceline_sheltered':'unprotected'
   const shelterEnergyMultiplier=inCrosswindShelter?policy.protectedCrosswindEnergyMultiplier:
    inPacelineShelter?(headwindKmh>=policy.minimumCrosswindKmh?policy.headwindEnergyMultiplier:policy.tailwindEnergyMultiplier):1
   positions.push({riderId:rider.riderId,groupId,positionId,row,lane,
-   lateralOffsetMeters:(lane-(columnCount-1)/2)*policy.slotSpacingMeters,
-   longitudinalOffsetMeters:row*policy.rowSpacingMeters,kind,shelterEnergyMultiplier,
+   lateralOffsetMeters,longitudinalOffsetMeters:row*policy.rowSpacingMeters,crosswindShelterLateralOffsetMeters,kind,shelterEnergyMultiplier,
    exposureRate:inCrosswindShelter?policy.shelteredExposureRate:1,
    frontRiderId:front.riderId,rotationOrdinal,roadWidthMeters,lateralFromRightKmh,headwindKmh,tailwindKmh,columnCount})
  }
  if(positions.length!==riders.length||new Set(positions.map(p=>p.riderId)).size!==riders.length||
   positions.some(p=>Math.abs(p.lateralOffsetMeters)>roadWidthMeters/2+1e-9||p.longitudinalOffsetMeters<0))
   throw Error('invalid echelon position coverage or road boundary')
- return {groupId,roadWidthMeters,columnCount,windSide,frontRiderId:front.riderId,rotationOrdinal,positions}
+ return {groupId,roadWidthMeters,columnCount,windSide,frontRiderId:front.riderId,rotationOrdinal,rotationSlot:scheduled,
+  eligibleRiderIds:eligible.map(r=>r.riderId),rotationPoolRiderIds:rotationPool.map(r=>r.riderId),positions}
 }

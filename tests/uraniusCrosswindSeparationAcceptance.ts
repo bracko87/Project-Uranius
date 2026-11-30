@@ -84,7 +84,12 @@ const full=fixture(20,40,30,90,150,20)
 full.policy.requiredExposureSeconds=90;full.policy.minimumCapabilityGap=1;full.policy.minimumPaceDeficitKmh=0;full.evidence.policy=full.policy
 full.evidence.intervals=[full.evidence.intervals[0],full.evidence.intervals[1],{...full.evidence.intervals[0],id:'crosswind-return',fromSecond:270}]
 full.evidence.input={...full.evidence.input,riders:full.evidence.input.riders.map((r,i)=>({...r,attributes:{...r.attributes,stamina:i<4?40:i<8?60:80}}))}
-const race=run(full.evidence),splits=race.events.filter(x=>x.kind==='crosswind_separation')
+const race=run(full.evidence)
+assert.equal(carryoverDigest(race),'3cce4cc619632ee0e942bfe43f0c3fd6be9ee644d4dd793ee53f892c649c0081',
+ 'the canonical disabled-echelon 043BF receipt hash must match accepted origin/main')
+assert.ok(race.events.filter(event=>event.kind==='crosswind_separation').every(event=>event.crosswindSlices.every(slice=>!('groupId'in slice))),
+ 'legacy 043BF exposure slices retain their accepted shape without echelon groupId')
+const splits=race.events.filter(x=>x.kind==='crosswind_separation')
 assert.ok(splits.length>=8,'two vulnerable cohorts should split in independent cooldown windows')
 const splitTimes=[...new Set(splits.map(s=>s.raceSecond))].sort((a,b)=>a-b)
 assert.ok(splitTimes.length>=2&&splitTimes[1]-splitTimes[0]>=full.policy.splitCooldownSeconds,'repeat exposure respects parent-group cooldown')
@@ -178,6 +183,19 @@ const contactWitness=contactTick.exactCourseWind!.groups.find(g=>g.groupId===cha
 assert.ok(contactWitness&&contactWitness.seconds>0&&contactWitness.seconds<30&&contactWitness.distanceKm<20)
 assert.equal(contactTick.state.groups[chaseGroup.groupId].active,false)
 assert.equal(contactTick.state.groups.peloton_main.riderIds.length,12)
+const completeShelterSchedule=Object.fromEntries([...targetRiders,...chaseRiders].map(id=>[id,{'weakened#0':.96}]))
+const scheduledContact=physicalFinishTick(contactState,[],'peloton_main',contact.evidence.supply,undefined,true,prepared,'mountain-weather',timeline,
+ {[chaseGroup.groupId]:'peloton_main'},[chaseGroup.groupId],completeShelterSchedule)
+assert.equal(scheduledContact.state.groups.peloton_main.riderIds.length,12,'complete shelter schedules preserve the natural physical contact')
+const missingRiderSchedule=Object.fromEntries(targetRiders.map(id=>[id,{'weakened#0':.96}]))
+assert.throws(()=>physicalFinishTick(contactState,[],'peloton_main',contact.evidence.supply,undefined,true,prepared,'mountain-weather',timeline,
+ {[chaseGroup.groupId]:'peloton_main'},[chaseGroup.groupId],missingRiderSchedule),/complete exact-slice schedules/)
+const missingSliceSchedule=Object.fromEntries([...targetRiders,...chaseRiders].map(id=>[id,{}]))
+assert.throws(()=>physicalFinishTick(contactState,[],'peloton_main',contact.evidence.supply,undefined,true,prepared,'mountain-weather',timeline,
+ {[chaseGroup.groupId]:'peloton_main'},[chaseGroup.groupId],missingSliceSchedule),/complete exact-slice schedules/)
+const mixedSliceSchedule=Object.fromEntries([...targetRiders,...chaseRiders].map(id=>[id,{'crosswind#0':.96,'weakened#0':.96}]))
+assert.throws(()=>physicalFinishTick(contactState,[],'peloton_main',contact.evidence.supply,undefined,true,prepared,'mountain-weather',timeline,
+ {[chaseGroup.groupId]:'peloton_main'},[chaseGroup.groupId],mixedSliceSchedule),/complete exact-slice schedules/)
 const finishedTargetState={...contactState,groups:{...contactState.groups,
  peloton_main:{...targetGroup,distanceKm:20,createdAtKm:20},[chaseGroup.groupId]:{...chaseGroup,distanceKm:19.999}}}
 assert.throws(()=>physicalFinishTick(contactState,[],'peloton_main',contact.evidence.supply,undefined,true,prepared),/untracked group/)
@@ -190,7 +208,7 @@ assert.throws(()=>physicalFinishTick(finishedTargetState,[],'peloton_main',conta
  'mountain-weather',timeline,{[chaseGroup.groupId]:'peloton_main'}),/invalid bounded physical contact targets/)
 const invalidEchelonSchedule=Object.fromEntries(chaseRiders.map(id=>[id,{'unknown-snapshot#0':.96}]))
 assert.throws(()=>physicalFinishTick(contactState,[],'peloton_main',contact.evidence.supply,undefined,true,prepared,'mountain-weather',timeline,
- {[chaseGroup.groupId]:'peloton_main'},[chaseGroup.groupId],invalidEchelonSchedule),/individual echelon shelter requires bounded exact-slice/)
+ {[chaseGroup.groupId]:'peloton_main'},[chaseGroup.groupId],invalidEchelonSchedule),/complete exact-slice schedules/)
 console.log('PASS weakened-wind pursuit, terrain-enabled natural contact, membership, energy and complete classification')
 
 // 4. Deterministic evidence replay, tamper refusal, topology bounds and downstream authority.

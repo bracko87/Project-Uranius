@@ -33,6 +33,27 @@ assert.throws(()=>buildEchelonFormation({groupId:'g',riders,roadWidthMeters:.5,l
 assert.equal(right.frontRiderId,buildEchelonFormation({groupId:'g',riders:riders.slice().reverse(),roadWidthMeters:6,lateralFromRightKmh:30,headwindKmh:0,tailwindKmh:0,rotationOrdinal:0,policy}).frontRiderId,
  'stable attribute and id ordering must ignore input order')
 assert.notEqual(right.frontRiderId,buildEchelonFormation({groupId:'g',riders,roadWidthMeters:6,lateralFromRightKmh:30,headwindKmh:0,tailwindKmh:0,rotationOrdinal:1,policy}).frontRiderId)
+const sameOrdinalEnergyReorder=buildEchelonFormation({groupId:'g',riders:riders.map((r,i)=>({...r,energy:i+50})),roadWidthMeters:6,
+ lateralFromRightKmh:30,headwindKmh:0,tailwindKmh:0,rotationOrdinal:4,policy})
+const sameOrdinalEnergyReversed=buildEchelonFormation({groupId:'g',riders:riders.map((r,i)=>({...r,energy:100-i})),roadWidthMeters:6,
+ lateralFromRightKmh:30,headwindKmh:0,tailwindKmh:0,rotationOrdinal:4,policy})
+assert.equal(sameOrdinalEnergyReorder.frontRiderId,sameOrdinalEnergyReversed.frontRiderId,
+ 'recalculated energy rankings cannot change front rider inside one scheduled rotation ordinal')
+const boundedRotation=Array.from({length:riders.length},(_,ordinal)=>buildEchelonFormation({groupId:'g',riders,roadWidthMeters:6,
+ lateralFromRightKmh:30,headwindKmh:0,tailwindKmh:0,rotationOrdinal:ordinal,policy}).frontRiderId)
+assert.equal(new Set(boundedRotation).size,riders.length,'all continuously eligible riders receive one front opportunity per roster cycle')
+const eligibilityChange=buildEchelonFormation({groupId:'g',riders:riders.map((r,i)=>({...r,energy:i===11?0:100})),roadWidthMeters:6,
+ lateralFromRightKmh:30,headwindKmh:0,tailwindKmh:0,rotationOrdinal:0,policy})
+assert.notEqual(eligibilityChange.frontRiderId,right.frontRiderId,
+ 'eligibility changes may alter the candidate but are explicit in the formation witness')
+assert.equal(eligibilityChange.rotationPoolRiderIds.length,riders.length)
+const narrowGeometry=buildEchelonFormation({groupId:'narrow',riders,roadWidthMeters:.75,lateralFromRightKmh:30,headwindKmh:0,tailwindKmh:0,rotationOrdinal:0,policy})
+assert.equal(narrowGeometry.positions.filter(p=>p.kind==='echelon_sheltered').length,0,
+ 'nominal row capacity cannot create shelter without a leeward geometric offset')
+assert.ok(right.positions.filter(p=>p.kind==='echelon_sheltered').every(p=>p.crosswindShelterLateralOffsetMeters>=policy.slotSpacingMeters*.5&&
+ p.row<=policy.maximumShelteredRows),'crosswind shelter requires measured leeward separation and bounded downstream row')
+assert.ok(head.positions.filter(p=>p.kind==='paceline_sheltered').every(p=>p.lane===Math.floor((head.columnCount-1)/2)),
+ 'headwind shelter follows the same-lane paceline geometry')
 console.log('PASS 1/4 echelon slots, mirrored wind sides, road bounds, longitudinal controls, solo protection and rotation determinism')
 
 // Group 2: shelter is multiplied once into canonical uncapped slice energy.
@@ -81,6 +102,9 @@ function stage(width:number):CrosswindEchelonStageEvidence{
 }
 const narrow=stage(.75),wide=stage(12)
 const run=(e:CrosswindEchelonStageEvidence)=>reviewCrosswindEchelonStage(e,carryoverDigest(e))
+assert.throws(()=>reviewCrosswindEchelonStage({...narrow,echelon:null} as never,carryoverDigest(narrow)),/explicit valid echelon configuration/)
+assert.throws(()=>reviewCrosswindEchelonStage({...narrow,echelon:undefined} as never,carryoverDigest(narrow)),/explicit valid echelon configuration/)
+assert.throws(()=>reviewCrosswindEchelonStage({...narrow,echelon:[]} as never,carryoverDigest(narrow)),/explicit valid echelon configuration/)
 const narrowRace=run(narrow),wideRace=run(wide)
 assert.equal(narrowRace.classification.length,12);assert.equal(wideRace.classification.length,12)
 const echelonSplits=narrowRace.events.filter(event=>event.kind==='crosswind_separation')
@@ -89,12 +113,33 @@ assert.ok(narrowRace.ticks.some(t=>t.state.groups.peloton_main.distanceKm>
  (t.state.groups.crosswind_drop_0001?.distanceKm??t.state.groups.peloton_main.distanceKm)),
  'separated riders must develop an actual movement gap after split')
 assert.ok(narrowRace.echelonTicks.length>3&&narrowRace.echelonTicks.some(t=>t.rotationEvents.some(e=>e.reason==='scheduled')))
+assert.ok(narrowRace.echelonTicks.some(t=>t.rotationEvents.some(e=>e.eligibilityChanged)),
+ 'energy-driven eligibility changes must be explicitly witnessed as rotation events')
+assert.ok(narrowRace.echelonTicks.every(t=>t.rotationEvents.every(e=>e.reason!=='scheduled'||e.scheduledRotation)),
+ 'scheduled rotation events must be marked at an actual rotation boundary')
+const priorFronts=new Map<string,{ordinal:number;front:string;members:string;eligible:string}>()
+for(const tick of narrowRace.echelonTicks){
+ for(const [groupId,first] of [...new Map(tick.formations.map(row=>[row.groupId,row])).entries()]){
+  const current={ordinal:first.formation.rotationOrdinal,front:first.formation.frontRiderId,
+   members:first.formation.positions.map(p=>p.riderId).sort().join(','),eligible:first.formation.eligibleRiderIds.join(',')}
+  const previous=priorFronts.get(groupId)
+  if(previous&&previous.ordinal===current.ordinal){
+   const event=tick.rotationEvents.find(candidate=>candidate.groupId===groupId)
+   if(previous.members===current.members&&previous.eligible===current.eligible)
+    assert.equal(current.front,previous.front,'front selection cannot change between boundaries while membership and eligibility remain stable')
+   if(previous.members!==current.members)assert.ok(event?.membershipChanged,'membership-driven front reassignment must be witnessed')
+   if(previous.eligible!==current.eligible)assert.ok(event?.eligibilityChanged,'eligibility-driven front reassignment must be witnessed')
+  }
+  priorFronts.set(groupId,current)
+ }
+}
 const rotationFronts=narrowRace.echelonTicks.flatMap(t=>t.rotationEvents.filter(e=>e.reason==='scheduled').map(e=>e.frontRiderId))
 assert.ok(new Set(rotationFronts).size>1,'eligible front duty must rotate instead of remaining fixed')
 assert.ok(narrowRace.echelonTicks.some(t=>t.formations.some(f=>f.formation.windSide==='right')))
 assert.ok(narrowRace.echelonTicks.some(t=>t.formations.some(f=>f.formation.windSide==='left')))
 assert.ok(narrowRace.echelonTicks.some(t=>t.formations.some(f=>f.formation.positions.some(p=>p.kind==='echelon_gutter'))))
-assert.ok(wideRace.echelonTicks.every(t=>t.formations.every(f=>f.formation.positions.every(p=>p.kind!=='echelon_gutter'))))
+assert.ok(wideRace.echelonTicks.some(t=>t.formations.some(f=>f.formation.positions.some(p=>p.kind==='echelon_sheltered'))),
+ 'wide-road crosswind geometry must produce actual leeward shelter assignments')
 assert.ok(narrowRace.echelonTicks.every(t=>t.formations.every(f=>new Set(f.formation.positions.map(p=>p.riderId)).size===f.formation.positions.length)))
 assert.ok(narrowRace.echelonTicks.some(t=>t.exposureByRider?.some(r=>r.trail.some(w=>w.positionKind==='echelon_gutter'&&w.exposureRate===1))))
 assert.ok(wideRace.echelonTicks.some(t=>t.exposureByRider?.some(r=>r.trail.some(w=>w.positionKind==='echelon_sheltered'&&w.exposureRate!==undefined&&w.exposureRate<1))))

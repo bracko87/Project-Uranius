@@ -47,6 +47,22 @@ Other verification:
 
 The owner-verified native acceptance baseline remains **296/296**. These local implementation tests do not add to that owner-verified count.
 
+## Owner source-review refinements (2026-11-30)
+
+These corrections are implemented on the same isolated branch, starting at owner-reviewed commit `765d4aaa687ea5c9fb08d2eb6d3514a291c516aa`. The accepted owner baseline remains **300/300**; the local tests below do not change that count.
+
+- Front selection uses a stable attribute-and-ID roster order that is independent of changing energy ranks. The scheduled slot advances across the complete group roster; ineligible scheduled riders are skipped deterministically. Each witnessed rotation now records the stable roster, eligible set, rotation slot, whether the scheduled ordinal advanced, and whether group membership or eligibility changed. A complete race verifies stable front selection inside an ordinal while membership and eligibility remain unchanged, explicit witnesses for either change, and a complete fair rotation cycle when all 12 riders remain eligible.
+- Individual shelter requires a complete exact schedule for every racing rider in every active group, for every weather snapshot and course-bearing segment that can apply during that tick. Missing rider schedules, missing keys, unknown or mixed extra snapshots, duplicate active membership, and unsupported incident episodes fail closed. No legacy group shelter can be stacked with the individual schedule.
+- With echelon mode disabled, 043BF exposure receipts retain the pre-043BG shape: no `groupId` on legacy exposure slices. The complete canonical 043BF receipt hash was executed from the detached `origin/main` base `c1a140c723f4a17e2ca8085175d7c848aee7a540` and is `3cce4cc619632ee0e942bfe43f0c3fd6be9ee644d4dd793ee53f892c649c0081`; the revised branch asserts that exact digest.
+- Missing, null, array, or otherwise malformed echelon configuration is rejected before the legacy crosswind path can run.
+- Crosswind protection now requires a measured leeward lateral offset of at least half the configured slot spacing from the windward front, in addition to the downstream row limit. A 0.75 m one-column road produces no crosswind shelter; a wider road only shelters riders with the witnessed signed geometry. Headwind and tailwind shelter remain same-lane pacelines, and wind-side reversal mirrors the lateral layout.
+
+The focused suites passed **4/4 043BG groups** and **4/4 043BF groups**, including complete/missing/mixed schedule controls, malformed configuration inputs, rotation fairness and event witnesses, narrow/wide and mirrored geometry, exact legacy hash parity, and natural 043BF contact. The updated 30-suite offline matrix passed all suites; related native Node tests and repository-wide TypeScript baseline comparison are recorded in `TEST_REPORT.md`.
+
+### Geometry limits
+
+The model now uses signed lateral offset and bounded longitudinal row distance to decide whether an individual slot is eligible for synthetic protection; slot capacity by itself does not grant shelter. This is still a discrete two-dimensional slot proxy: it does not calculate bicycle width, wheel overlap, road-edge clearance, rider trajectories, local gust turbulence, wind shear, formation deformation, overlap between distinct groups, or aerodynamic wake fields. The slot/row spacings and shelter coefficients remain synthetic and uncalibrated. No realistic aerodynamic performance or sporting equivalence is claimed.
+
 ## Changed files
 
 - `src/race-engine/simulation/echelonFormation.ts` — bounded deterministic discrete slot geometry and synthetic policy validation.
