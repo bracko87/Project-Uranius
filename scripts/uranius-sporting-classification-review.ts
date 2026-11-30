@@ -2,16 +2,19 @@
 import {calculateWeatherPerformanceEffects} from '../src/race-engine/simulation/weatherPerformanceEffects'
 import {carryoverDigest} from './uranius-multistage-carryover-review.mjs'
 import type {finishPhysicalIncidentStage} from './uranius-physical-incident-finish-review'
+import {auditExactStage,exactOpeningIncidents,type ExactStageEvidence} from './uranius-exact-stage-workload-review'
 type Finish=ReturnType<typeof finishPhysicalIncidentStage>
 type Policy={provenance:'synthetic_review_fixture',groupGapSeconds:number,timeLimitPercent:number,sprintZoneKm:number,flatFinish:boolean}
 type Incident={incidentId:string,riderId:string,kind:'group_crash'|'individual_crash'|'technical_incident'|'exhaustion',km:number,sourceGroupRiderIds:string[],affectedRiderIds:string[]}
 const req=(x:unknown,m:string)=>{if(!x)throw Error('043AE: '+m)}
 const num=(v:unknown,min:number,max:number)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max
 const round=(x:number)=>Number(x.toFixed(9))
-export function reviewSportingClassification({finish,policy,incidents,expectedPolicySha256,expectedIncidentsSha256}:{finish:Finish,policy:Policy,incidents:Incident[],expectedPolicySha256:string,expectedIncidentsSha256:string}){
- req(!finish.ticks.some(t=>t.energy.some(a=>'exactCourseWindWorkload' in a)),
+export function reviewSportingClassification({finish,policy,incidents,expectedPolicySha256,expectedIncidentsSha256,exactEvidence}:{finish:Finish,policy:Policy,incidents:Incident[],expectedPolicySha256:string,expectedIncidentsSha256:string,exactEvidence?:{stage:ExactStageEvidence;expectedSha256:string}}){
+ req(exactEvidence||!finish.ticks.some(t=>t.exactCourseWind||t.energy.some(a=>'exactCourseWindWorkload' in a)),
   'exact course wind workload is not supported by post-stage accounting')
  req(policy.provenance==='synthetic_review_fixture'&&carryoverDigest(policy)===expectedPolicySha256&&carryoverDigest(incidents)===expectedIncidentsSha256,'frozen explicit policy and incidents required')
+ const exact=exactEvidence?auditExactStage(finish,exactEvidence.stage,exactEvidence.expectedSha256):undefined
+ if(exactEvidence)req(carryoverDigest(exactOpeningIncidents(exactEvidence.stage))===expectedIncidentsSha256,'exact incident witness differs from opening card')
  req(num(policy.groupGapSeconds,0.001,10)&&num(policy.timeLimitPercent,0,100)&&num(policy.sprintZoneKm,0,5)&&typeof policy.flatFinish==='boolean','invalid policy')
  req(finish.state.completed&&finish.official===false&&carryoverDigest(finish.classification)===finish.classificationSha256,'verified physical result required')
  const distance=finish.state.stageDistanceKm,physical=finish.classification
@@ -34,6 +37,14 @@ export function reviewSportingClassification({finish,policy,incidents,expectedPo
   crossingById.set(c.riderId,c)
   const e=t.energy.find(x=>x.riderId===c.riderId)
   req(e&&num(c.crossingFraction,0,1)&&e.previousEnergy>=0&&e.nextEnergy===finish.state.riders[c.riderId].energy,'missing crossing energy')
+  if(exact){
+   if(!e)throw Error('043AE: missing exact crossing energy')
+   const audited=exact.find(r=>r.riderId===c.riderId)!
+   energyById.set(c.riderId,{crossingFraction:c.crossingFraction,previousEnergy:e.previousEnergy,
+    partialTickEnergy:audited.terminalEnergy,partialTickCost:e.previousEnergy-audited.terminalEnergy,
+    exactWorkload:{...audited,evidenceSha256:exactEvidence!.expectedSha256}})
+   continue
+  }
   // Neutral energy formula is duration-linear and uncapped before subtraction.
   // Refuse alternate runtime modifiers instead of scaling a capped ledger.
   const weatherWitness=(e as any).experimentalWeatherEnergyMultiplier

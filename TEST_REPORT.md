@@ -746,3 +746,7 @@ The isolated review branch ran 50/50 local acceptance groups across the new exac
 ## 043BD.5 exact mountain and severe weather review
 
 Local acceptance passed all 24 offline suites and 94 groups, including 4 new mountain and severe weather groups and 90 existing regression groups. The 80 km hot-rain fixture tested fractional weather fatigue, stationary repair, pursuit and independent trailing finish. The application build passed. TypeScript exited 2 on both clean baseline and review with 2,509 diagnostics and zero normalized differences. The CRLF-aware Git diff check passed. See database/reconstruction/worker/043BD_MOUNTAIN_SEVERE_WEATHER_IMPLEMENTATION_REVIEW.md for scope and Windows CMD reproduction. The owner-verified total remains 280/280.
+
+## 043BD.6 exact post-stage workload and carryover review
+
+Passed 4/4 new synthetic workload groups, 84/84 existing bundled acceptance groups and 30/30 existing Node tests. The two-stage fixture consumed stock from 20 to 8 to 0 and regenerated second-stage stamina from recovered persistent fatigue. Default legacy sporting fixture digests matched the clean base. Application build and Git whitespace checks passed. TypeScript exited 2 on both checkouts with 2,509 diagnostics and zero normalized differences. See database/reconstruction/worker/043BD_POST_STAGE_WORKLOAD_IMPLEMENTATION_REVIEW.md for reproduction and scope. The owner-verified total remains 284/284.
