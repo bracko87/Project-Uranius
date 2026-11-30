@@ -59,6 +59,8 @@ export function reviewExactWorkloadTour(packet:Packet,expectedPacketSha256:strin
  req(packet?.provenance===P&&carryoverDigest(packet)===expectedPacketSha256,'frozen synthetic tour required')
  req(Object.keys(packet).sort().join(',')==='firstSource,initialResources,provenance,stages,supplies','unsupported exact tour inputs')
  req(packet.stages.length===2,'exactly two stages required')
+ req(packet.stages.every(stage=>!('intervals' in stage)&&!('dynamicWeatherEvidenceSha256' in stage)&&!('weatherTimeline' in stage)),
+  'dynamic weather carryover is outside scope')
  const [first,second]=packet.stages
  const raceId=first.input.raceId
  req(uuid(first.runId)&&uuid(second.runId)&&first.runId!==second.runId&&first.input.stageId!==second.input.stageId&&

@@ -750,3 +750,7 @@ Local acceptance passed all 24 offline suites and 94 groups, including 4 new mou
 ## 043BD.6 exact post-stage workload and carryover review
 
 Passed 4/4 new synthetic workload groups, 84/84 existing bundled acceptance groups and 30/30 existing Node tests. The two-stage fixture consumed stock from 20 to 8 to 0 and regenerated second-stage stamina from recovered persistent fatigue. Default legacy sporting fixture digests matched the clean base. Application build and Git whitespace checks passed. TypeScript exited 2 on both checkouts with 2,509 diagnostics and zero normalized differences. See database/reconstruction/worker/043BD_POST_STAGE_WORKLOAD_IMPLEMENTATION_REVIEW.md for reproduction and scope. The owner-verified total remains 284/284.
+
+## 043BE dynamic weather physical review
+
+Passed four new dynamic-weather acceptance groups, 87 existing bundled regression groups and 22 native Node tests. The final 80 km, 24-rider case verified exact weather transitions including stationary repair, helper contact, pursuit and two fractional finishes. Static receipts matched the base byte for byte. After the missing-tick guard fix, the prior exact workload suite and the sporting suite passed their targeted reruns. The application build and CRLF-aware whitespace check passed. TypeScript exited 2 on both checkouts with 2,509 diagnostics and zero normalized differences. The owner-verified total remains 288/288. See database/reconstruction/worker/043BE_DYNAMIC_WEATHER_IMPLEMENTATION_REVIEW.md.

@@ -2,7 +2,7 @@
 import {calculateWeatherPerformanceEffects} from '../src/race-engine/simulation/weatherPerformanceEffects'
 import {carryoverDigest} from './uranius-multistage-carryover-review.mjs'
 import type {finishPhysicalIncidentStage} from './uranius-physical-incident-finish-review'
-import {auditExactStage,exactOpeningIncidents,type ExactStageEvidence} from './uranius-exact-stage-workload-review'
+import {auditExactStage,exactOpeningIncidents,hasDynamicWeatherReceipts,type ExactStageEvidence} from './uranius-exact-stage-workload-review'
 type Finish=ReturnType<typeof finishPhysicalIncidentStage>
 type Policy={provenance:'synthetic_review_fixture',groupGapSeconds:number,timeLimitPercent:number,sprintZoneKm:number,flatFinish:boolean}
 type Incident={incidentId:string,riderId:string,kind:'group_crash'|'individual_crash'|'technical_incident'|'exhaustion',km:number,sourceGroupRiderIds:string[],affectedRiderIds:string[]}
@@ -10,6 +10,7 @@ const req=(x:unknown,m:string)=>{if(!x)throw Error('043AE: '+m)}
 const num=(v:unknown,min:number,max:number)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max
 const round=(x:number)=>Number(x.toFixed(9))
 export function reviewSportingClassification({finish,policy,incidents,expectedPolicySha256,expectedIncidentsSha256,exactEvidence}:{finish:Finish,policy:Policy,incidents:Incident[],expectedPolicySha256:string,expectedIncidentsSha256:string,exactEvidence?:{stage:ExactStageEvidence;expectedSha256:string}}){
+ req(!hasDynamicWeatherReceipts(finish),'dynamic weather sporting and accounting are outside scope')
  req(exactEvidence||!finish.ticks.some(t=>t.exactCourseWind||t.energy.some(a=>'exactCourseWindWorkload' in a)),
   'exact course wind workload is not supported by post-stage accounting')
  req(policy.provenance==='synthetic_review_fixture'&&carryoverDigest(policy)===expectedPolicySha256&&carryoverDigest(incidents)===expectedIncidentsSha256,'frozen explicit policy and incidents required')
