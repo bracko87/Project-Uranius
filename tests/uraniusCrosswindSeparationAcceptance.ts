@@ -188,6 +188,9 @@ assert.throws(()=>physicalFinishTick(contactState,[],'peloton_main',contact.evid
  {[chaseGroup.groupId]:'peloton_main'}),/nonempty targets and explicit matched exact-weather opt-in/)
 assert.throws(()=>physicalFinishTick(finishedTargetState,[],'peloton_main',contact.evidence.supply,undefined,true,prepared,
  'mountain-weather',timeline,{[chaseGroup.groupId]:'peloton_main'}),/invalid bounded physical contact targets/)
+const invalidEchelonSchedule=Object.fromEntries(chaseRiders.map(id=>[id,{'unknown-snapshot#0':.96}]))
+assert.throws(()=>physicalFinishTick(contactState,[],'peloton_main',contact.evidence.supply,undefined,true,prepared,'mountain-weather',timeline,
+ {[chaseGroup.groupId]:'peloton_main'},[chaseGroup.groupId],invalidEchelonSchedule),/individual echelon shelter requires bounded exact-slice/)
 console.log('PASS weakened-wind pursuit, terrain-enabled natural contact, membership, energy and complete classification')
 
 // 4. Deterministic evidence replay, tamper refusal, topology bounds and downstream authority.

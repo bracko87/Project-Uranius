@@ -23,7 +23,7 @@ type Episode=Parameters<typeof multiRiderIncidentTick>[1][number]
 type FinalEpisode=Omit<Episode,'phase'>&{phase:Episode['phase']|'finished'}
 type ExactWindMode=boolean|'incident-pursuit'|'mountain-weather'
 const req=(x:unknown,m:string)=>{if(!x)throw Error('043AD: '+m)}
-export function physicalFinishTick(state:SimulationState,episodes:readonly FinalEpisode[],targetId:string,multipliers?:EnergyMultipliers,capabilityAdjustments?:Readonly<Record<string,number>>,terrainCapability=false,weather?:PreparedWeather,exactCourseWind:ExactWindMode=false,timeline?:DynamicRaceWeather,physicalContactTargets?:Readonly<Record<string,string>>,trackedPhysicalGroupIds?:readonly string[]){
+export function physicalFinishTick(state:SimulationState,episodes:readonly FinalEpisode[],targetId:string,multipliers?:EnergyMultipliers,capabilityAdjustments?:Readonly<Record<string,number>>,terrainCapability=false,weather?:PreparedWeather,exactCourseWind:ExactWindMode=false,timeline?:DynamicRaceWeather,physicalContactTargets?:Readonly<Record<string,string>>,trackedPhysicalGroupIds?:readonly string[],echelonShelterByRider?:Readonly<Record<string,Readonly<Record<string,number>>>>){
  req(!state.completed&&state.input.orders.length===0,'active no-command state required')
  if(physicalContactTargets!==undefined)req(physicalContactTargets!==null&&Object.keys(physicalContactTargets).length>0&&
   Object.keys(physicalContactTargets).length<=16&&exactCourseWind==='mountain-weather'&&timeline instanceof DynamicRaceWeather,
@@ -32,6 +32,23 @@ export function physicalFinishTick(state:SimulationState,episodes:readonly Final
   trackedPhysicalGroupIds.length>0&&trackedPhysicalGroupIds.length<=16&&new Set(trackedPhysicalGroupIds).size===trackedPhysicalGroupIds.length&&
   trackedPhysicalGroupIds.every(id=>state.groups[id]?.active&&['dropped','chase'].includes(state.groups[id].groupType)),
   'tracked physical groups require a bounded exact-weather opt-in and active experimental groups')
+ if(echelonShelterByRider!==undefined){
+  const courseSegments=weather?.weather.courseBearingSegments
+  const maximumSchedules=(timeline instanceof DynamicRaceWeather?timeline.intervals.length:0)*(courseSegments?.length??0)
+  req(exactCourseWind==='mountain-weather'&&timeline instanceof DynamicRaceWeather&&
+   weather?.weather.source==='synthetic_review_fixture'&&Array.isArray(courseSegments)&&courseSegments.length>0&&
+   !state.groupShelterEnergyEnabled&&Object.keys(echelonShelterByRider).length>0&&Object.keys(echelonShelterByRider).length<=200&&
+   Object.entries(echelonShelterByRider).every(([id,bySnapshot])=>{
+    if(state.riders[id]?.stageStatus!=='racing'||!bySnapshot||typeof bySnapshot!=='object'||Array.isArray(bySnapshot))return false
+    const entries=Object.entries(bySnapshot)
+    return entries.length>0&&entries.length<=maximumSchedules&&entries.every(([key,multiplier])=>{
+     const delimiter=key.lastIndexOf('#'),snapshotId=key.slice(0,delimiter),segmentText=key.slice(delimiter+1),segmentIndex=Number(segmentText)
+     return delimiter>0&&/^\d+$/.test(segmentText)&&timeline.intervals.some(interval=>interval.id===snapshotId)&&Number.isSafeInteger(segmentIndex)&&
+      segmentIndex>=0&&segmentIndex<courseSegments.length&&Number.isFinite(multiplier)&&multiplier>=.9&&multiplier<=1
+    })
+   }),
+   'individual echelon shelter requires bounded exact-slice energy opt-in without legacy group shelter')
+ }
  const explicitlyTrackedPhysicalGroups=new Set([...(trackedPhysicalGroupIds??[]),...Object.keys(physicalContactTargets??{})])
  const segmented=weather?.weather.courseBearingSegments!==undefined
  const base=calculateMultiGroupMovement(state,capabilityAdjustments,terrainCapability,!exactCourseWind&&!!weather&&!weather.neutral),dt=base.tickSeconds/3600
@@ -105,7 +122,8 @@ export function physicalFinishTick(state:SimulationState,episodes:readonly Final
     const r=state.riders[riderId]
     return {riderId,supplyMultiplier:multipliers![riderId],workload:{currentEnergy:r.energy,
      baseSpeedKmh:p.baseSpeedKmh,gradientPercent:p.gradientPercent,stamina:r.attributes.stamina,
-     resistance:r.attributes.resistance,recovery:r.attributes.recovery}}
+     resistance:r.attributes.resistance,recovery:r.attributes.recovery},
+     ...(echelonShelterByRider?.[riderId]?{shelterBySnapshotId:echelonShelterByRider[riderId]}:{})}
    })})),timeline) : undefined
  const preliminary=base.proposals.map(p=>{
   if(exact){
