@@ -49,6 +49,7 @@ export function exactOpeningIncidents(evidence:ExactStageEvidence){
 
 export function auditExactStage(finish:ReturnType<typeof reviewExactMountainWeatherStage>,evidence:ExactStageEvidence,expectedSha256:string){
  req(Array.isArray(finish?.ticks)&&finish.ticks.length>0,'missing exact ticks')
+ req(!hasDynamicWeatherReceipts(finish),'dynamic weather post-stage workload is outside scope')
  const {initial,prepared,finish:replay}=runFrozenExactStage(evidence,expectedSha256)
  req(finish.ticks.length===replay.ticks.length,'missing or extra exact ticks')
  // Replay the only admitted prefix from the hash-bound synthetic inputs.
@@ -106,4 +107,11 @@ export function auditExactStage(finish:ReturnType<typeof reviewExactMountainWeat
   return {riderId,teamId,startEnergy,incidentLoss,movementSpent:spent,terminalEnergy:end.energy,
    runtimeWeatherFatigue:end.runtimeFatigue,finishTimeSeconds:end.seconds}
  })
+}
+
+export function hasDynamicWeatherReceipts(finish:ReturnType<typeof reviewExactMountainWeatherStage>):boolean{
+ return 'dynamicWeatherEvidenceSha256' in finish||'weatherTimeline' in finish||
+  (Array.isArray(finish.ticks)&&finish.ticks.some(t=>
+   t.exactCourseWind?.groups?.some(g=>g.movement?.slices?.some(s=>s.weather!==undefined)||
+    g.riders?.some(r=>r.rows?.some(s=>'weather' in s)))))
 }

@@ -100,9 +100,28 @@ export function calculateWeatherFatigueForExposure(
   return calculateExposure(input, true)
 }
 
+/** Round each canonical excess factor, then accumulate exposure before one reserve update. */
+export function calculateWeatherFatigueForSlices(
+  input: Omit<RuntimeWeatherFatigueInput, 'fatigueGainMultiplier'>,
+  slices: readonly {seconds:number;multiplier:number}[],
+): RuntimeWeatherFatigueResult {
+  let elapsed=0, excessSeconds=0
+  for(const slice of slices){
+    assertFiniteRange(slice.multiplier,1,2,'fatigueGainMultiplier')
+    if(!Number.isFinite(slice.seconds)||slice.seconds<=0)throw new Error('invalid weather fatigue slice duration')
+    elapsed+=slice.seconds
+    excessSeconds+=slice.seconds*roundValue(slice.multiplier-1)
+  }
+  if(!slices.length||Math.abs(elapsed-input.tickSeconds)>1e-8)throw new Error('invalid weather fatigue coverage')
+  const multiplier=slices[0].multiplier
+  if(slices.every(s=>s.multiplier===multiplier))return calculateWeatherFatigueForExposure({...input,fatigueGainMultiplier:multiplier})
+  return calculateExposure({...input,fatigueGainMultiplier:1},true,excessSeconds/input.tickSeconds)
+}
+
 function calculateExposure(
   input: RuntimeWeatherFatigueInput,
   allowFractionalSeconds: boolean,
+  measuredWeatherExcess?:number,
 ): RuntimeWeatherFatigueResult {
   assertFiniteRange(
     input.currentRuntimeFatigue,
@@ -143,7 +162,7 @@ function calculateExposure(
     'recovery',
   )
 
-  const weatherExcessMultiplier =
+  const weatherExcessMultiplier = measuredWeatherExcess ??
     roundValue(
       Math.max(
         0,

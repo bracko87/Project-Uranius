@@ -1,6 +1,7 @@
 // Offline 043BD adapter: shared movement and energy witnesses.
 import type {StageWeatherInput} from '../domain/StageInput'
-import {integrateCourseWindTick,type WindTickSlice} from './integrateCourseWindTick'
+import {integrateCourseWindTick,integrateDynamicCourseWindTick,type WeatherAwareWindTickSlice} from './integrateCourseWindTick'
+import type {DynamicRaceWeather} from './dynamicRaceWeather'
 import {calculateCourseWindEnergy} from './calculateCourseWindEnergy'
 type RiderWorkload=Parameters<typeof calculateCourseWindEnergy>[0]
 export interface WindGroupInput {
@@ -11,7 +12,10 @@ export interface WindGroupInput {
  readonly contactTargetId?:string
  readonly riders:readonly {riderId:string;workload:RiderWorkload;supplyMultiplier:number}[]
 }
-type Movement=ReturnType<typeof integrateCourseWindTick>&{contact?:{seconds:number;distanceKm:number}}
+type Movement=Omit<ReturnType<typeof integrateCourseWindTick>,'slices'>&{
+ slices:WeatherAwareWindTickSlice[]
+ contact?:{seconds:number;distanceKm:number}
+}
 
 // Intersect two chronological piecewise-linear paths. After physical
 // contact, the following group travels at the contacted group's pace.
@@ -34,9 +38,12 @@ function followOnContact(follower:Movement,target:Movement):Movement {
    if(target.finished&&contactTime>=target.elapsedSeconds)return follower
    const contactKm=contactTime===startA?a.fromKm:contactTime===endB?b.toKm:
     b.fromKm+b.speedKmh*(contactTime-startB)/3600
-   const slices:WindTickSlice[]=follower.slices.slice(0,i)
-   if(contactTime>startA)slices.push({...a,toKm:contactKm,seconds:contactTime-startA})
-   if(contactTime<endB)slices.push({...b,fromKm:contactKm,seconds:endB-contactTime})
+   const slices:WeatherAwareWindTickSlice[]=follower.slices.slice(0,i)
+   const absoluteContact=firstA.weather?firstA.weather.fromSecond+contactTime:0
+   if(contactTime>startA)slices.push({...a,toKm:contactKm,seconds:contactTime-startA,
+    ...(a.weather?{weather:{...a.weather,toSecond:absoluteContact}}:{})})
+   if(contactTime<endB)slices.push({...b,fromKm:contactKm,seconds:endB-contactTime,
+    ...(b.weather?{weather:{...b.weather,fromSecond:absoluteContact}}:{})})
    const suffix=target.slices.slice(j+1)
    if(contactTime===endB&&suffix.length)suffix[0]={...suffix[0],fromKm:contactKm}
    slices.push(...suffix)
@@ -52,10 +59,12 @@ function followOnContact(follower:Movement,target:Movement):Movement {
 export function reviewCourseWindGroupTick(
  weather:StageWeatherInput,stageDistanceKm:number,tickSeconds:number,raceSecond:number,
  groups:readonly WindGroupInput[],
+ timeline?:DynamicRaceWeather,
 ){
  if(weather.source!=='synthetic_review_fixture'||!weather.courseBearingSegments||
  !Number.isFinite(raceSecond)||raceSecond<0||!groups.length)
  throw Error('explicit synthetic group wind review required')
+ if(timeline&&JSON.stringify(timeline.opening)!==JSON.stringify(weather))throw Error('dynamic weather opening snapshot mismatch')
  const groupIds=new Set<string>(),riderIds=new Set<string>()
  const sorted=groups.slice().sort((a,b)=>a.groupId.localeCompare(b.groupId))
  const movements=new Map<string,Movement>()
@@ -66,8 +75,10 @@ export function reviewCourseWindGroupTick(
    g.startKm>=stageDistanceKm)
    throw Error('invalid active wind group')
   groupIds.add(g.groupId)
-  movements.set(g.groupId,integrateCourseWindTick(weather,stageDistanceKm,g.startKm,tickSeconds,
-   factor=>Math.min(g.maximumSpeedKmh,g.neutralSpeedKmh*factor)))
+  const speedAt=(factor:number)=>Math.min(g.maximumSpeedKmh,g.neutralSpeedKmh*factor)
+  movements.set(g.groupId,timeline
+   ?integrateDynamicCourseWindTick(timeline,stageDistanceKm,g.startKm,raceSecond,tickSeconds,speedAt)
+   :integrateCourseWindTick(weather,stageDistanceKm,g.startKm,tickSeconds,speedAt))
  }
  const resolved=new Map<string,Movement>()
  function resolve(g:WindGroupInput,visiting:ReadonlySet<string>):Movement {

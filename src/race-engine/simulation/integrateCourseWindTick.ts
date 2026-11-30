@@ -2,6 +2,7 @@
 import type {StageWeatherInput} from '../domain/StageInput'
 import {validateCourseBearingSegments} from './directionalWindEffects'
 import {calculateWeatherPerformanceEffects} from './weatherPerformanceEffects'
+import type {DynamicRaceWeather} from './dynamicRaceWeather'
 
 export interface WindTickSlice {
  readonly fromKm:number
@@ -9,6 +10,40 @@ export interface WindTickSlice {
  readonly seconds:number
  readonly speedKmh:number
  readonly energyMultiplier:number
+}
+export type WeatherAwareWindTickSlice=WindTickSlice&{
+ readonly weather?:Readonly<{snapshotId:string;fromSecond:number;toSecond:number;speedMultiplier:number;fatigueMultiplier:number}>
+}
+
+/** Split elapsed time first, using the accepted distance integrator in each window. */
+export function integrateDynamicCourseWindTick(
+ timeline:DynamicRaceWeather,stageDistanceKm:number,startKm:number,raceSecond:number,
+ tickSeconds:number,speedAt:(speedMultiplier:number)=>number,
+):Omit<ReturnType<typeof integrateCourseWindTick>,'slices'>&{slices:WeatherAwareWindTickSlice[]}{
+ if(!Number.isFinite(stageDistanceKm)||stageDistanceKm<=0||!Number.isFinite(raceSecond)||raceSecond<0||!Number.isFinite(tickSeconds)||tickSeconds<=0||
+  !Number.isFinite(startKm)||startKm<0||startKm>stageDistanceKm)throw Error('invalid dynamic wind bounds')
+ validateCourseBearingSegments(timeline.opening,stageDistanceKm)
+ const end=raceSecond+tickSeconds,slices:WeatherAwareWindTickSlice[]=[]
+ if(!Number.isFinite(end)||end<=raceSecond)throw Error('invalid dynamic tick horizon')
+ let position=startKm,second=raceSecond,elapsed=0
+ for(let i=timeline.indexAt(raceSecond);second<end&&position<stageDistanceKm;i++){
+  const interval=timeline.intervals[i]
+  const until=Math.min(end,timeline.intervals[i+1]?.fromSecond??end)
+  const part=integrateCourseWindTick(interval.weather,stageDistanceKm,position,until-second,speedAt)
+  let at=second
+  for(const [index,s] of part.slices.entries()){
+   const effects=calculateWeatherPerformanceEffects(interval.weather,s.fromKm)
+   const toSecond=!part.finished&&index===part.slices.length-1?until:at+s.seconds
+   slices.push({...s,weather:{snapshotId:interval.id,fromSecond:at,toSecond,
+    speedMultiplier:effects.speedMultiplier,fatigueMultiplier:effects.fatigueGainMultiplier}})
+   at=toSecond
+  }
+  position=part.nextDistanceKm
+  elapsed=part.finished?second-raceSecond+part.elapsedSeconds:until-raceSecond
+  second=until
+ }
+ return {slices,nextDistanceKm:position,elapsedSeconds:elapsed,finished:position===stageDistanceKm,
+  averageSpeedKmh:elapsed>0?(position-startKm)*3600/elapsed:0}
 }
 export function integrateCourseWindTick(
  weather:StageWeatherInput, stageDistanceKm:number, startKm:number,
