@@ -29,7 +29,8 @@ export function calculateCourseWindEnergy(
    ?shelterBySnapshotId[scheduleKey]:NaN
   if(!Number.isFinite(shelterMultiplier)||shelterMultiplier<.9||shelterMultiplier>1)
    throw Error('missing or invalid exact-slice echelon shelter multiplier')
-  const canonical=calculateRiderEnergyCost({...rider,speedKmh:s.speedKmh,tickSeconds:1})
+  const roadGradient=(s as WindTickSlice&{roadConstraint?:{gradientPercent:number}}).roadConstraint?.gradientPercent
+  const canonical=calculateRiderEnergyCost({...rider,...(roadGradient===undefined?{}:{gradientPercent:roadGradient}),speedKmh:s.speedKmh,tickSeconds:1})
   const grossCost=canonical.grossEnergyCost*s.seconds
   return {...s,grossCost,efficiencyMultiplier:canonical.efficiencyMultiplier,
    uncappedCost:grossCost*canonical.efficiencyMultiplier*s.energyMultiplier*supplyMultiplier*shelterMultiplier}

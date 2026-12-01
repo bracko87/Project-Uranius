@@ -11,6 +11,7 @@ export interface WindTickSlice {
  readonly speedKmh:number
  readonly energyMultiplier:number
 }
+export type RoadConstraintWitness=Readonly<{surface:'dry'|'wet'|'saturated';cornerRadiusMeters:number|null;gradientPercent:number;segmentFromKm:number;segmentToKm:number;profileBoundaryKm:number;groupSpeedCapKmh:number;riderCapsKmh:readonly {riderId:string;speedCapKmh:number}[]}>
 export type WeatherAwareWindTickSlice=WindTickSlice&{
  readonly weather?:Readonly<{snapshotId:string;fromSecond:number;toSecond:number;speedMultiplier:number;fatigueMultiplier:number}>
 }
@@ -18,7 +19,8 @@ export type WeatherAwareWindTickSlice=WindTickSlice&{
 /** Split elapsed time first, using the accepted distance integrator in each window. */
 export function integrateDynamicCourseWindTick(
  timeline:DynamicRaceWeather,stageDistanceKm:number,startKm:number,raceSecond:number,
- tickSeconds:number,speedAt:(speedMultiplier:number)=>number,
+ tickSeconds:number,speedAt:(speedMultiplier:number,positionKm?:number)=>number,
+ additionalBoundariesKm?:readonly number[],
 ):Omit<ReturnType<typeof integrateCourseWindTick>,'slices'>&{slices:WeatherAwareWindTickSlice[]}{
  if(!Number.isFinite(stageDistanceKm)||stageDistanceKm<=0||!Number.isFinite(raceSecond)||raceSecond<0||!Number.isFinite(tickSeconds)||tickSeconds<=0||
   !Number.isFinite(startKm)||startKm<0||startKm>stageDistanceKm)throw Error('invalid dynamic wind bounds')
@@ -29,7 +31,7 @@ export function integrateDynamicCourseWindTick(
  for(let i=timeline.indexAt(raceSecond);second<end&&position<stageDistanceKm;i++){
   const interval=timeline.intervals[i]
   const until=Math.min(end,timeline.intervals[i+1]?.fromSecond??end)
-  const part=integrateCourseWindTick(interval.weather,stageDistanceKm,position,until-second,speedAt)
+  const part=integrateCourseWindTick(interval.weather,stageDistanceKm,position,until-second,speedAt,additionalBoundariesKm)
   let at=second
   for(const [index,s] of part.slices.entries()){
    const effects=calculateWeatherPerformanceEffects(interval.weather,s.fromKm)
@@ -47,20 +49,26 @@ export function integrateDynamicCourseWindTick(
 }
 export function integrateCourseWindTick(
  weather:StageWeatherInput, stageDistanceKm:number, startKm:number,
- tickSeconds:number, speedAt:(speedMultiplier:number)=>number,
+ tickSeconds:number, speedAt:(speedMultiplier:number,positionKm?:number)=>number,
+ additionalBoundariesKm?:readonly number[],
 ){
  if(![stageDistanceKm,startKm,tickSeconds].every(Number.isFinite)||
  stageDistanceKm<=0||startKm<0||startKm>stageDistanceKm||tickSeconds<=0)
  throw Error('invalid wind integration bounds')
+ if(additionalBoundariesKm!==undefined&&(!Array.isArray(additionalBoundariesKm)||additionalBoundariesKm.length>4096||
+  additionalBoundariesKm.some(km=>!Number.isFinite(km)||km<0||km>stageDistanceKm)))
+  throw Error('invalid additional course distance boundaries')
  validateCourseBearingSegments(weather,stageDistanceKm)
  const slices:WindTickSlice[]=[]
  let position=startKm, remaining=tickSeconds
- const boundaries=weather.courseBearingSegments?.map(s=>s.toKm)??[stageDistanceKm]
+ const boundaries=additionalBoundariesKm===undefined
+  ?(weather.courseBearingSegments?.map(s=>s.toKm)??[stageDistanceKm])
+  :[...new Set([...(weather.courseBearingSegments?.map(s=>s.toKm)??[]),...additionalBoundariesKm,stageDistanceKm])].sort((a,b)=>a-b)
  for(const boundary of boundaries){
   if(remaining<=0||position>=stageDistanceKm)break
   if(boundary<=position)continue
   const effects=calculateWeatherPerformanceEffects(weather,position)
-  const speed=speedAt(effects.speedMultiplier)
+  const speed=speedAt(effects.speedMultiplier,position)
   if(!Number.isFinite(speed)||speed<0)throw Error('invalid wind integration speed')
   // A stationary group cannot reach a positive-distance boundary.
   const duration=speed===0?Infinity:(boundary-position)*3600/speed

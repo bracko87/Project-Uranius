@@ -1,6 +1,6 @@
 // Offline 043BD adapter: shared movement and energy witnesses.
 import type {StageWeatherInput} from '../domain/StageInput'
-import {integrateCourseWindTick,integrateDynamicCourseWindTick,type WeatherAwareWindTickSlice} from './integrateCourseWindTick'
+import {integrateCourseWindTick,integrateDynamicCourseWindTick,type WeatherAwareWindTickSlice,type RoadConstraintWitness} from './integrateCourseWindTick'
 import type {DynamicRaceWeather} from './dynamicRaceWeather'
 import {calculateCourseWindEnergy} from './calculateCourseWindEnergy'
 type RiderWorkload=Parameters<typeof calculateCourseWindEnergy>[0]
@@ -10,6 +10,9 @@ export interface WindGroupInput {
  readonly neutralSpeedKmh:number
  readonly maximumSpeedKmh:number
  readonly contactTargetId?:string
+ readonly courseBoundariesKm?:readonly number[]
+ readonly roadSpeedCapKmhAt?: (positionKm:number)=>number
+ readonly roadWitnessAt?: (positionKm:number)=>RoadConstraintWitness
  readonly riders:readonly {riderId:string;workload:RiderWorkload;supplyMultiplier:number;shelterBySnapshotId?:Readonly<Record<string,number>>}[]
 }
 type Movement=Omit<ReturnType<typeof integrateCourseWindTick>,'slices'>&{
@@ -56,6 +59,57 @@ function followOnContact(follower:Movement,target:Movement):Movement {
  }
  return follower
 }
+const roadNear=(a:number,b:number)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=1e-8
+function validateRoadWitness(g:WindGroupInput,positionKm:number,stageDistanceKm:number):RoadConstraintWitness{
+ const witness=g.roadWitnessAt!(positionKm),riderIds=g.riders.map(r=>r.riderId).sort()
+ if(!witness||Object.keys(witness).sort().join(',')!==
+  'cornerRadiusMeters,gradientPercent,groupSpeedCapKmh,profileBoundaryKm,riderCapsKmh,segmentFromKm,segmentToKm,surface'||
+  !['dry','wet','saturated'].includes(witness.surface)||!Number.isFinite(witness.gradientPercent)||
+  witness.gradientPercent< -30||witness.gradientPercent>30||
+  !(witness.cornerRadiusMeters===null||Number.isFinite(witness.cornerRadiusMeters)&&witness.cornerRadiusMeters>=5&&witness.cornerRadiusMeters<=2000)||
+  !Number.isFinite(witness.segmentFromKm)||witness.segmentFromKm<0||witness.segmentFromKm>positionKm||
+  !Number.isFinite(witness.segmentToKm)||witness.segmentToKm<=positionKm||witness.segmentToKm>stageDistanceKm||
+  !Number.isFinite(witness.profileBoundaryKm)||witness.profileBoundaryKm<=positionKm||witness.profileBoundaryKm>stageDistanceKm||
+  !Array.isArray(witness.riderCapsKmh)||witness.riderCapsKmh.length!==riderIds.length||
+  !Number.isFinite(witness.groupSpeedCapKmh)||witness.groupSpeedCapKmh<0||witness.groupSpeedCapKmh>g.maximumSpeedKmh)
+  throw Error('invalid wet-road witness geometry or scope')
+ const caps=witness.riderCapsKmh
+ for(let i=0;i<caps.length;i++)if(!caps[i]||Object.keys(caps[i]).sort().join(',')!=='riderId,speedCapKmh'||
+  caps[i].riderId!==riderIds[i]||!Number.isFinite(caps[i].speedCapKmh)||caps[i].speedCapKmh<0||
+  caps[i].speedCapKmh>g.maximumSpeedKmh)throw Error('invalid or incompatible wet-road rider cap witness')
+ const expectedGroupCap=Math.min(...caps.map(r=>r.speedCapKmh)),callbackCap=g.roadSpeedCapKmhAt!(positionKm)
+ if(!roadNear(witness.groupSpeedCapKmh,expectedGroupCap)||!Number.isFinite(callbackCap)||callbackCap<0||
+  callbackCap>g.maximumSpeedKmh||!roadNear(callbackCap,witness.groupSpeedCapKmh))
+  throw Error('wet-road cap callback and complete rider witness disagree')
+ return witness
+}
+function validateRoadBoundaries(g:WindGroupInput,stageDistanceKm:number){
+ const boundaries=g.courseBoundariesKm!
+ if(!Array.isArray(boundaries)||boundaries.length>4096||boundaries.some((km,i)=>!Number.isFinite(km)||km<=0||
+  km>=stageDistanceKm||i>0&&km<=boundaries[i-1]))throw Error('invalid ordered wet-road course boundaries')
+ const complete:number[]=[]
+ let position=0
+ for(let index=0;position<stageDistanceKm&&index<=boundaries.length+2;index++){
+  const witness=validateRoadWitness(g,position,stageDistanceKm)
+  const next=Math.min(witness.segmentToKm,witness.profileBoundaryKm)
+  if(!(next>position))throw Error('wet-road witnesses do not advance across complete course coverage')
+  for(const sampleKm of [(position+next)/2,next-Math.min(1e-9,(next-position)/2)]){
+   const sample=validateRoadWitness(g,sampleKm,stageDistanceKm)
+   if(sample.surface!==witness.surface||sample.cornerRadiusMeters!==witness.cornerRadiusMeters||
+    !roadNear(sample.gradientPercent,witness.gradientPercent)||sample.segmentFromKm!==witness.segmentFromKm||
+    sample.segmentToKm!==witness.segmentToKm||sample.profileBoundaryKm!==witness.profileBoundaryKm||
+    !roadNear(sample.groupSpeedCapKmh,witness.groupSpeedCapKmh)||
+    sample.riderCapsKmh.some((r,i)=>r.riderId!==witness.riderCapsKmh[i]?.riderId||
+     !roadNear(r.speedCapKmh,witness.riderCapsKmh[i]?.speedCapKmh)))
+    throw Error('wet-road witness changes inside its declared boundary interval')
+  }
+  if(next<stageDistanceKm)complete.push(next)
+  position=next
+ }
+ if(position!==stageDistanceKm||complete.length!==boundaries.length||complete.some((km,i)=>km!==boundaries[i]))
+  throw Error('wet-road boundary list is incomplete or inconsistent with geometry witnesses')
+ for(const km of boundaries)validateRoadWitness(g,km,stageDistanceKm)
+}
 export function reviewCourseWindGroupTick(
  weather:StageWeatherInput,stageDistanceKm:number,tickSeconds:number,raceSecond:number,
  groups:readonly WindGroupInput[],
@@ -67,6 +121,13 @@ export function reviewCourseWindGroupTick(
  if(timeline&&JSON.stringify(timeline.opening)!==JSON.stringify(weather))throw Error('dynamic weather opening snapshot mismatch')
  const groupIds=new Set<string>(),riderIds=new Set<string>()
  const sorted=groups.slice().sort((a,b)=>a.groupId.localeCompare(b.groupId))
+ const roadFieldCounts=sorted.map(g=>[g.courseBoundariesKm,g.roadSpeedCapKmhAt,g.roadWitnessAt].filter(x=>x!==undefined).length)
+ if(roadFieldCounts.some(count=>count>0)){
+  if(roadFieldCounts.some(count=>count!==3)||sorted.length!==1||sorted.some(g=>g.contactTargetId!==undefined||
+   g.riders.some(r=>r.shelterBySnapshotId!==undefined)))
+   throw Error('wet-road physical movement supports one complete group without contact or echelon shelter')
+  validateRoadBoundaries(sorted[0],stageDistanceKm)
+ }
  const movements=new Map<string,Movement>()
  for(const g of sorted){
   if(!g.groupId||groupIds.has(g.groupId)||!g.riders.length||
@@ -75,10 +136,29 @@ export function reviewCourseWindGroupTick(
    g.startKm>=stageDistanceKm)
    throw Error('invalid active wind group')
   groupIds.add(g.groupId)
-  const speedAt=(factor:number)=>Math.min(g.maximumSpeedKmh,g.neutralSpeedKmh*factor)
+  const speedAt=(factor:number,positionKm?:number)=>{
+   const km=positionKm??g.startKm,cap=g.roadSpeedCapKmhAt?.(km)??g.maximumSpeedKmh
+   if(g.roadWitnessAt){
+    const witness=validateRoadWitness(g,km,stageDistanceKm)
+    if(!roadNear(cap,witness.groupSpeedCapKmh))throw Error('wet-road speed cap changed during integration')
+   }
+   if(!Number.isFinite(cap)||cap<0||cap>g.maximumSpeedKmh)throw Error('invalid wet-road speed cap')
+   return Math.min(g.maximumSpeedKmh,g.neutralSpeedKmh*factor,cap)
+  }
+  const addRoadWitness=(movement:Movement):Movement=>{
+   if(!g.roadWitnessAt)return movement
+   for(const boundary of g.courseBoundariesKm!)if(boundary>g.startKm&&boundary<movement.nextDistanceKm&&
+    !movement.slices.some(s=>roadNear(s.toKm,boundary)))throw Error('wet-road movement skipped a required course boundary')
+   return {...movement,slices:movement.slices.map(s=>{
+    const roadConstraint=validateRoadWitness(g,s.fromKm,stageDistanceKm)
+    if(s.toKm>roadConstraint.segmentToKm+1e-8||s.toKm>roadConstraint.profileBoundaryKm+1e-8||
+     s.speedKmh>roadConstraint.groupSpeedCapKmh+1e-8)throw Error('wet-road movement slice violates its local constraint')
+    return {...s,roadConstraint} as WeatherAwareWindTickSlice
+   })}
+  }
   movements.set(g.groupId,timeline
-   ?integrateDynamicCourseWindTick(timeline,stageDistanceKm,g.startKm,raceSecond,tickSeconds,speedAt)
-   :integrateCourseWindTick(weather,stageDistanceKm,g.startKm,tickSeconds,speedAt))
+   ?addRoadWitness(integrateDynamicCourseWindTick(timeline,stageDistanceKm,g.startKm,raceSecond,tickSeconds,speedAt,g.courseBoundariesKm))
+   :addRoadWitness(integrateCourseWindTick(weather,stageDistanceKm,g.startKm,tickSeconds,speedAt,g.courseBoundariesKm)))
  }
  const resolved=new Map<string,Movement>()
  function resolve(g:WindGroupInput,visiting:ReadonlySet<string>):Movement {

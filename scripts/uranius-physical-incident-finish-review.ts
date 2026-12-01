@@ -19,11 +19,13 @@ import {reviewCourseWindGroupTick} from '../src/race-engine/simulation/reviewCou
 import {calculateWeatherPerformanceEffects} from '../src/race-engine/simulation/weatherPerformanceEffects'
 import {calculateWeatherFatigueForExposure,calculateWeatherFatigueForSlices} from '../src/race-engine/simulation/runtimeWeatherFatigue'
 import {applyOptionalPreparedWeatherEnergy,resolvePreparedPhysicalWeather,type PreparedWeather} from './uranius-prepared-physical-weather-review'
+import {createWetRoadConstraintAt,validateWetRoadEvidence,WET_ROAD_POLICY,type DescendingCapability,type RoadSegment} from './uranius-wet-road-downhill-review'
 type Episode=Parameters<typeof multiRiderIncidentTick>[1][number]
 type FinalEpisode=Omit<Episode,'phase'>&{phase:Episode['phase']|'finished'}
 type ExactWindMode=boolean|'incident-pursuit'|'mountain-weather'
+type WetRoadConfig={segments:readonly RoadSegment[];capabilityByRider:ReadonlyMap<string,number>}
 const req=(x:unknown,m:string)=>{if(!x)throw Error('043AD: '+m)}
-export function physicalFinishTick(state:SimulationState,episodes:readonly FinalEpisode[],targetId:string,multipliers?:EnergyMultipliers,capabilityAdjustments?:Readonly<Record<string,number>>,terrainCapability=false,weather?:PreparedWeather,exactCourseWind:ExactWindMode=false,timeline?:DynamicRaceWeather,physicalContactTargets?:Readonly<Record<string,string>>,trackedPhysicalGroupIds?:readonly string[],echelonShelterByRider?:Readonly<Record<string,Readonly<Record<string,number>>>>){
+export function physicalFinishTick(state:SimulationState,episodes:readonly FinalEpisode[],targetId:string,multipliers?:EnergyMultipliers,capabilityAdjustments?:Readonly<Record<string,number>>,terrainCapability=false,weather?:PreparedWeather,exactCourseWind:ExactWindMode=false,timeline?:DynamicRaceWeather,physicalContactTargets?:Readonly<Record<string,string>>,trackedPhysicalGroupIds?:readonly string[],echelonShelterByRider?:Readonly<Record<string,Readonly<Record<string,number>>>>,wetRoad?:WetRoadConfig){
  req(!state.completed&&state.input.orders.length===0,'active no-command state required')
  if(physicalContactTargets!==undefined)req(physicalContactTargets!==null&&Object.keys(physicalContactTargets).length>0&&
   Object.keys(physicalContactTargets).length<=16&&exactCourseWind==='mountain-weather'&&timeline instanceof DynamicRaceWeather,
@@ -83,19 +85,29 @@ export function physicalFinishTick(state:SimulationState,episodes:readonly Final
    'invalid bounded physical contact targets')
  }
  const mountainWeather=exactCourseWind==='mountain-weather'
- if(timeline)req(timeline instanceof DynamicRaceWeather&&mountainWeather&&!capabilityAdjustments&&
-  JSON.stringify(timeline.opening)===JSON.stringify(weather?.weather),'dynamic physical weather requires the matched exact mountain opt-in')
- const incidentWind=exactCourseWind==='incident-pursuit'||mountainWeather
+ const wetRoadDownhill=wetRoad!==undefined
+ const weatherExact=mountainWeather||wetRoadDownhill
+ if(wetRoadDownhill){
+  req(exactCourseWind==='mountain-weather'&&wetRoad&&!capabilityAdjustments&&timeline instanceof DynamicRaceWeather&&
+   active.length===0&&!physicalContactTargets&&!trackedPhysicalGroupIds&&!echelonShelterByRider&&
+   Object.keys(state.groups).filter(id=>state.groups[id].active).length===1,
+   'wet-road mode supports only a complete dynamic-weather, no-incident, no-contact single physical group')
+  validateWetRoadEvidence(state.input,wetRoad!.segments,[...wetRoad!.capabilityByRider].map(([riderId,score])=>({riderId,score})))
+ }
+ else req(wetRoad===undefined,'road constraints require explicit wet-road mode')
+ if(timeline)req(timeline instanceof DynamicRaceWeather&&(mountainWeather||wetRoadDownhill)&&!capabilityAdjustments&&
+  JSON.stringify(timeline.opening)===JSON.stringify(weather?.weather),'dynamic physical weather requires the matched exact mountain or wet-road opt-in')
+ const incidentWind=exactCourseWind==='incident-pursuit'||weatherExact
  if(incidentWind&&!target)req(state.groups[targetId]?.distanceKm===limit,'missing finished target evidence')
  const exactWeather=incidentWind&&weather?calculateWeatherPerformanceEffects(weather.weather):undefined
- if(mountainWeather){
+ if(weatherExact){
   const snapshot=weather?.weather
   req(terrainCapability&&state.input.stageFormat==='road_race'&&snapshot&&exactWeather&&snapshot.authority==='stage_weather_snapshot'&&
    ['clear','drizzle','rain','heavy_rain'].includes(snapshot.condition??'')&&
    snapshot.averageTemperatureC!==null&&Number.isFinite(snapshot.averageTemperatureC)&&snapshot.averageTemperatureC>=-10&&snapshot.averageTemperatureC<=45&&
    snapshot.precipitationMm!==null&&Number.isFinite(snapshot.precipitationMm)&&snapshot.precipitationMm>=0&&snapshot.precipitationMm<=100&&
    exactWeather.windContribution.fatigueGainMultiplier===1,
-   'exact mountain weather requires bounded synthetic terrain and stage-wide fatigue')
+   'exact mountain or wet-road weather requires bounded synthetic terrain and stage-wide fatigue')
   req(Object.values(state.riders).every(r=>r.stageStatus==='racing'||r.stageStatus==='finished'),
    'exact mountain weather does not support withdrawal states')
  }
@@ -107,11 +119,16 @@ export function physicalFinishTick(state:SimulationState,episodes:readonly Final
   'invalid exact incident episode or fractional repair deadline')
  if(exactCourseWind)req(segmented&&weather&&weather.weather.source==='synthetic_review_fixture'&&
   state.weatherPerformanceEffectsEnabled===true&&JSON.stringify(state.input.weather)===JSON.stringify(weather.weather)&&
-  (mountainWeather||weather.effects.fatigueGainMultiplier===1)&&multipliers&&(incidentWind||active.length===0)&&
-  (mountainWeather||!incidentWind||(weather.weather.condition==='clear'&&weather.weather.precipitationMm===0&&exactWeather&&
+  (weatherExact||weather.effects.fatigueGainMultiplier===1)&&multipliers&&(incidentWind||active.length===0)&&
+  (weatherExact||!incidentWind||(weather.weather.condition==='clear'&&weather.weather.precipitationMm===0&&exactWeather&&
    Object.values(exactWeather.temperatureContribution).every(value=>value===1)))&&
   !state.groupShelterEnergyEnabled&&!state.experimentalAbsoluteSpeedEffortEnabled,
   'exact course wind requires supported synthetic wind-only workload and explicit incident opt-in')
+ if(wetRoadDownhill)req(weather?.weather.authority==='stage_weather_snapshot'&&terrainCapability&&
+  wetRoad!.capabilityByRider.size===Object.keys(state.riders).length&&
+  Object.keys(state.riders).every(id=>Number.isFinite(wetRoad!.capabilityByRider.get(id)))&&
+  Object.values(state.riders).every(r=>r.stageStatus==='racing'||r.stageStatus==='finished'),
+  'wet-road mode requires frozen complete descending capabilities and supported weather')
  const tickWeather=timeline?timeline.intervals[timeline.indexAt(state.raceSecond)].weather:weather?.weather
  const localFactor=(km:number)=>calculateWeatherPerformanceEffects(tickWeather,km).speedMultiplier
  const exactSpeed=(p:typeof base.proposals[number])=>{
@@ -131,7 +148,10 @@ export function physicalFinishTick(state:SimulationState,episodes:readonly Final
   }
  }
  const exact=exactCourseWind?reviewCourseWindGroupTick(weather!.weather,limit,base.tickSeconds,state.raceSecond,
-  base.proposals.map(p=>({groupId:p.groupId,startKm:p.previousDistanceKm,...exactSpeed(p),
+  base.proposals.map(p=>{
+   const road=wetRoadDownhill?createWetRoadConstraintAt(state.input,wetRoad!.segments,wetRoad!.capabilityByRider,p.riderIds):undefined
+   return {groupId:p.groupId,startKm:p.previousDistanceKm,...exactSpeed(p),
+   ...(road?{courseBoundariesKm:road.boundaries,roadSpeedCapKmhAt:road.speedCapAt,roadWitnessAt:road.at}:{}),
    ...(!active.some(e=>e.groupId===p.groupId||e.helperGroupId===p.groupId)&&physicalContactTargets?.[p.groupId]
     ?{contactTargetId:physicalContactTargets[p.groupId]}:{}),
    maximumSpeedKmh:state.input.settings.maximumSpeedKmh,riders:p.riderIds.map(riderId=>{
@@ -140,7 +160,7 @@ export function physicalFinishTick(state:SimulationState,episodes:readonly Final
      baseSpeedKmh:p.baseSpeedKmh,gradientPercent:p.gradientPercent,stamina:r.attributes.stamina,
      resistance:r.attributes.resistance,recovery:r.attributes.recovery},
      ...(echelonShelterByRider?.[riderId]?{shelterBySnapshotId:echelonShelterByRider[riderId]}:{})}
-   })})),timeline) : undefined
+   })}}),timeline) : undefined
  const preliminary=base.proposals.map(p=>{
   if(exact){
    const m=exact.groups.find(g=>g.groupId===p.groupId)!.movement
@@ -187,12 +207,12 @@ export function physicalFinishTick(state:SimulationState,episodes:readonly Final
       resistance:rider.attributes.resistance,recovery:rider.attributes.recovery},
      group.movement.slices.map(s=>({seconds:s.seconds,multiplier:s.weather!.fatigueMultiplier})))
      :undefined
-    :mountainWeather&&group.movement.finished&&exactWeather!.fatigueGainMultiplier>1
+    :weatherExact&&group.movement.finished&&exactWeather!.fatigueGainMultiplier>1
     ?calculateWeatherFatigueForExposure({currentRuntimeFatigue:rider.runtimeFatigue??0,
      tickSeconds:workload.elapsedSeconds,
      fatigueGainMultiplier:exactWeather!.fatigueGainMultiplier,
      resistance:rider.attributes.resistance,recovery:rider.attributes.recovery})
-    :mountainWeather?a.runtimeFatigueResult:undefined
+    :weatherExact?a.runtimeFatigueResult:undefined
    riders[a.riderId]={...rider,energy:workload.nextEnergy,...(fatigue?{runtimeFatigue:fatigue.nextRuntimeFatigue}:{})}
    // Single-speed gross metadata is not a segmented workload witness.
    // Carry the exact per-slice receipt separately; consumers must use it.
@@ -252,14 +272,14 @@ export function physicalFinishTick(state:SimulationState,episodes:readonly Final
  validateSimulationState(next)
  return {state:next,episodes:updated,pickups,rejoins,movement,energy:energy.applications,results:applied?.newResults??[],crossings:detection.candidates,...(exact?{exactCourseWind:exact}:{}),official:false,hostedWriteAllowed:false}
 }
-export function finishPhysicalIncidentStage(initial:SimulationState,initialEpisodes:readonly Episode[],targetId:string,maximumTicks=1440,multipliers?:EnergyMultipliers,capabilityAdjustments?:Readonly<Record<string,number>>,terrainCapability=false,weather?:PreparedWeather,exactCourseWind:ExactWindMode=false,timeline?:DynamicRaceWeather){
+export function finishPhysicalIncidentStage(initial:SimulationState,initialEpisodes:readonly Episode[],targetId:string,maximumTicks=1440,multipliers?:EnergyMultipliers,capabilityAdjustments?:Readonly<Record<string,number>>,terrainCapability=false,weather?:PreparedWeather,exactCourseWind:ExactWindMode=false,timeline?:DynamicRaceWeather,wetRoad?:WetRoadConfig){
  req(!initial.completed&&Number.isSafeInteger(maximumTicks)&&maximumTicks>0&&maximumTicks<=1440,'invalid continuation scope')
  req(Object.values(initial.riders).every(r=>r.stageStatus==='racing'||r.stageStatus==='dnf'),'pre-finish prefix required')
  let state=initial,episodes:readonly FinalEpisode[]=initialEpisodes
  const ticks:ReturnType<typeof physicalFinishTick>[]=[],results:StageResult[]=[]
  while(!state.completed){
   req(ticks.length<maximumTicks,'finish horizon exceeded')
-  const t=physicalFinishTick(state,episodes,targetId,multipliers,capabilityAdjustments,terrainCapability,weather,exactCourseWind,timeline);state=t.state;episodes=t.episodes;ticks.push(t);results.push(...t.results)
+  const t=physicalFinishTick(state,episodes,targetId,multipliers,capabilityAdjustments,terrainCapability,weather,exactCourseWind,timeline,undefined,undefined,undefined,wetRoad);state=t.state;episodes=t.episodes;ticks.push(t);results.push(...t.results)
  }
  const finishers=Object.values(state.riders).filter(r=>r.stageStatus==='finished'),withdrawn=Object.values(state.riders).filter(r=>r.stageStatus==='dnf').sort((a,b)=>a.riderId.localeCompare(b.riderId))
  req(finishers.length>0&&finishers.length+withdrawn.length===Object.keys(state.riders).length&&new Set(results.map(r=>r.riderId)).size===finishers.length&&results.length===finishers.length,'terminal coverage')
@@ -313,6 +333,37 @@ export function reviewDynamicWeatherStage(evidence:DynamicStageEvidence,expected
 export function verifyDynamicWeatherStageReceipt(evidence:DynamicStageEvidence,expectedSha256:string,receipt:unknown){
  req(isDeepStrictEqual(receipt,reviewDynamicWeatherStage(evidence,expectedSha256)),
   'dynamic weather receipt differs from frozen physical replay')
+}
+export type WetRoadDownhillStageEvidence={
+ provenance:'synthetic_review_fixture';input:StageInput;openingWeather:StageWeatherInput;
+ intervals:readonly WeatherInterval[];repairs:readonly [];supply:EnergyMultipliers;
+ roadSegments:readonly RoadSegment[];descendingCapabilities:readonly DescendingCapability[];
+ policy:typeof WET_ROAD_POLICY
+}
+export function reviewWetRoadDownhillStage(evidence:WetRoadDownhillStageEvidence,expectedSha256:string){
+ req(evidence?.provenance==='synthetic_review_fixture'&&carryoverDigest(evidence)===expectedSha256&&
+  Object.keys(evidence).sort().join(',')==='descendingCapabilities,input,intervals,openingWeather,policy,provenance,repairs,roadSegments,supply'&&
+  isDeepStrictEqual(evidence.policy,WET_ROAD_POLICY),'frozen synthetic wet-road evidence and recognized policy required')
+ const {input,openingWeather,intervals,repairs,supply,roadSegments,descendingCapabilities}=structuredClone(evidence)
+ req(input.weather===undefined&&input.orders.length===0&&input.riders.every(r=>r.equipment===undefined)&&
+  Array.isArray(repairs)&&repairs.length===0&&Object.keys(supply).length===input.riders.length&&input.riders.every(r=>Object.hasOwn(supply,r.riderId)),
+  'wet-road mode excludes repairs, equipment, commands and incomplete energy supply')
+ const capabilityByRider=validateWetRoadEvidence(input,roadSegments,descendingCapabilities)
+ const timeline=new DynamicRaceWeather(openingWeather,input.distanceKm,intervals)
+ const weather=resolvePreparedPhysicalWeather(input,{
+  weatherCondition:openingWeather.condition,precipitationMm:openingWeather.precipitationMm,
+  weatherMultiplier:Math.min(2.5,Math.max(...openingWeather.courseBearingSegments!.map(s=>
+   calculateWeatherPerformanceEffects(openingWeather,s.fromKm).incidentProbabilityMultiplier))),
+ },openingWeather)
+ const initial={...createInitialState(input),input:{...input,weather:openingWeather},weatherPerformanceEffectsEnabled:true}
+ const wetRoad={segments:roadSegments,capabilityByRider}
+ const finish=finishPhysicalIncidentStage(initial,[],'peloton_main',1440,supply,undefined,true,weather,'mountain-weather',timeline,wetRoad)
+ return {...finish,wetRoadEvidenceSha256:expectedSha256,wetRoadPolicy:WET_ROAD_POLICY,
+  roadSegments,descendingCapabilities}
+}
+export function verifyWetRoadDownhillStageReceipt(evidence:WetRoadDownhillStageEvidence,expectedSha256:string,receipt:unknown){
+ req(isDeepStrictEqual(receipt,reviewWetRoadDownhillStage(evidence,expectedSha256)),
+  'wet-road physical receipt differs from frozen replay')
 }
 export function reviewAutomaticPhysicalFinish(args:any){
  const prefix=captureAutomaticOverlappingFinishPrefix(args),p=prefix.finishPrefix!
