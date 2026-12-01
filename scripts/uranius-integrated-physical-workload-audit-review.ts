@@ -7,17 +7,23 @@ import {calculateWeatherPerformanceEffects} from '../src/race-engine/simulation/
 import {DynamicRaceWeather} from '../src/race-engine/simulation/dynamicRaceWeather'
 import {startMultiRiderIncident} from './uranius-multi-rider-incident-motion-review'
 import {carryoverDigest} from './uranius-multistage-carryover-review.mjs'
+import {calculateMultiGroupMovement} from '../src/race-engine/simulation/multiGroupMovement'
+import {createWetRoadConstraintAt,validateWetRoadEvidence,wetRoadSegmentAt} from './uranius-wet-road-downhill-review'
+import {getStageTerrainSample} from '../src/race-engine/simulation/stageProfile'
+import {WET_ROAD_POLICY} from './uranius-wet-road-downhill-review'
 
 const req=(x:unknown,m:string)=>{if(!x)throw Error('043BH workload audit: '+m)}
 const near=(a:number,b:number,tolerance=1e-8)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=tolerance
 
 export function auditIntegratedPhysicalWorkload({mode,evidence,receipt}:any){
- req(['dynamic','crosswind','echelon'].includes(mode)&&evidence?.provenance==='synthetic_review_fixture'&&
+ req(['dynamic','crosswind','echelon','wet-road-downhill'].includes(mode)&&evidence?.provenance==='synthetic_review_fixture'&&
   receipt?.physicalClassificationComputed===true&&receipt.official===false,'recognized synthetic physical stage required')
  const {input,openingWeather,intervals,supply}=evidence
  const timeline=new DynamicRaceWeather(openingWeather,input.distanceKm,intervals)
  const opening={...createInitialState(input),input:{...input,weather:openingWeather},weatherPerformanceEffectsEnabled:true}
  let previous=mode==='dynamic'&&evidence.repairs.length?startMultiRiderIncident(opening,evidence.repairs).state:opening
+ const wetCapabilityByRider=mode==='wet-road-downhill'
+  ?validateWetRoadEvidence(input,evidence.roadSegments,evidence.descendingCapabilities):undefined
  const energyRows:any[]=[],fatigueRows:any[]=[],tickRows:any[]=[]
  req(Array.isArray(receipt.ticks)&&receipt.ticks.length>0,'complete physical tick history required')
  for(const [tickIndex,tick] of receipt.ticks.entries()){
@@ -26,6 +32,7 @@ export function auditIntegratedPhysicalWorkload({mode,evidence,receipt}:any){
   const echelon=mode==='echelon'?receipt.echelonTicks?.[tickIndex]:undefined
   if(mode==='echelon')req(echelon&&echelon.raceSecond===previous.raceSecond,'chronological echelon workload receipt required')
   const movementGroups=new Set<string>(),movementRiders=new Set<string>()
+  const neutralProposals=mode==='wet-road-downhill'?calculateMultiGroupMovement(previous,undefined,true,false).proposals:undefined
   const positionAt=(movement:any,seconds:number)=>{
    let elapsed=0
    for(const slice of movement.slices){
@@ -42,6 +49,9 @@ export function auditIntegratedPhysicalWorkload({mode,evidence,receipt}:any){
    req(!movementGroups.has(group.groupId),'duplicate physical movement group')
    movementGroups.add(group.groupId)
    let position=before.distanceKm,seconds=0
+   const wetRoad=mode==='wet-road-downhill'?createWetRoadConstraintAt(input,evidence.roadSegments,wetCapabilityByRider!,before.riderIds):undefined
+   const neutralProposal=neutralProposals?.find((p:any)=>p.groupId===group.groupId)
+   if(wetRoad)req(neutralProposal,'wet-road replay lacks independent neutral pace')
    for(const slice of movement.slices){
     const witness=slice.weather,interval=timeline.intervals.find((x:any)=>x.id===witness?.snapshotId)
      if(!interval||!witness)throw Error('043BH workload audit: physical slice lacks a known weather snapshot')
@@ -55,6 +65,25 @@ export function auditIntegratedPhysicalWorkload({mode,evidence,receipt}:any){
     req(near(witness.speedMultiplier,effects.speedMultiplier)&&near(witness.fatigueMultiplier,effects.fatigueGainMultiplier)&&
      near(slice.energyMultiplier,Math.max(effects.energyConsumptionMultiplier,effects.staminaConsumptionMultiplier)),
      'slice weather, wind or fatigue multiplier does not reconcile')
+    if(wetRoad){
+     const segment=wetRoadSegmentAt(evidence.roadSegments,slice.fromKm),road=wetRoad.at(slice.fromKm)
+     const gradient=getStageTerrainSample(input,slice.fromKm).gradientPercent
+     const capRows=group.riders.map((r:any)=>{
+      const score=wetCapabilityByRider!.get(r.riderId)!,friction=WET_ROAD_POLICY.friction[segment.surface]
+      const control=gradient<0?WET_ROAD_POLICY.descendingControlMinimum+
+       (WET_ROAD_POLICY.descendingControlMaximum-WET_ROAD_POLICY.descendingControlMinimum)*score/100:1
+      const cap=segment.cornerRadiusMeters===null?input.settings.maximumSpeedKmh:
+       Math.min(input.settings.maximumSpeedKmh,Math.sqrt(friction*WET_ROAD_POLICY.gravityMps2*
+        Math.cos(Math.atan(gradient/100))*segment.cornerRadiusMeters)*3.6*control)
+      return {riderId:r.riderId,speedCapKmh:cap}
+     }).sort((a:any,b:any)=>a.riderId.localeCompare(b.riderId))
+     const independentRoad={surface:segment.surface,cornerRadiusMeters:segment.cornerRadiusMeters,gradientPercent:gradient,
+      riderCapsKmh:capRows,groupSpeedCapKmh:Math.min(...capRows.map((r:any)=>r.speedCapKmh))}
+     const expectedSpeed=Math.min(input.settings.maximumSpeedKmh,neutralProposal!.appliedSpeedKmh*effects.speedMultiplier,independentRoad.groupSpeedCapKmh)
+     req((slice as any).roadConstraint&&carryoverDigest((slice as any).roadConstraint)===carryoverDigest(independentRoad)&&
+      carryoverDigest(independentRoad)===carryoverDigest(road)&&slice.toKm<=segment.toKm+1e-10&&near(slice.speedKmh,expectedSpeed),
+      'road surface, geometry, downhill capability, group cap or speed does not independently reconcile')
+    }
     position=slice.toKm;seconds+=slice.seconds
    }
    req(near(position,movement.nextDistanceKm)&&near(seconds,movement.elapsedSeconds)&&

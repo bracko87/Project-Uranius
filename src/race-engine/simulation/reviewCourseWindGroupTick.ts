@@ -1,6 +1,6 @@
 // Offline 043BD adapter: shared movement and energy witnesses.
 import type {StageWeatherInput} from '../domain/StageInput'
-import {integrateCourseWindTick,integrateDynamicCourseWindTick,type WeatherAwareWindTickSlice} from './integrateCourseWindTick'
+import {integrateCourseWindTick,integrateDynamicCourseWindTick,type WeatherAwareWindTickSlice,type RoadConstraintWitness} from './integrateCourseWindTick'
 import type {DynamicRaceWeather} from './dynamicRaceWeather'
 import {calculateCourseWindEnergy} from './calculateCourseWindEnergy'
 type RiderWorkload=Parameters<typeof calculateCourseWindEnergy>[0]
@@ -10,6 +10,9 @@ export interface WindGroupInput {
  readonly neutralSpeedKmh:number
  readonly maximumSpeedKmh:number
  readonly contactTargetId?:string
+ readonly courseBoundariesKm?:readonly number[]
+ readonly roadSpeedCapKmhAt?: (positionKm:number)=>number
+ readonly roadWitnessAt?: (positionKm:number)=>RoadConstraintWitness
  readonly riders:readonly {riderId:string;workload:RiderWorkload;supplyMultiplier:number;shelterBySnapshotId?:Readonly<Record<string,number>>}[]
 }
 type Movement=Omit<ReturnType<typeof integrateCourseWindTick>,'slices'>&{
@@ -75,10 +78,12 @@ export function reviewCourseWindGroupTick(
    g.startKm>=stageDistanceKm)
    throw Error('invalid active wind group')
   groupIds.add(g.groupId)
-  const speedAt=(factor:number)=>Math.min(g.maximumSpeedKmh,g.neutralSpeedKmh*factor)
+  const speedAt=(factor:number,positionKm?:number)=>Math.min(g.maximumSpeedKmh,g.neutralSpeedKmh*factor,
+   g.roadSpeedCapKmhAt?.(positionKm??g.startKm)??g.maximumSpeedKmh)
+  const addRoadWitness=(movement:Movement):Movement=>g.roadWitnessAt?{...movement,slices:movement.slices.map(s=>({...s,roadConstraint:g.roadWitnessAt!(s.fromKm)} as WeatherAwareWindTickSlice))}:movement
   movements.set(g.groupId,timeline
-   ?integrateDynamicCourseWindTick(timeline,stageDistanceKm,g.startKm,raceSecond,tickSeconds,speedAt)
-   :integrateCourseWindTick(weather,stageDistanceKm,g.startKm,tickSeconds,speedAt))
+   ?addRoadWitness(integrateDynamicCourseWindTick(timeline,stageDistanceKm,g.startKm,raceSecond,tickSeconds,speedAt,g.courseBoundariesKm))
+   :addRoadWitness(integrateCourseWindTick(weather,stageDistanceKm,g.startKm,tickSeconds,speedAt,g.courseBoundariesKm)))
  }
  const resolved=new Map<string,Movement>()
  function resolve(g:WindGroupInput,visiting:ReadonlySet<string>):Movement {
