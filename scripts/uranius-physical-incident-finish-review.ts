@@ -346,7 +346,7 @@ export function reviewWetRoadDownhillStage(evidence:WetRoadDownhillStageEvidence
   isDeepStrictEqual(evidence.policy,WET_ROAD_POLICY),'frozen synthetic wet-road evidence and recognized policy required')
  const {input,openingWeather,intervals,repairs,supply,roadSegments,descendingCapabilities}=structuredClone(evidence)
  req(input.weather===undefined&&input.orders.length===0&&input.riders.every(r=>r.equipment===undefined)&&
-  repairs.length===0&&Object.keys(supply).length===input.riders.length&&input.riders.every(r=>Object.hasOwn(supply,r.riderId)),
+  Array.isArray(repairs)&&repairs.length===0&&Object.keys(supply).length===input.riders.length&&input.riders.every(r=>Object.hasOwn(supply,r.riderId)),
   'wet-road mode excludes repairs, equipment, commands and incomplete energy supply')
  const capabilityByRider=validateWetRoadEvidence(input,roadSegments,descendingCapabilities)
  const timeline=new DynamicRaceWeather(openingWeather,input.distanceKm,intervals)

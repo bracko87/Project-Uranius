@@ -62,13 +62,15 @@ export function createWetRoadConstraintAt(input:StageInput,segments:readonly Roa
  const ids=[...riderIds].sort()
  req(ids.length>0&&new Set(ids).size===ids.length,'nonempty unique physical rider group required')
  const constraint=(km:number)=>{
-  const segment=wetRoadSegmentAt(segments,km),gradient=getStageTerrainSample(input,km).gradientPercent
+  const segment=wetRoadSegmentAt(segments,km),terrain=getStageTerrainSample(input,km),gradient=terrain.gradientPercent
+  const profileBoundaryKm=input.profilePoints.map(p=>p.kilometre).filter(point=>point>km).sort((a,b)=>a-b)[0]??input.distanceKm
   const riderCapsKmh=ids.map(riderId=>({riderId,speedCapKmh:calculateWetRoadSpeedCapKmh({
    surface:segment.surface,cornerRadiusMeters:segment.cornerRadiusMeters,gradientPercent:gradient,
    descendingCapability:capabilityByRider.get(riderId)!,maximumSpeedKmh:input.settings.maximumSpeedKmh,
   })}))
   const groupSpeedCapKmh=Math.min(...riderCapsKmh.map(r=>r.speedCapKmh))
-  return {surface:segment.surface,cornerRadiusMeters:segment.cornerRadiusMeters,gradientPercent:gradient,groupSpeedCapKmh,riderCapsKmh}
+  return {surface:segment.surface,cornerRadiusMeters:segment.cornerRadiusMeters,gradientPercent:gradient,
+   segmentFromKm:segment.fromKm,segmentToKm:segment.toKm,profileBoundaryKm,groupSpeedCapKmh,riderCapsKmh}
  }
  const boundaries=[...new Set([...segments.slice(0,-1).map(s=>s.toKm),
   ...input.profilePoints.map(p=>p.kilometre).filter(km=>km>0&&km<input.distanceKm)])].sort((a,b)=>a-b)

@@ -11,7 +11,7 @@ export interface WindTickSlice {
  readonly speedKmh:number
  readonly energyMultiplier:number
 }
-export type RoadConstraintWitness=Readonly<{surface:'dry'|'wet'|'saturated';cornerRadiusMeters:number|null;gradientPercent:number;groupSpeedCapKmh:number;riderCapsKmh:readonly {riderId:string;speedCapKmh:number}[]}>
+export type RoadConstraintWitness=Readonly<{surface:'dry'|'wet'|'saturated';cornerRadiusMeters:number|null;gradientPercent:number;segmentFromKm:number;segmentToKm:number;profileBoundaryKm:number;groupSpeedCapKmh:number;riderCapsKmh:readonly {riderId:string;speedCapKmh:number}[]}>
 export type WeatherAwareWindTickSlice=WindTickSlice&{
  readonly weather?:Readonly<{snapshotId:string;fromSecond:number;toSecond:number;speedMultiplier:number;fatigueMultiplier:number}>
 }
