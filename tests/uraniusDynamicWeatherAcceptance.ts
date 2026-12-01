@@ -10,7 +10,8 @@ import {calculateWeatherPerformanceEffects} from '../src/race-engine/simulation/
 import {reviewExactMountainWeatherStage,reviewDynamicWeatherStage,verifyDynamicWeatherStageReceipt,type DynamicStageEvidence} from '../scripts/uranius-physical-incident-finish-review'
 import {resolvePreparedPhysicalWeather} from '../scripts/uranius-prepared-physical-weather-review'
 import {startMultiRiderIncident} from '../scripts/uranius-multi-rider-incident-motion-review'
-import {auditExactStage} from '../scripts/uranius-exact-stage-workload-review'
+import {auditExactStage,exactOpeningIncidents} from '../scripts/uranius-exact-stage-workload-review'
+import {auditIntegratedPhysicalWorkload} from '../scripts/uranius-integrated-physical-workload-audit-review'
 import {reviewExactWorkloadTour} from '../scripts/uranius-exact-workload-tour-review'
 import {reviewSportingClassification} from '../scripts/uranius-sporting-classification-review'
 import {carryoverDigest} from '../scripts/uranius-multistage-carryover-review.mjs'
@@ -204,6 +205,20 @@ const sportingArgs={finish:forged,policy:{provenance:P,groupGapSeconds:1,timeLim
  incidents:[],expectedPolicySha256:'',expectedIncidentsSha256:''}
 assert.throws(()=>reviewSportingClassification(sportingArgs),/dynamic weather/)
 assert.throws(()=>reviewSportingClassification({...sportingArgs,exactEvidence:{stage:{provenance:P,input,weather:dry,repairs,supply},expectedSha256:''}}),/dynamic weather/)
+const integratedPolicy={provenance:P,groupGapSeconds:1,timeLimitPercent:100,sprintZoneKm:0,flatFinish:false}
+const integratedIncidents=exactOpeningIncidents(evidence as any)
+const integratedWorkloadAudit=auditIntegratedPhysicalWorkload({mode:'dynamic',evidence,receipt:race})
+const integratedSportingArgs={finish:race,policy:integratedPolicy,incidents:integratedIncidents,
+ expectedPolicySha256:carryoverDigest(integratedPolicy),expectedIncidentsSha256:carryoverDigest(integratedIncidents),
+  integratedEvidence:{mode:'dynamic' as const,stage:evidence,expectedSha256:carryoverDigest(evidence),receipt:race,workloadAudit:integratedWorkloadAudit}}
+const integratedProjection=reviewSportingClassification(integratedSportingArgs)
+assert.equal(integratedProjection.integratedWorkloadAuditSha256,carryoverDigest(integratedWorkloadAudit))
+assert.throws(()=>reviewSportingClassification({...integratedSportingArgs,finish:{...race,classification:[]}}),/supplied physical result conflicts/)
+assert.throws(()=>reviewSportingClassification({...integratedSportingArgs,incidents:[]}),/incident evidence differs from the controlled repair cards/)
+assert.throws(()=>reviewSportingClassification({...integratedSportingArgs,integratedEvidence:{...integratedSportingArgs.integratedEvidence,mode:'unknown'}} as any),/recognized, exclusive integrated mode/)
+assert.throws(()=>reviewSportingClassification({...integratedSportingArgs,exactEvidence:{stage:{provenance:P,input,weather:dry,repairs,supply},expectedSha256:''}} as any),/recognized, exclusive integrated mode/)
+assert.throws(()=>reviewSportingClassification({...integratedSportingArgs,integratedEvidence:{...integratedSportingArgs.integratedEvidence,workloadAudit:{...integratedWorkloadAudit,energy:[]}}}),/independent integrated slice workload audit differs/)
+console.log('PASS integrated dynamic per-slice audit, controlled repair binding and sporting evidence conflict rejection')
 assert.throws(()=>auditExactStage(race,{} as Parameters<typeof auditExactStage>[1],''),/dynamic weather/)
 const tour={provenance:P,firstSource:{},initialResources:[],supplies:[],stages:[{input,runId:'00000000-0000-4000-8000-000000000801',date:'2000-01-01',intervals},
  {input:{...input,stageId:'00000000-0000-4000-8000-000000000802'},runId:'00000000-0000-4000-8000-000000000803',date:'2000-01-02'}]}

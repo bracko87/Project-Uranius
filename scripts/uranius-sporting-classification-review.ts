@@ -3,16 +3,49 @@ import {calculateWeatherPerformanceEffects} from '../src/race-engine/simulation/
 import {carryoverDigest} from './uranius-multistage-carryover-review.mjs'
 import type {finishPhysicalIncidentStage} from './uranius-physical-incident-finish-review'
 import {auditExactStage,exactOpeningIncidents,hasDynamicWeatherReceipts,type ExactStageEvidence} from './uranius-exact-stage-workload-review'
+import {reviewDynamicWeatherStage,type DynamicStageEvidence} from './uranius-physical-incident-finish-review'
+import {reviewCrosswindSeparationStage,reviewCrosswindEchelonStage,type CrosswindStageEvidence,type CrosswindEchelonStageEvidence} from './uranius-crosswind-separation-review'
+import {auditIntegratedPhysicalWorkload} from './uranius-integrated-physical-workload-audit-review'
+import {isDeepStrictEqual} from 'node:util'
 type Finish=ReturnType<typeof finishPhysicalIncidentStage>
 type Policy={provenance:'synthetic_review_fixture',groupGapSeconds:number,timeLimitPercent:number,sprintZoneKm:number,flatFinish:boolean}
 type Incident={incidentId:string,riderId:string,kind:'group_crash'|'individual_crash'|'technical_incident'|'exhaustion',km:number,sourceGroupRiderIds:string[],affectedRiderIds:string[]}
 const req=(x:unknown,m:string)=>{if(!x)throw Error('043AE: '+m)}
 const num=(v:unknown,min:number,max:number)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max
 const round=(x:number)=>Number(x.toFixed(9))
-export function reviewSportingClassification({finish,policy,incidents,expectedPolicySha256,expectedIncidentsSha256,exactEvidence}:{finish:Finish,policy:Policy,incidents:Incident[],expectedPolicySha256:string,expectedIncidentsSha256:string,exactEvidence?:{stage:ExactStageEvidence;expectedSha256:string}}){
- req(!hasDynamicWeatherReceipts(finish),'dynamic weather sporting and accounting are outside scope')
- req(exactEvidence||!finish.ticks.some(t=>t.exactCourseWind||t.energy.some(a=>'exactCourseWindWorkload' in a)),
+type IntegratedEvidence=
+ | {mode:'dynamic';stage:DynamicStageEvidence;expectedSha256:string;receipt:unknown;workloadAudit:unknown}
+ | {mode:'crosswind';stage:CrosswindStageEvidence;expectedSha256:string;receipt:unknown;workloadAudit:unknown}
+ | {mode:'echelon';stage:CrosswindEchelonStageEvidence;expectedSha256:string;receipt:unknown;workloadAudit:unknown}
+export function reviewSportingClassification({finish,policy,incidents,expectedPolicySha256,expectedIncidentsSha256,exactEvidence,integratedEvidence}:{finish:Finish,policy:Policy,incidents:Incident[],expectedPolicySha256:string,expectedIncidentsSha256:string,exactEvidence?:{stage:ExactStageEvidence;expectedSha256:string},integratedEvidence?:IntegratedEvidence}){
+ let integratedWorkloadAudit:any
+ if(integratedEvidence){
+  req(!exactEvidence&&integratedEvidence&&Object.keys(integratedEvidence).sort().join(',')==='expectedSha256,mode,receipt,stage,workloadAudit'&&
+   ['dynamic','crosswind','echelon'].includes(integratedEvidence.mode)&&integratedEvidence.stage?.provenance==='synthetic_review_fixture',
+   'recognized, exclusive integrated mode and frozen evidence required')
+  let replay:any
+  if(integratedEvidence.mode==='dynamic') replay=reviewDynamicWeatherStage(integratedEvidence.stage,integratedEvidence.expectedSha256)
+  else if(integratedEvidence.mode==='crosswind') replay=reviewCrosswindSeparationStage(integratedEvidence.stage,integratedEvidence.expectedSha256)
+  else if(integratedEvidence.mode==='echelon') replay=reviewCrosswindEchelonStage(integratedEvidence.stage,integratedEvidence.expectedSha256)
+  else throw Error('043AE: unrecognized integrated stage mode')
+  req(isDeepStrictEqual(replay,integratedEvidence.receipt),'integrated physical receipt differs from frozen replay')
+  integratedWorkloadAudit=auditIntegratedPhysicalWorkload({mode:integratedEvidence.mode,evidence:integratedEvidence.stage,receipt:replay})
+  req(isDeepStrictEqual(integratedWorkloadAudit,integratedEvidence.workloadAudit),
+   'independent integrated slice workload audit differs from the tour evidence')
+  const replayFinish:Finish=integratedEvidence.mode==='dynamic'?replay:{state:replay.state,classification:replay.classification,
+   classificationSha256:replay.classificationSha256,ticks:replay.ticks,official:false} as Finish
+  req(isDeepStrictEqual(finish,replayFinish),'supplied physical result conflicts with the integrated replay')
+  const expectedIncidentEvidence=integratedEvidence.mode==='dynamic'?exactOpeningIncidents({
+   provenance:'synthetic_review_fixture',input:integratedEvidence.stage.input,
+   weather:integratedEvidence.stage.openingWeather,repairs:integratedEvidence.stage.repairs,
+   supply:integratedEvidence.stage.supply,
+  }):[]
+  req(isDeepStrictEqual(incidents,expectedIncidentEvidence),'integrated incident evidence differs from the controlled repair cards')
+ }else{
+  req(!hasDynamicWeatherReceipts(finish),'dynamic weather sporting and accounting are outside scope')
+  req(exactEvidence||!finish.ticks.some(t=>t.exactCourseWind||t.energy.some(a=>'exactCourseWindWorkload' in a)),
   'exact course wind workload is not supported by post-stage accounting')
+ }
  req(policy.provenance==='synthetic_review_fixture'&&carryoverDigest(policy)===expectedPolicySha256&&carryoverDigest(incidents)===expectedIncidentsSha256,'frozen explicit policy and incidents required')
  const exact=exactEvidence?auditExactStage(finish,exactEvidence.stage,exactEvidence.expectedSha256):undefined
  if(exactEvidence)req(carryoverDigest(exactOpeningIncidents(exactEvidence.stage))===expectedIncidentsSha256,'exact incident witness differs from opening card')
@@ -37,7 +70,16 @@ export function reviewSportingClassification({finish,policy,incidents,expectedPo
   req(!crossingById.has(c.riderId),'duplicate crossing')
   crossingById.set(c.riderId,c)
   const e=t.energy.find(x=>x.riderId===c.riderId)
+  if(!e)throw Error('043AE: missing crossing energy receipt')
   req(e&&num(c.crossingFraction,0,1)&&e.previousEnergy>=0&&e.nextEnergy===finish.state.riders[c.riderId].energy,'missing crossing energy')
+  if(integratedEvidence){
+   req(e.nextEnergy===finish.state.riders[c.riderId].energy,'integrated terminal energy does not reconcile')
+   const audited=finish.state.riders[c.riderId].energy
+   energyById.set(c.riderId,{crossingFraction:c.crossingFraction,previousEnergy:e.previousEnergy,
+    fullTickEnergy:e.nextEnergy,partialTickEnergy:audited,partialTickCost:round(e.previousEnergy-audited),
+    integratedMode:integratedEvidence.mode,receiptSha256:carryoverDigest(integratedEvidence.receipt)})
+   continue
+  }
   if(exact){
    if(!e)throw Error('043AE: missing exact crossing energy')
    const audited=exact.find(r=>r.riderId===c.riderId)!
@@ -93,5 +135,5 @@ export function reviewSportingClassification({finish,policy,incidents,expectedPo
   const otl=time>limitSeconds
   return {riderId:r.riderId,teamId:r.teamId,status:otl?'otl':'finished',physicalRank:r.rank,physicalElapsedSeconds:r.elapsedSeconds,sportingRank:otl?null:++rank,sportingElapsedSeconds:otl?null:time,sportingGapSeconds:otl?null:time-winnerSporting,groupedElapsedSeconds:grouped,adjustedTimeBeforeLimit:time,protectionIncidentId,energy:energyById.get(r.riderId)}
  })
- return {version:'043AE_sporting_classification_review_v1',physicalClassificationSha256:finish.classificationSha256,policySha256:expectedPolicySha256,incidentEvidenceSha256:expectedIncidentsSha256,winnerSportingSeconds:winnerSporting,timeLimitSeconds:limitSeconds,rows,rowsSha256:carryoverDigest(rows),physicalStateUnchanged:true,official:false,hostedWriteAllowed:false,accountingAllowed:false,authoritativeSourceVerified:false,finalClassificationVerified:false}
+ return {version:'043AE_sporting_classification_review_v1',physicalClassificationSha256:finish.classificationSha256,policySha256:expectedPolicySha256,incidentEvidenceSha256:expectedIncidentsSha256,...(integratedWorkloadAudit?{integratedWorkloadAuditSha256:carryoverDigest(integratedWorkloadAudit)}:{}),winnerSportingSeconds:winnerSporting,timeLimitSeconds:limitSeconds,rows,rowsSha256:carryoverDigest(rows),physicalStateUnchanged:true,official:false,hostedWriteAllowed:false,accountingAllowed:false,authoritativeSourceVerified:false,finalClassificationVerified:false}
 }

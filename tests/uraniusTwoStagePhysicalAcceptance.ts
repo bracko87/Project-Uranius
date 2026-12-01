@@ -38,7 +38,7 @@ const second={provenance:P,input:{...input,stageId:nextStage,stageName:'043AG st
 // Selection, repair, classification and readiness rules are not bypassed.
 const preview=reviewPhysicalStageContinuity(packet)
 const previewRows=preview.nextReadiness.receipt.rows
-console.log('INFO 043AG stage1 physical='+JSON.stringify(preview.auto.finish.classification.reduce((m,r)=>(m[r.status]=(m[r.status]??0)+1,m),{}))+' sporting='+JSON.stringify(preview.sporting.rows.reduce((m,r)=>(m[r.status]=(m[r.status]??0)+1,m),{}))+' starters='+previewRows.filter(r=>r.startStatus==='starter').length+' excluded='+previewRows.filter(r=>r.startStatus==='dns').length)
+console.log('INFO 043AG stage1 physical='+JSON.stringify(preview.auto.finish.classification.reduce<Record<string,number>>((m,r)=>(m[r.status]=(m[r.status]??0)+1,m),{}))+' sporting='+JSON.stringify(preview.sporting.rows.reduce<Record<string,number>>((m,r)=>(m[r.status]=(m[r.status]??0)+1,m),{}))+' starters='+previewRows.filter(r=>r.startStatus==='starter').length+' excluded='+previewRows.filter(r=>r.startStatus==='dns').length)
 assert.ok(previewRows.some(r=>r.startStatus==='dns')&&previewRows.filter(r=>r.startStatus==='starter').length>=2,'targeted physical mixed roster witness required')
 let witness=null
 for(const seed of [4,0,1,2,5,6,8,12]){
@@ -110,6 +110,6 @@ console.log('PASS 043AG complete DNS coverage, two-stage cumulative times and ra
 assert.deepEqual(reviewTwoStagePhysical(request),out)
 assert.equal(out.gcSha256,carryoverDigest(out.gc))
 assert.throws(()=>reviewTwoStagePhysical({...request,expectedSecondSha256:'0'.repeat(64)}),/frozen second stage/)
-for(const k of ['official','hostedWriteAllowed','accountingAllowed','authoritativeSourceVerified','finalClassificationVerified'])assert.equal(out[k],false)
+for(const k of ['official','hostedWriteAllowed','accountingAllowed','authoritativeSourceVerified','finalClassificationVerified'] as const)assert.equal(out[k],false)
 console.log('PASS 043AG deterministic two-stage replay and authority guards')
 console.log('PASS 4/4 two-stage physical checks; no hosted connection')
