@@ -52,6 +52,15 @@ const tourPacket={provenance:P,firstSource:source,initialResources,stages:[
 ]}
 const request={packet:tourPacket,expectedPacketSha256:carryoverDigest(tourPacket)}
 const out=reviewMultistagePhysicalTour(request)
+assert.equal(carryoverDigest(out),'442d7b2568157efe307ba510f6d94fcac34e8c9da4bf1fff46cc40083ec00713',
+ 'legacy tour receipt must remain byte-canonically equivalent to origin/main')
+const bonusPacket:any=structuredClone(tourPacket)
+const setBonus=(rows:any[])=>rows.map(r=>r.rider_id===roster[0].riderId?{...r,preparation_applied:true,post_stage_recovery_bonus_points:2}:r)
+bonusPacket.firstSource.modifierRows=setBonus(bonusPacket.firstSource.modifierRows)
+bonusPacket.stages=bonusPacket.stages.map((s:any)=>({...s,modifierRows:setBonus(s.modifierRows)}))
+const bonusOut=reviewMultistagePhysicalTour({packet:bonusPacket,expectedPacketSha256:carryoverDigest(bonusPacket)})
+assert.ok(bonusOut.stages.every((s:any)=>s.receipt.riders.find((r:any)=>r.riderId===roster[0].riderId).workload.postStageRecoveryBonusPoints===2),
+ 'legacy recovery bonus must fall back to preparation modifiers when no supply allocation exists')
 assert.equal(out.stages.length,3)
 const [one,two,three]=out.stages
 assert.equal(one.physicalClassification.length,24)
@@ -127,6 +136,8 @@ console.log('PASS 4/4 multi-stage physical tour checks; no hosted connection')
 // physical modes, and replays each physical receipt before classification.
 const integratedPacket:any=structuredClone(tourPacket)
 integratedPacket.integratedWeather=true
+integratedPacket.initialResources=integratedPacket.initialResources.filter((r:any)=>r.resourceType==='supply')
+integratedPacket.stages=integratedPacket.stages.map((s:any)=>({...s,resourceRequests:s.resourceRequests.filter((r:any)=>r.resourceType==='supply')}))
 integratedPacket.energyBinding={mode:'archived_consumable_fallback_v1',supplies:[{resourceId:'review-supply',teamId:teams[0],supplyKey:'energy_gels'}]}
 const integratedRoster=roster.map((r:any,i:number)=>({...r,attributes:{...r.attributes,flat:50+(i%12)*4}}))
 for(const [i,s] of integratedPacket.stages.entries())s.input={...s.input,riders:integratedRoster,distanceKm:i===2?8:3,profilePoints:[{kilometre:0,elevationMetres:50},{kilometre:i===2?8:3,elevationMetres:50}]}
@@ -151,8 +162,23 @@ assert.equal(integratedTour.stages[0].integratedWeatherMode,'static_exact')
 assert.equal(integratedPacket.stages[0].input.profilePoints.at(-1).elevationMetres,650)
 assert.deepEqual(integratedTour.stages[1].integratedWeatherTimeline.map((w:any)=>w.id),['clear','wet-front'])
 assert.equal(integratedTour.stages[1].receipt.integratedFatiguePolicy.id,'max_observed_canonical_slice_fatigue_gain_multiplier_v1')
-assert.equal(integratedTour.stages[1].receipt.riders.find((r:any)=>r.riderId===roster[0].riderId).workload.incidentEnergyLoss,5)
-assert.equal(integratedTour.stages[1].receipt.riders.find((r:any)=>r.riderId===roster[0].riderId).energyAudit.alreadyAppliedIncidentLoss,5)
+const repairedRider=integratedTour.stages[1].receipt.riders.find((r:any)=>r.riderId===roster[0].riderId)
+assert.equal(repairedRider.workload.incidentEnergyLoss,0,'repair energy is already reflected in physical terminal reserve')
+assert.equal(repairedRider.energyAudit.appliedIncidentEnergyLoss,5)
+assert.ok(repairedRider.workload.startEnergy>5&&repairedRider.effect.finishEnergy>5,
+ 'the repair fixture must retain reserve sufficient to reveal a second deduction')
+assert.deepEqual(repairedRider.workload.incidents,[{incidentId:'opening-mechanical:'+roster[0].riderId,incidentType:'technical_incident'}])
+assert.equal(repairedRider.effect.incidentFatigueLoad,.75,'already-applied repair still contributes the original technical-incident fatigue load')
+const r6=(x:number)=>Math.round((x+Number.EPSILON)*1e6)/1e6,clamp=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x))
+const independentSpent=r6(Math.max(0,repairedRider.workload.startEnergy-repairedRider.workload.rawFinishEnergy))
+assert.equal(repairedRider.effect.totalEnergySpent,independentSpent,'net reserve loss is charged once as workload energy')
+const independentSpentPct=repairedRider.workload.startEnergy>0?independentSpent/repairedRider.workload.startEnergy*100:0
+const independentGross=r6(independentSpent*.16+r6(clamp(integratedPacket.stages[1].input.distanceKm/100,0,3)*1.5)+
+ integratedPacket.stages[1].difficultyCategory*1.2+.75+(repairedRider.effect.finishEnergy<5?
+ (5-repairedRider.effect.finishEnergy)*1.4+Math.max(0,independentSpentPct-92)*.08:0))
+const independentFatigue=Math.round(clamp(repairedRider.workload.effectiveFatigueBeforeStage+
+ Math.max(0,r6(independentGross*repairedRider.workload.postStageFatigueMultiplier-repairedRider.workload.postStageRecoveryBonusPoints)),0,100))
+assert.equal(repairedRider.persistedFatigue,independentFatigue,'persistent fatigue independently includes the single energy debit and actual technical incident')
 assert.ok(integratedTour.stages[1].receipt.riders.every((r:any)=>r.energyAudit&&Number.isFinite(r.energyAudit.fullTickEnergy)&&r.energyAudit.additionalIncidentDeduction===0),
  'dynamic sporting projection must carry replayed terminal energy without charging the incident twice')
 assert.ok(integratedTour.stages[1].integratedEvents.length>0,
@@ -169,6 +195,12 @@ assert.ok(integratedTour.stages[1].receipt.riders.filter((r:any)=>r.workload.eli
  return Math.abs(r.workload.postStageFatigueMultiplier-Math.max(.75,Math.min(1.35,(supplyRow?.postStageFatigueMultiplier??1)*dynamicMax)))<1e-9
 }))
 assert.equal(integratedTour.stages[2].receipt.resources.find((r:any)=>r.before.resourceType==='supply').after.quantity,4)
+for(const stage of integratedTour.stages){
+ const stock=stage.receipt.resources.find((r:any)=>r.before.resourceType==='supply')
+ const allocation=stage.resourceEnergy.allocations.find((a:any)=>a.resourceId===stock.before.resourceId)
+ const usable=allocation?(allocation.usableQuantity??(allocation.available?allocation.requestedQuantity:0)):0
+ assert.equal(stock.effect.quantityUsed,usable,'inventory decrement must equal the audited usable supply allocation')
+}
 assert.ok(integratedTour.gc.length>0&&integratedTour.gc.every((r:any,i:number)=>r.rank===i+1))
 assert.ok(integratedTour.stages.every((s:any)=>s.integratedPhysicalTickCount>0&&/^[a-f0-9]{64}$/.test(s.receipt.integratedPhysicalReceiptSha256)))
 assert.equal(integratedTour.stages[0].receipt.priorSha256,null)
@@ -176,11 +208,23 @@ assert.deepEqual(integratedTour.stages.slice(1).map(s=>s.receipt.priorSha256),in
 const tamperedTour=structuredClone(integratedPacket);tamperedTour.stages[1].integratedWeather.intervals[0].windSpeedKmh=1
 assert.throws(()=>reviewMultistagePhysicalTour({packet:tamperedTour,expectedPacketSha256:carryoverDigest(integratedPacket)}),/frozen tour/)
 const missingMode=structuredClone(integratedPacket);delete missingMode.stages[2].integratedWeather
-assert.throws(()=>reviewMultistagePhysicalTour({packet:missingMode,expectedPacketSha256:carryoverDigest(missingMode)}),/one explicit integrated weather mode/)
+assert.throws(()=>reviewMultistagePhysicalTour({packet:missingMode,expectedPacketSha256:carryoverDigest(missingMode)}),/recognized, exclusive integrated weather mode/)
 const defaultWithoutOptIn=structuredClone(integratedPacket);delete defaultWithoutOptIn.integratedWeather
 assert.throws(()=>reviewMultistagePhysicalTour({packet:defaultWithoutOptIn,expectedPacketSha256:carryoverDigest(defaultWithoutOptIn)}),/integrated weather requires explicit tour opt-in/)
 const unsupportedTour=structuredClone(integratedPacket);unsupportedTour.stages[2].integratedWeather.mode='echelon';unsupportedTour.stages[2].integratedWeather.intervals[0].condition='heavy_rain'
 assert.throws(()=>reviewMultistagePhysicalTour({packet:unsupportedTour,expectedPacketSha256:carryoverDigest(unsupportedTour)}),/opening weather conflicts|clear synthetic weather/)
+const unknownMode=structuredClone(integratedPacket);unknownMode.stages[2].integratedWeather.mode='unknown'
+assert.throws(()=>reviewMultistagePhysicalTour({packet:unknownMode,expectedPacketSha256:carryoverDigest(unknownMode)}),/recognized, exclusive integrated weather mode/)
+const malformedMode=structuredClone(integratedPacket);malformedMode.stages[2].integratedWeather.unreviewedField=true
+assert.throws(()=>reviewMultistagePhysicalTour({packet:malformedMode,expectedPacketSha256:carryoverDigest(malformedMode)}),/recognized, exclusive integrated weather mode/)
+const equipmentMode=structuredClone(integratedPacket);equipmentMode.initialResources.push(tourPacket.initialResources.find((r:any)=>r.resourceType==='equipment'))
+equipmentMode.stages=equipmentMode.stages.map((s:any)=>({...s,resourceRequests:[...s.resourceRequests,tourPacket.stages[0].resourceRequests.find((r:any)=>r.resourceType==='equipment')]}))
+assert.throws(()=>reviewMultistagePhysicalTour({packet:equipmentMode,expectedPacketSha256:carryoverDigest(equipmentMode)}),/equipment and durable assets are continuity-only|do not apply equipment or asset wear/)
+const durableMode=structuredClone(equipmentMode);durableMode.stages=durableMode.stages.map((s:any)=>({...s,resourceRequests:s.resourceRequests.map((r:any)=>r.resourceType==='equipment'?{...r,conditionLossPerRaceDay:0}:r)}))
+assert.throws(()=>reviewMultistagePhysicalTour({packet:durableMode,expectedPacketSha256:carryoverDigest(durableMode)}),/equipment and durable assets are continuity-only/)
+const modifiedPreparation=structuredClone(integratedPacket);modifiedPreparation.firstSource.modifierRows[0].in_stage_energy_cost_multiplier=1.1
+modifiedPreparation.stages[0].modifierRows=modifiedPreparation.firstSource.modifierRows
+assert.throws(()=>reviewMultistagePhysicalTour({packet:modifiedPreparation,expectedPacketSha256:carryoverDigest(modifiedPreparation)}),/duplicate or unsupported preparation energy\/fatigue source|neutral preparation|unsupported legacy eligibility or preparation/)
 for(const k of ['official','hostedWriteAllowed','accountingAllowed','authoritativeSourceVerified','finalClassificationVerified'])assert.equal((integratedTour as any)[k],false)
 console.log(`PASS 043BH three-stage static exact, dynamic and echelon competition; dated recovery, finite stock, GC, deterministic replay; elapsedMs=${(performance.now()-integratedStart).toFixed(0)}`)
 

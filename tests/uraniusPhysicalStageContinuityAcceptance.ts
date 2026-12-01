@@ -77,6 +77,6 @@ assert.throws(()=>buildFrozenReadinessReview({source:bad,expectedSourceSha256:ca
 console.log('PASS 043AF overnight recovery, health handoff and next-stage eligibility')
 assert.deepEqual(reviewPhysicalStageContinuity(packet),out)
 assert.throws(()=>reviewPhysicalStageContinuity({...packet,expectedContinuitySha256:'0'.repeat(64)}),/frozen continuity/)
-for(const k of ['official','hostedWriteAllowed','accountingAllowed','authoritativeSourceVerified','finalClassificationVerified'])assert.equal(out[k],false)
+for(const k of ['official','hostedWriteAllowed','accountingAllowed','authoritativeSourceVerified','finalClassificationVerified'] as const)assert.equal(out[k],false)
 console.log('PASS 043AF deterministic receipt chain and authority guards')
 console.log('PASS 4/4 physical stage continuity checks; no hosted connection')

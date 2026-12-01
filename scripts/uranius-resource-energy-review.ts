@@ -40,7 +40,9 @@ export function resolveResourceEnergyReview({evidence,expectedEvidenceSha256,rea
  })
  const rows=ready.rows.map(r=>{
   const p=r.preparation.modifiers
-  req(!p||(p.inStageEnergyCostMultiplier===1&&p.postStageFatigueMultiplier===1&&p.postStageRecoveryBonusPoints===0&&p.supplyStagePerformancePct===0),'duplicate or unsupported preparation energy/fatigue source')
+   const auditedAllocation=allocations.some((a:any)=>a.teamId===r.teamId&&a.available===true)
+  req(!p||(p.inStageEnergyCostMultiplier===1&&p.postStageFatigueMultiplier===1&&p.supplyStagePerformancePct===0&&
+   (!auditedAllocation||p.postStageRecoveryBonusPoints===0)),'duplicate or unsupported preparation energy/fatigue source')
   const a=allocations.filter(a=>a.teamId===r.teamId&&(fallback||a.available)),sum=k=>a.reduce((n,x)=>n+x.standardized[k],0)
   const fatiguePenalty=fallback?Math.max(0,...a.map(x=>x.standardized.supplyFatiguePenaltyPct)):sum('supplyFatiguePenaltyPct')
   const energyCostMultiplier=round(clamp(1-sum('supplyEnergySavingPct')/100+sum('supplyEnergyPenaltyPct')/100,.88,1.18))
