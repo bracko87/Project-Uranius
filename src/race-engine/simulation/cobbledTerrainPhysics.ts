@@ -10,6 +10,8 @@
 import {createCanonicalHashedValue} from './canonicalSerialization'
 import {calculateCourseWindEnergy} from './calculateCourseWindEnergy'
 import {integrateCourseWindTick} from './integrateCourseWindTick'
+import {calculateRiderEnergyCost} from './energyCost'
+import {calculateWeatherPerformanceEffects} from './weatherPerformanceEffects'
 import type {StageWeatherInput} from '../domain/StageInput'
 import type {RiderEnergyCostInput} from './energyCost'
 
@@ -70,16 +72,25 @@ function validateInput(i:CobbledStageInput):void {
  assert(Object.keys(i).every(k=>allowed.includes(k)),'unknown or unsupported stage input field')
  assert(i&&typeof i==='object'&&i.weather?.source==='synthetic_review_fixture'&&i.weather.condition==='clear'&&i.weather.windSpeedKmh===0,'explicit synthetic calm dry-road input required')
  assert(i.weather.courseBearingSegments&&Array.isArray(i.weather.courseBearingSegments),'complete course bearing input required')
+ let bearingCursor=0
+ for(const [index,b] of i.weather.courseBearingSegments.entries()){
+  assert(b.fromKm===bearingCursor&&finite(b.toKm)&&b.toKm>b.fromKm&&b.toKm<=i.distanceKm,'course bearing coverage must be complete and contiguous')
+  if(index===0)assert(b.courseBearingDegrees===i.weather.directionalWind?.courseBearingDegrees,'opening course bearing mismatch')
+  bearingCursor=b.toKm
+ }
+ assert(bearingCursor===i.distanceKm,'course bearing schedule must cover the complete stage')
  assert(i.weather.precipitationMm===0,'wet or precipitation combinations are not admitted')
  validateCobbledSchedule(i.segments,i.distanceKm)
  assert(Number.isInteger(i.tickSeconds)&&i.tickSeconds>0&&i.tickSeconds<=60,'tickSeconds must be integer 1..60')
  assert(finite(i.baseSpeedKmh)&&i.baseSpeedKmh>0&&finite(i.maximumSpeedKmh)&&i.maximumSpeedKmh>0,'invalid stage speed limits')
  assert(i.riders.length>=2&&i.riders.length<=200,'roster size must be 2..200')
+ assert(i.raceId.length>0&&i.stageId.length>0&&i.seed.length>0,'race, stage and seed identifiers are required')
+ assert(i.openingGroups===undefined,'continuation or supplied opening group evidence is not supported')
  const ids=new Set<string>()
- for(const r of i.riders){assert(Object.keys(r).sort().join(',')==='attributes,energy,riderId','unsupported rider equipment, tactics or repair effects');assert(r.riderId&&!ids.has(r.riderId),'duplicate or empty rider id');ids.add(r.riderId);cobbledSuitabilityScore(r.attributes);assert(finite(r.energy)&&r.energy>=0&&r.energy<=100,'invalid opening energy')}
+ for(const r of i.riders){assert(Object.keys(r).sort().join(',')==='attributes,energy,riderId','unsupported rider equipment, tactics or repair effects');assert(typeof r.riderId==='string'&&r.riderId.trim().length>0&&!ids.has(r.riderId),'duplicate or empty rider id');ids.add(r.riderId);assert(r.attributes&&Object.keys(r.attributes).sort().join(',')==='flat,raceIq,recovery,resistance,sprint,stamina','complete rider attributes are required');cobbledSuitabilityScore(r.attributes);assert(finite(r.energy)&&r.energy>=0&&r.energy<=100,'invalid opening energy')}
  const p=i.policy??COBBLED_POLICY
  assert(JSON.stringify(p)===JSON.stringify(COBBLED_POLICY),'policy must match frozen 043BJ policy')
- assert((i.supplyMultiplier??1)>=.9&&(i.supplyMultiplier??1)<=1,'invalid supply multiplier')
+ assert(finite(i.supplyMultiplier??1)&&(i.supplyMultiplier??1)>=.9&&(i.supplyMultiplier??1)<=1,'invalid supply multiplier')
 }
 
 /** Deterministic complete synthetic race. Group splits occur only at the actual
@@ -89,48 +100,52 @@ function validateInput(i:CobbledStageInput):void {
 export function runCobbledTerrainStage(input:CobbledStageInput):CobbledStageResult {
  validateInput(input)
  const policy=input.policy??COBBLED_POLICY,byId=new Map(input.riders.map(r=>[r.riderId,r]))
- let groups:CobbledGroup[]=(input.openingGroups??[{groupId:'g0',riderIds:input.riders.map(r=>r.riderId).sort(),distanceKm:0,energyByRiderId:Object.fromEntries(input.riders.map(r=>[r.riderId,r.energy])),exposureSecondsByRiderId:Object.fromEntries(input.riders.map(r=>[r.riderId,0]))}]).map(g=>({...g,riderIds:[...g.riderIds].sort(),energyByRiderId:{...g.energyByRiderId},exposureSecondsByRiderId:{...g.exposureSecondsByRiderId}}))
- const all=new Set(input.riders.map(r=>r.riderId)),seen=new Set<string>()
- for(const g of groups){assert(Object.keys(g).sort().join(',')==='distanceKm,energyByRiderId,exposureSecondsByRiderId,groupId,riderIds','malformed opening group');assert(g.groupId&&!seen.has(g.groupId),'duplicate group');seen.add(g.groupId);assert(g.riderIds.length>0&&g.distanceKm>=0&&g.distanceKm<=input.distanceKm,'invalid opening group');for(const id of g.riderIds){assert(all.has(id)&&!groups.some(other=>other!==g&&other.riderIds.includes(id)),'invalid or duplicate group membership');assert(finite(g.energyByRiderId[id])&&g.energyByRiderId[id]>=0&&g.energyByRiderId[id]<=100,'invalid opening group energy');assert(finite(g.exposureSecondsByRiderId[id]??0)&&(g.exposureSecondsByRiderId[id]??0)>=0,'invalid opening exposure')}assert(Object.keys(g.energyByRiderId).sort().join(',')===g.riderIds.slice().sort().join(',')&&Object.keys(g.exposureSecondsByRiderId).every(id=>g.riderIds.includes(id)),'opening group maps do not match membership') }
- assert(groups.flatMap(g=>g.riderIds).length===input.riders.length,'all riders must be represented exactly once')
+ let groups:CobbledGroup[]=[{groupId:'g0',riderIds:input.riders.map(r=>r.riderId).sort(),distanceKm:0,energyByRiderId:Object.fromEntries(input.riders.map(r=>[r.riderId,r.energy])),exposureSecondsByRiderId:Object.fromEntries(input.riders.map(r=>[r.riderId,0]))}]
+ const usedGroupIds=new Set(groups.map(g=>g.groupId))
  const ticks:any[]=[],separationEvents:any[]=[];let raceSecond=0,guard=0
  const finishByRider=new Map<string,{second:number;energy:number}>()
  while(groups.some(g=>g.distanceKm<input.distanceKm)){
   assert(++guard<100000,'stage exceeded tick bound')
   const active=groups.filter(g=>g.distanceKm<input.distanceKm),next:CobbledGroup[]=groups.filter(g=>g.distanceKm===input.distanceKm),tickGroups:any[]=[]
-  for(const g of active){
+  let splitsThisTick=0
+  for(const [activeIndex,g] of active.entries()){
    const members=g.riderIds.map(id=>byId.get(id)!),skills=members.map(r=>cobbledSuitabilityScore(r.attributes)),skill=skills.reduce((a,b)=>a+b,0)/skills.length
-   const startSurface=segmentAt(input.segments,g.distanceKm),effects=cobbledSurfaceEffects(startSurface.surface,skill,policy)
    const boundaries=input.segments.flatMap(s=>[s.fromKm,s.toKm])
    const movement=integrateCourseWindTick(input.weather,input.distanceKm,g.distanceKm,input.tickSeconds,(weatherFactor,km)=>{
     const surface=segmentAt(input.segments,km??g.distanceKm)
     return Math.min(input.maximumSpeedKmh, (members.reduce((sum,r)=>sum+cobbledSurfaceEffects(surface.surface,cobbledSuitabilityScore(r.attributes),policy).speedFactor,0)/members.length)*input.baseSpeedKmh*weatherFactor)
    },boundaries)
-   const slices=movement.slices.map(s=>({...s,energyMultiplier:s.energyMultiplier*cobbledSurfaceEffects(segmentAt(input.segments,s.fromKm).surface,skill,policy).energyMultiplier}))
    const perRider=members.map(r=>{
     const energy=g.energyByRiderId[r.riderId]
+    const skillScore=cobbledSuitabilityScore(r.attributes)
+    const riderSlices=movement.slices.map(s=>({...s,energyMultiplier:s.energyMultiplier*cobbledSurfaceEffects(segmentAt(input.segments,s.fromKm).surface,skillScore,policy).energyMultiplier}))
     const workload:RiderEnergyCostInput={currentEnergy:energy,speedKmh:movement.averageSpeedKmh||1,baseSpeedKmh:input.baseSpeedKmh,gradientPercent:0,tickSeconds:1,stamina:r.attributes.stamina,resistance:r.attributes.resistance,recovery:r.attributes.recovery}
-    const result=calculateCourseWindEnergy(workload,slices,input.supplyMultiplier??1)
-    return {riderId:r.riderId,openingEnergy:energy,energy:result.nextEnergy,energyCost:result.energyCost,uncappedCost:result.uncappedCost}
+    const result=calculateCourseWindEnergy(workload,riderSlices,input.supplyMultiplier??1)
+    const workloadSlices=result.rows.map((row,index)=>({...row,surface:segmentAt(input.segments,row.fromKm).surface,baseEnergyMultiplier:movement.slices[index].energyMultiplier,surfaceEnergyMultiplier:cobbledSurfaceEffects(segmentAt(input.segments,row.fromKm).surface,skillScore,policy).energyMultiplier}))
+    return {riderId:r.riderId,openingEnergy:energy,energy:result.nextEnergy,energyCost:result.energyCost,uncappedCost:result.uncappedCost,workloadSlices}
    })
    const energyByRiderId={...g.energyByRiderId,...Object.fromEntries(perRider.map(r=>[r.riderId,r.energy]))}
-   const exposure={...g.exposureSecondsByRiderId}
-   for(const slice of slices){const surface=segmentAt(input.segments,slice.fromKm).surface;for(const id of g.riderIds)exposure[id]=surface==='asphalt'?0:(exposure[id]??0)+slice.seconds}
+   const exposure={...g.exposureSecondsByRiderId},exposureBefore={...g.exposureSecondsByRiderId}
+   for(const slice of movement.slices){const surface=segmentAt(input.segments,slice.fromKm).surface;for(const id of g.riderIds)exposure[id]=surface==='asphalt'?0:(exposure[id]??0)+slice.seconds}
    const updated={...g,distanceKm:movement.nextDistanceKm,energyByRiderId,exposureSecondsByRiderId:exposure}
-   const auditedMovement={...movement,slices:movement.slices.map((slice,index)=>({...slice,surface:segmentAt(input.segments,slice.fromKm).surface,baseEnergyMultiplier:movement.slices[index].energyMultiplier,surfaceEnergyMultiplier:cobbledSurfaceEffects(segmentAt(input.segments,slice.fromKm).surface,skill,policy).energyMultiplier,appliedEnergyMultiplier:slices[index].energyMultiplier}))}
-   tickGroups.push({groupId:g.groupId,fromKm:g.distanceKm,toKm:movement.nextDistanceKm,movement:auditedMovement,perRider})
+   const auditedMovement={...movement,slices:movement.slices.map(slice=>({...slice,surface:segmentAt(input.segments,slice.fromKm).surface}))}
+   tickGroups.push({groupId:g.groupId,riderIds:g.riderIds.slice(),fromKm:g.distanceKm,toKm:movement.nextDistanceKm,elapsedSeconds:movement.elapsedSeconds,finished:movement.finished,movement:auditedMovement,exposureBefore,exposureAfter:exposure,perRider})
    if(movement.finished){for(const r of perRider)finishByRider.set(r.riderId,{second:raceSecond+movement.elapsedSeconds,energy:r.energy});next.push(updated);continue}
    const cobbleNow=segmentAt(input.segments,Math.min(movement.nextDistanceKm,input.distanceKm-Number.EPSILON)).surface
    if(g.riderIds.length>1&&["moderate_cobble","severe_cobble"].includes(cobbleNow)){
     const ranked=g.riderIds.map(id=>({id,score:cobbledSuitabilityScore(byId.get(id)!.attributes),exposure:exposure[id]??0})).sort((a,b)=>a.score-b.score||a.id.localeCompare(b.id))
     const avg=ranked.reduce((n,r)=>n+r.score,0)/ranked.length
-    const groupPaceFactor=ranked.reduce((n,r)=>n+cobbledSurfaceEffects(cobbleNow,r.score,policy).speedFactor,0)/ranked.length
-    const weak=ranked.map(r=>({...r,paceDeficitKmh:input.baseSpeedKmh*(groupPaceFactor-cobbledSurfaceEffects(cobbleNow,r.score,policy).speedFactor)}))
+    const weatherFactor=calculateWeatherPerformanceEffects(input.weather,movement.nextDistanceKm).speedMultiplier
+    const groupSpeed=Math.min(input.maximumSpeedKmh,input.baseSpeedKmh*weatherFactor*ranked.reduce((n,r)=>n+cobbledSurfaceEffects(cobbleNow,r.score,policy).speedFactor,0)/ranked.length)
+    const weak=ranked.map(r=>({...r,paceDeficitKmh:groupSpeed-Math.min(input.maximumSpeedKmh,input.baseSpeedKmh*weatherFactor*cobbledSurfaceEffects(cobbleNow,r.score,policy).speedFactor)}))
      .filter(r=>avg-r.score>=policy.separationMinimumSkillGap&&r.exposure>=policy.separationExposureSeconds&&r.paceDeficitKmh>0)
-    if(weak.length>0&&weak.length<g.riderIds.length&&groups.length<policy.maximumGroups){
+    if(weak.length>0&&weak.length<g.riderIds.length&&groups.length+splitsThisTick<policy.maximumGroups){
      const weakIds=new Set(weak.map(r=>r.id)),dropped=g.riderIds.filter(id=>weakIds.has(id)),front=g.riderIds.filter(id=>!weakIds.has(id))
      const frontGroup={...updated,riderIds:front,energyByRiderId:Object.fromEntries(front.map(id=>[id,energyByRiderId[id]])),exposureSecondsByRiderId:Object.fromEntries(front.map(id=>[id,exposure[id]]))}
-     const droppedGroup={...updated,groupId:`${g.groupId}:cobble:${raceSecond}`,riderIds:dropped,energyByRiderId:Object.fromEntries(dropped.map(id=>[id,energyByRiderId[id]])),exposureSecondsByRiderId:Object.fromEntries(dropped.map(id=>[id,exposure[id]]))}
+     const droppedGroupId=`${g.groupId}:cobble:${raceSecond}`
+     assert(!usedGroupIds.has(droppedGroupId),'generated group identifier collision')
+     usedGroupIds.add(droppedGroupId);splitsThisTick++
+     const droppedGroup={...updated,groupId:droppedGroupId,riderIds:dropped,energyByRiderId:Object.fromEntries(dropped.map(id=>[id,energyByRiderId[id]])),exposureSecondsByRiderId:Object.fromEntries(dropped.map(id=>[id,exposure[id]]))}
      // Distinct movement speeds next tick create real distance gaps; both
      // memberships begin at exactly this shared movement endpoint.
      next.push(frontGroup,droppedGroup);separationEvents.push({raceSecond:raceSecond+movement.elapsedSeconds,kilometre:movement.nextDistanceKm,sourceGroupId:g.groupId,frontGroupId:frontGroup.groupId,droppedGroupId:droppedGroup.groupId,riderIds:dropped,paceDeficitsKmh:Object.fromEntries(weak.map(r=>[r.id,r.paceDeficitKmh]))})
@@ -148,7 +163,106 @@ export function runCobbledTerrainStage(input:CobbledStageInput):CobbledStageResu
  return {groups,ticks,separationEvents,results,hash,official:false,hostedWriteAllowed:false,accountingAllowed:false,sportingAllowed:false}
 }
 
-/** Replay receipt verification is fail-closed and recomputes from frozen inputs. */
+const close=(a:number,b:number,tolerance=1e-8)=>finite(a)&&finite(b)&&Math.abs(a-b)<=tolerance
+function equalEvidence(a:unknown,b:unknown):boolean {return JSON.stringify(a)===JSON.stringify(b)}
+
+/** Independently checks physics and workload evidence without using the receipt
+ * digest or replay equality as the movement/energy acceptance criterion. */
+export function auditCobbledPhysicalReceipt(input:CobbledStageInput,receipt:CobbledStageResult):true {
+ validateInput(input)
+ assert(receipt&&receipt.official===false&&receipt.hostedWriteAllowed===false&&receipt.accountingAllowed===false&&receipt.sportingAllowed===false,'receipt authority flags are invalid')
+ assert(Array.isArray(receipt.ticks)&&Array.isArray(receipt.groups)&&Array.isArray(receipt.results)&&Array.isArray(receipt.separationEvents),'malformed race receipt')
+ const policy=input.policy??COBBLED_POLICY,byId=new Map(input.riders.map(r=>[r.riderId,r]))
+ type State={riderIds:string[];distanceKm:number;energy:Record<string,number>;exposure:Record<string,number>}
+ const states=new Map<string,State>([['g0',{riderIds:input.riders.map(r=>r.riderId).sort(),distanceKm:0,energy:Object.fromEntries(input.riders.map(r=>[r.riderId,r.energy])),exposure:Object.fromEntries(input.riders.map(r=>[r.riderId,0]))}]])
+ const knownGroupIds=new Set(['g0']),finish=new Map<string,{second:number;energy:number}>(),auditedEvents:any[]=[]
+ for(const [tickIndex,tickUnknown] of receipt.ticks.entries()){
+  const tick=tickUnknown as any,raceSecond=tickIndex*input.tickSeconds
+  assert(tick.raceSecond===raceSecond&&Array.isArray(tick.groups)&&Array.isArray(tick.separations),'tick chronology or shape is invalid')
+  const active=[...states.entries()].filter(([,s])=>s.distanceKm<input.distanceKm).sort((a,b)=>a[0].localeCompare(b[0]))
+  assert(tick.groups.length===active.length,'movement group count disagrees with active membership')
+  for(const [groupIndex,[groupId,state]] of active.entries()){
+   const row=tick.groups[groupIndex]
+   assert(row.groupId===groupId&&equalEvidence(row.riderIds,state.riderIds)&&row.fromKm===state.distanceKm,'group identity, membership or movement origin is inconsistent')
+   assert(close(row.movement.nextDistanceKm,row.toKm)&&row.movement.finished===(row.toKm===input.distanceKm)&&row.elapsedSeconds===row.movement.elapsedSeconds&&close(row.movement.nextDistanceKm-row.fromKm,row.movement.slices.reduce((sum:number,s:any)=>sum+s.speedKmh*s.seconds/3600,0)),'movement distance, finish witness or elapsed witness is inconsistent')
+   assert(row.elapsedSeconds>0&&row.elapsedSeconds<=input.tickSeconds&&(!row.finished||row.elapsedSeconds<input.tickSeconds+1e-8),'invalid full/fractional tick duration')
+   assert(Array.isArray(row.movement.slices)&&row.movement.slices.length>0,'movement has no chronological slices')
+   let cursor=row.fromKm,seconds=0
+   for(const s of row.movement.slices){
+    assert(close(s.fromKm,cursor)&&s.toKm>s.fromKm&&s.seconds>0&&s.speedKmh>0,'movement slices are not contiguous and advancing')
+    const surface=segmentAt(input.segments,s.fromKm)
+    assert(s.surface===surface.surface&&s.toKm<=surface.toKm+1e-9,'movement slice crosses or mislabels a cobbled surface boundary')
+    assert(close(s.toKm-s.fromKm,s.speedKmh*s.seconds/3600),'movement slice distance does not match speed and duration')
+    const wx=calculateWeatherPerformanceEffects(input.weather,s.fromKm).speedMultiplier
+    const expectedSpeed=Math.min(input.maximumSpeedKmh,input.baseSpeedKmh*wx*state.riderIds.reduce((sum,id)=>sum+cobbledSurfaceEffects(surface.surface,cobbledSuitabilityScore(byId.get(id)!.attributes),policy).speedFactor,0)/state.riderIds.length)
+    assert(close(s.speedKmh,expectedSpeed),'movement slice speed violates the applicable surface, skill or maximum-speed policy')
+    cursor=s.toKm;seconds+=s.seconds
+   }
+   assert(close(cursor,row.toKm)&&close(seconds,row.elapsedSeconds),'movement slice terminal coverage or time sum is inconsistent')
+   assert(equalEvidence(row.exposureBefore,state.exposure),'opening exposure does not match prior chronological state')
+   const nextExposure={...state.exposure}
+   for(const s of row.movement.slices){const surface=segmentAt(input.segments,s.fromKm).surface;for(const id of state.riderIds)nextExposure[id]=surface==='asphalt'?0:(nextExposure[id]??0)+s.seconds}
+   assert(equalEvidence(row.exposureAfter,nextExposure),'terminal exposure does not reconcile with surface slices')
+   assert(Array.isArray(row.perRider)&&row.perRider.length===state.riderIds.length&&equalEvidence(row.perRider.map((r:any)=>r.riderId).sort(),state.riderIds.slice().sort()),'workload rider membership is incomplete or duplicated')
+   const nextEnergy:Record<string,number>={}
+   for(const work of row.perRider){
+    const rider=byId.get(work.riderId)!,score=cobbledSuitabilityScore(rider.attributes)
+    assert(work.openingEnergy===state.energy[work.riderId]&&Array.isArray(work.workloadSlices)&&work.workloadSlices.length===row.movement.slices.length,'workload opening reserve or slice coverage is inconsistent')
+    let uncapped=0
+    for(const [sliceIndex,ws] of work.workloadSlices.entries()){
+     const ms=row.movement.slices[sliceIndex],surface=segmentAt(input.segments,ms.fromKm).surface,fx=cobbledSurfaceEffects(surface,score,policy)
+     assert(ws.fromKm===ms.fromKm&&ws.toKm===ms.toKm&&ws.seconds===ms.seconds&&ws.speedKmh===ms.speedKmh&&ws.surface===surface&&close(ws.baseEnergyMultiplier,ms.energyMultiplier)&&close(ws.surfaceEnergyMultiplier,fx.energyMultiplier)&&close(ws.energyMultiplier,ws.baseEnergyMultiplier*ws.surfaceEnergyMultiplier),'individual slice workload witness is inconsistent')
+     const canonical=calculateRiderEnergyCost({currentEnergy:work.openingEnergy,speedKmh:ms.speedKmh,baseSpeedKmh:input.baseSpeedKmh,gradientPercent:0,tickSeconds:1,stamina:rider.attributes.stamina,resistance:rider.attributes.resistance,recovery:rider.attributes.recovery})
+     const gross=canonical.grossEnergyCost*ms.seconds
+     const charge=gross*canonical.efficiencyMultiplier*ws.energyMultiplier*(input.supplyMultiplier??1)
+     assert(close(ws.grossCost,gross)&&close(ws.efficiencyMultiplier,canonical.efficiencyMultiplier)&&close(ws.uncappedCost,charge),'individual per-slice energy calculation does not reconcile')
+     uncapped+=charge
+    }
+    const terminal=Math.max(0,work.openingEnergy-uncapped)
+    assert(close(work.uncappedCost,uncapped)&&close(work.energy,terminal)&&close(work.energyCost,work.openingEnergy-terminal),'individual energy, supply-once or single-reserve-cap reconciliation failed')
+    nextEnergy[work.riderId]=terminal
+   }
+   state.distanceKm=row.toKm;state.energy=nextEnergy;state.exposure=nextExposure
+   if(row.finished)for(const id of state.riderIds)finish.set(id,{second:raceSecond+row.elapsedSeconds,energy:state.energy[id]})
+  }
+  assert(tick.separations.length>=auditedEvents.length&&tick.separations.length<=policy.maximumGroups-1,'separation history must be monotonic and bounded')
+  const newEvents=tick.separations.slice(auditedEvents.length)
+  for(const ev of newEvents){
+   const source=states.get(ev.sourceGroupId),row=tick.groups.find((x:any)=>x.groupId===ev.sourceGroupId)
+   assert(source&&row&&ev.frontGroupId===ev.sourceGroupId&&typeof ev.droppedGroupId==='string'&&!knownGroupIds.has(ev.droppedGroupId),'unknown, duplicate or invalid separation group identifier')
+   assert(ev.kilometre===row.toKm&&close(ev.raceSecond,tick.raceSecond+row.elapsedSeconds)&&row.toKm<input.distanceKm,'separation did not occur at actual prefinish movement endpoint')
+   const current=segmentAt(input.segments,Math.min(row.toKm,input.distanceKm-Number.EPSILON)).surface
+   assert(current==='moderate_cobble'||current==='severe_cobble','separation outside a cobbled sector')
+   const ranked=source.riderIds.map(id=>({id,score:cobbledSuitabilityScore(byId.get(id)!.attributes),exposure:source.exposure[id]}))
+   const mean=ranked.reduce((n,r)=>n+r.score,0)/ranked.length,weather=calculateWeatherPerformanceEffects(input.weather,row.toKm).speedMultiplier
+   const groupSpeed=Math.min(input.maximumSpeedKmh,input.baseSpeedKmh*weather*ranked.reduce((n,r)=>n+cobbledSurfaceEffects(current,r.score,policy).speedFactor,0)/ranked.length)
+   const eligible=ranked.filter(r=>{
+    const deficit=groupSpeed-Math.min(input.maximumSpeedKmh,input.baseSpeedKmh*weather*cobbledSurfaceEffects(current,r.score,policy).speedFactor)
+    return mean-r.score>=policy.separationMinimumSkillGap&&r.exposure>=policy.separationExposureSeconds&&deficit>0
+   }).map(r=>r.id)
+   assert(eligible.length>0&&eligible.length<source.riderIds.length&&equalEvidence(ev.riderIds,eligible),'separation eligibility does not match measured exposure and physically constrained pace')
+   assert(groupSpeed===Math.min(input.maximumSpeedKmh,groupSpeed),'separation group pace is invalid')
+   assert(states.size+1<=policy.maximumGroups,'maximum group count exceeded by simultaneous separation events')
+   const dropped=new Set(eligible),frontIds=source.riderIds.filter(id=>!dropped.has(id))
+   assert(frontIds.length>0&&source.riderIds.every(id=>eligible.includes(id)||frontIds.includes(id)),'separation membership does not partition source group')
+   assert(Object.keys(ev.paceDeficitsKmh).sort().join(',')===eligible.slice().sort().join(',')&&eligible.every(id=>ev.paceDeficitsKmh[id]>0),'positive pace-deficit evidence is incomplete')
+   const splitEnergy=source.energy,splitExposure=source.exposure
+   source.riderIds=frontIds;source.energy=Object.fromEntries(frontIds.map(id=>[id,splitEnergy[id]]));source.exposure=Object.fromEntries(frontIds.map(id=>[id,splitExposure[id]]))
+   states.set(ev.droppedGroupId,{riderIds:eligible,distanceKm:source.distanceKm,energy:Object.fromEntries(eligible.map(id=>[id,splitEnergy[id]])),exposure:Object.fromEntries(eligible.map(id=>[id,splitExposure[id]]))})
+   knownGroupIds.add(ev.droppedGroupId);auditedEvents.push({...ev,_tick:tickIndex})
+  }
+  assert(equalEvidence(tick.separations,auditedEvents.map(({_tick,...ev}:any)=>ev)),'tick separation event chain is inconsistent')
+ }
+ assert(equalEvidence(receipt.separationEvents,auditedEvents.map(({_tick,...ev}:any)=>ev)),'final separation event history is inconsistent')
+ const finalGroups=[...states.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([groupId,s])=>({groupId,riderIds:s.riderIds,distanceKm:s.distanceKm,energyByRiderId:s.energy,exposureSecondsByRiderId:s.exposure}))
+ assert(equalEvidence(receipt.groups,finalGroups)&&finalGroups.every(g=>g.distanceKm===input.distanceKm),'terminal group state or classification coverage is inconsistent')
+ const expectedResults=[...finish].map(([riderId,v])=>({riderId,finishTimeSeconds:v.second,energy:v.energy,rank:0})).sort((a,b)=>a.finishTimeSeconds-b.finishTimeSeconds||a.riderId.localeCompare(b.riderId)).map((r,index)=>({...r,rank:index+1}))
+ assert(equalEvidence(receipt.results,expectedResults)&&expectedResults.length===input.riders.length,'fractional finish time, terminal reserve or final classification witness is inconsistent')
+ return true
+}
+
+/** Replay receipt verification is fail-closed after independent movement and
+ * workload auditing, then additionally checks full deterministic replay. */
 export function verifyCobbledReplay(input:CobbledStageInput,receipt:CobbledStageResult):boolean {
- try {const expected=runCobbledTerrainStage(input);return expected.hash===receipt.hash&&JSON.stringify(expected)===JSON.stringify(receipt)}catch{return false}
+ try {auditCobbledPhysicalReceipt(input,receipt);const expected=runCobbledTerrainStage(input);return expected.hash===receipt.hash&&JSON.stringify(expected)===JSON.stringify(receipt)}catch{return false}
 }
