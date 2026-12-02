@@ -207,12 +207,20 @@ export function auditCombinedSurfaceReceipt(e:CombinedSurfaceEvidence,receipt:Co
   fail(tick.finished===tick.movement.finished&&tick.toKm===tick.movement.nextDistanceKm&&tick.movement.finished===(tick.toKm===e.stage.distanceKm),
    'finish status or terminal movement distance is inconsistent')
   let cursor=position,elapsed=0
+  const slicePhysics:Array<{terrain:ReturnType<typeof terrainAt>;effects:ReturnType<typeof calculateWeatherPerformanceEffects>;surface:CobbledSurface}> = []
   for(const [sliceIndex,s] of tick.movement.slices.entries()){
    const time=raceSecond+elapsed,weatherInterval=sourceWeatherAt(weather,time),combinedInterval=sourceWeatherAt(combined,time),wet=wetAt(e.wetnessIntervals,time),material=surfaceAt(e.materialSegments,cursor),geometry=roadAt(e.roadGeometry,cursor)
    const terrain=terrainAt(e,ids.map(id=>({...initial.riders[id],energy:energy[id]})),cursor),road=roadWitness(e,caps,ids,cursor,time)
    const effects=calculateWeatherPerformanceEffects(weatherInterval.weather,cursor)
    const scoreFactors=ids.map(id=>cobbledSurfaceEffects(material.surface,cobbledSuitabilityScore(attrForCobble(initial.riders[id])),COBBLED_POLICY))
    const cobbleSpeed=scoreFactors.reduce((sum,f)=>sum+f.speedFactor,0)/ids.length
+  const expectedSurfaceEnergy=Object.fromEntries(ids.map(id=>[id,cobbledSurfaceEffects(material.surface,
+   cobbledSuitabilityScore(attrForCobble(initial.riders[id])),COBBLED_POLICY).energyMultiplier]))
+  fail(close(tick.movement.slices[sliceIndex].terrainAppliedSpeedKmh,terrain.appliedSpeedKmh)&&
+   close(tick.movement.slices[sliceIndex].terrainReferenceSpeedKmh,terrain.adjustedBaseSpeedKmh)&&
+   close(tick.movement.slices[sliceIndex].cobbledGroupSpeedFactor,cobbleSpeed)&&
+   eq(tick.movement.slices[sliceIndex].surfaceEnergyMultiplierByRider,expectedSurfaceEnergy),
+   'terrain, cobbled group or per-rider surface workload witness differs from independent source calculations')
    fail(close(s.fromKm,cursor)&&s.seconds>0&&s.speedKmh>0&&close(s.toKm-s.fromKm,s.speedKmh*s.seconds/3600)&&
     close(s.speedKmh,calculateCombinedSurfaceSpeedKmh({terrainSpeedKmh:terrain.appliedSpeedKmh,cobbledSpeedFactor:cobbleSpeed,
      weatherSpeedFactor:effects.speedMultiplier,maximumSpeedKmh:e.stage.settings.maximumSpeedKmh,tractionCapKmh:road.groupSpeedCapKmh})),
@@ -234,27 +242,50 @@ export function auditCombinedSurfaceReceipt(e:CombinedSurfaceEvidence,receipt:Co
     close(s.energyMultiplier,Math.max(effects.energyConsumptionMultiplier,effects.staminaConsumptionMultiplier))&&
     s.toKm<=nextSpatial+1e-9&&close(s.seconds,expectedSeconds),
     'surface, weather, wetness, corner, terrain/profile/bearing boundary or slice duration witness is inconsistent')
+  slicePhysics.push({terrain,effects,surface:material.surface})
    cursor=s.toKm;elapsed+=s.seconds
   }
-  fail(close(cursor,tick.toKm)&&close(elapsed,tick.elapsedSeconds)&&
+  const movementKeys='averageSpeedKmh,elapsedSeconds,finished,nextDistanceKm,slices'
+  const independentlyCalculatedAverage=elapsed>0?(cursor-position)*3600/elapsed:0
+  fail(Object.keys(tick.movement).sort().join(',')===movementKeys&&close(cursor,tick.toKm)&&close(cursor,tick.movement.nextDistanceKm)&&
+   close(elapsed,tick.elapsedSeconds)&&close(elapsed,tick.movement.elapsedSeconds)&&close(tick.movement.averageSpeedKmh,independentlyCalculatedAverage)&&
    (tick.finished?tick.elapsedSeconds<e.stage.settings.tickSeconds+1e-8:close(tick.elapsedSeconds,e.stage.settings.tickSeconds)),
-   'tick spatial coverage, complete duration or fractional finish is invalid')
+   'tick movement summary, spatial coverage, complete duration or fractional finish is invalid')
   fail(Array.isArray(tick.riders)&&tick.riders.length===ids.length&&eq(tick.riders.map((r:any)=>r.riderId).sort(),ids),'tick workload roster is incomplete')
   const tickOpeningEnergy={...energy},tickOpeningFatigue={...fatigue},nextEnergy:Record<string,number>={},nextFatigue:Record<string,number>={}
   for(const work of tick.riders){
-   const rider=initial.riders[work.riderId],surfaceMultipliers=tick.movement.slices.map((s:any)=>cobbledSurfaceEffects(s.materialSurface,cobbledSuitabilityScore(attrForCobble(rider)),COBBLED_POLICY).energyMultiplier)
-   const refs=tick.movement.slices.map((s:any)=>terrainAt(e,ids.map(id=>({...initial.riders[id],energy:tickOpeningEnergy[id]})),s.fromKm).adjustedBaseSpeedKmh)
-   const expected=calculateCourseWindEnergy({currentEnergy:tickOpeningEnergy[work.riderId],baseSpeedKmh:e.stage.settings.maximumSpeedKmh,gradientPercent:0,
-    stamina:rider.attributes.stamina,resistance:rider.attributes.resistance,recovery:rider.attributes.recovery},tick.movement.slices,e.supply[work.riderId],undefined,e.openingWeather,
-    {baseSpeedKmhBySlice:refs,additionalEnergyMultiplierBySlice:surfaceMultipliers})
+   const rider=initial.riders[work.riderId]
+   fail(Object.keys(work).sort().join(',')==='energy,energyCost,openingEnergy,riderId,supplyMultiplier,uncappedCost,weatherFatigueDiagnostic,workloadSlices'&&
+    work.supplyMultiplier===e.supply[work.riderId]&&Array.isArray(work.workloadSlices)&&work.workloadSlices.length===tick.movement.slices.length,
+    'per-rider supply or complete workload receipt is malformed')
    fail(work.openingEnergy===tickOpeningEnergy[work.riderId],'per-rider workload opening reserve does not reconcile')
-   fail(close(work.uncappedCost,expected.uncappedCost)&&close(work.energyCost,expected.energyCost)&&close(work.energy,expected.nextEnergy),
-    'per-rider weather, terrain, cobbled workload, supply-once or reserve-cap total does not reconcile')
-   fail(eq(work.workloadSlices,expected.rows),'per-rider canonical workload slices do not reconcile')
+   let independentUncappedCost=0
+   for(const [index,s] of tick.movement.slices.entries()){
+    const physics=slicePhysics[index],terrain=physics.terrain
+    const cobble=cobbledSurfaceEffects(physics.surface,cobbledSuitabilityScore(attrForCobble(rider)),COBBLED_POLICY).energyMultiplier
+    const weatherMultiplier=Math.max(physics.effects.energyConsumptionMultiplier,physics.effects.staminaConsumptionMultiplier)
+    const durationMinutes=s.seconds/60,speedRatio=s.speedKmh/terrain.adjustedBaseSpeedKmh
+    const baseCost=durationMinutes*.1,speedCost=durationMinutes*Math.max(0,speedRatio-.5)*.2
+    const uphillCost=durationMinutes*Math.max(0,s.roadConstraint.gradientPercent)*.03
+    const downhillRelief=durationMinutes*Math.min(Math.max(0,-s.roadConstraint.gradientPercent),10)*.01
+    const attributeScore=rider.attributes.stamina*.5+rider.attributes.resistance*.3+rider.attributes.recovery*.2
+    const efficiencyMultiplier=1-(attributeScore/100)*.4
+    const grossCost=Math.max(0,baseCost+speedCost+uphillCost-downhillRelief)
+    const uncappedCost=grossCost*efficiencyMultiplier*weatherMultiplier*cobble*e.supply[work.riderId]
+    const actual=work.workloadSlices[index],expected={...s,grossCost,efficiencyMultiplier,uncappedCost}
+    fail(Object.keys(actual).sort().join(',')===Object.keys(expected).sort().join(',')&&
+     eq({...actual,grossCost:0,efficiencyMultiplier:0,uncappedCost:0},{...expected,grossCost:0,efficiencyMultiplier:0,uncappedCost:0})&&
+     close(actual.grossCost,grossCost)&&close(actual.efficiencyMultiplier,efficiencyMultiplier)&&close(actual.uncappedCost,uncappedCost),
+     'independent per-slice gross, canonical efficiency, weather, local-grade, terrain, cobble or supply workload differs')
+    independentUncappedCost+=uncappedCost
+   }
+   const independentNextEnergy=Math.max(0,tickOpeningEnergy[work.riderId]-independentUncappedCost)
+   fail(close(work.uncappedCost,independentUncappedCost)&&close(work.energyCost,tickOpeningEnergy[work.riderId]-independentNextEnergy)&&
+    close(work.energy,independentNextEnergy),'per-rider accumulated workload or terminal reserve does not reconcile')
    const fatigueExpected=calculateWeatherFatigueForSlices({currentRuntimeFatigue:tickOpeningFatigue[work.riderId],tickSeconds:tick.elapsedSeconds,
     resistance:rider.attributes.resistance,recovery:rider.attributes.recovery},tick.movement.slices.map((s:any)=>({seconds:s.seconds,multiplier:s.weather.fatigueMultiplier})))
    fail(eq(work.weatherFatigueDiagnostic,fatigueExpected),'canonical weather-fatigue diagnostic differs from chronological exposure')
-   nextEnergy[work.riderId]=expected.nextEnergy;nextFatigue[work.riderId]=fatigueExpected.nextRuntimeFatigue
+   nextEnergy[work.riderId]=independentNextEnergy;nextFatigue[work.riderId]=fatigueExpected.nextRuntimeFatigue
   }
   Object.assign(energy,nextEnergy);Object.assign(fatigue,nextFatigue)
   position=cursor;raceSecond+=elapsed;finished=tick.finished

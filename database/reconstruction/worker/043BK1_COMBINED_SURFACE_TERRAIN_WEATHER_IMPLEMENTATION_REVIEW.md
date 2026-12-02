@@ -1,6 +1,6 @@
 # 043BK.1 — Combined surface, terrain and dynamic weather review
 
-Status: offline experimental implementation on `review/043bk1-combined-surface-terrain-weather`; not owner-accepted, merged or activated. Base: latest `origin/main` `60dbfe7b3594c411cd569355e15b4c4576a7108b`. Owner-verified baseline remains 310/310.
+Status: offline experimental implementation on `review/043bk1-combined-surface-terrain-weather`; not merged or activated. Base: latest `origin/main` `60dbfe7b3594c411cd569355e15b4c4576a7108b`. The owner verified the original four 043BK.1 native groups, bringing the cumulative owner-verified baseline to 314/314. The targeted source-review refinements below remain pending owner-native verification.
 
 ## Shared execution architecture
 
@@ -35,7 +35,7 @@ All **19 existing offline regression suites** passed: course-wind energy, group,
 
 TypeScript 5.9.3 exact-base and review commands both exited 2 with 2,488 inherited diagnostics (4,800 complete output lines). After normalizing only each checkout root, the entire ordered diagnostic text, including messages and context, is identical. This change introduced or resolved zero diagnostics; this is parity with an existing non-clean repository, not a clean typecheck.
 
-CRLF-aware whitespace checks are recorded in the final commit. Focused acceptance groups and local regressions do not increase owner-native acceptance: the baseline remains **310/310**.
+CRLF-aware whitespace checks are recorded in the final commit. The original owner-accepted combined-stage groups are included in the cumulative **314/314** baseline; the local source-review refinements below do not add further owner-native groups.
 
 ## Windows CMD reproduction
 
@@ -68,3 +68,15 @@ C:\Users\Aleks\AppData\Roaming\npm\tsc.cmd --noEmit --incremental false --pretty
 ## Explicit limitations and next gates
 
 This mode supports a single shared group only. It rejects split/contact/pursuit, repair, equipment, echelon, tactical commands, sporting classification and multistage accounting. It does not infer wetness from rain, model water accumulation or drying, simulate continuous braking, crashes, equipment effects or wind-driven separation. One group uses the most restrictive member traction cap; this is an explicit shared-speed synthetic constraint. No production runtime route consumes this adapter. Proposed 043BK.2–.6 remain separate future gates; this review does not pre-approve or implement them.
+
+## Targeted source-review refinements (2026-12-02)
+
+The receipt auditor independently recomputes each slice's terrain-applied and terrain-reference speeds, group cobbled speed factor, every rider-specific cobbled energy multiplier, canonical weather multiplier, local grade workload, canonical efficiency, gross energy cost, supply-adjusted uncapped cost, accumulated reserve debit and terminal reserve. It no longer calls `calculateCourseWindEnergy` during auditing. It verifies each rider's recorded supply multiplier and the movement summary (`elapsedSeconds`, `averageSpeedKmh`, `nextDistanceKm`, finish flag and chronological slice coverage) from the slices.
+
+`calculateCourseWindEnergy` rejects non-plain, unknown or empty option shapes, null options, accessors, sparse or wrong-length arrays, undefined entries, nonfinite/out-of-range factors and extra array properties. Omitted per-slice arrays remain the explicit neutral fallback. Default output rows remain unchanged, and the accepted 043BI receipt digest is still tested.
+
+The sporting rejection fixture supplies the actual 24-rider combined receipt and is refused because the mode is not among the sporting adapter's admitted modes. The multistage rejection fixture has a valid three-stage schedule, synthetic source identities, teams/riders, resources and actual combined receipt; the tour adapter rejects specifically at its unsupported integrated-mode gate. Adversarial tests mutate each corrected witness, recompute the receipt digest, and verify rejection. A separate forged case adjusts movement speed/distance summary and per-rider workload arithmetic consistently, recomputes the receipt digest, and is still rejected against frozen physics evidence.
+
+Final focused acceptance: **4/4 groups PASS**. All **19 relevant offline regression suites PASS** on the refined code. The complete 24-rider fixture remains 125 ticks, 143 slices and 27 wet-cobble slices; measured execution was 3.10 seconds. The existing three-stage and 21-stage tour regressions completed in 9.311 seconds and 8.583 seconds respectively. Application build exited **0**. Full TypeScript 5.9.3 exact-base/review comparison used identical lockfile dependency trees: both exited **2** with 2,488 inherited diagnostics across 4,800 output lines; ordered normalized full text is identical, with zero introduced or resolved diagnostics. CRLF-aware whitespace checks passed. The owner-verified baseline remains **314/314**; the refinements do not increase it.
+
+This addendum does not change physical coefficients, legacy hashes, single-group admission, sporting or accounting authority, and does not access hosted services or activate the official race engine.

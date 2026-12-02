@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import type {StageInput,StageWeatherInput} from '../src/race-engine/domain/StageInput'
 import {COMBINED_SURFACE_POLICY,auditCombinedSurfaceReceipt,calculateCombinedSurfaceSpeedKmh,runCombinedSurfacePhysicalStage,verifyCombinedSurfaceReplay,type CombinedSurfaceEvidence} from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
+import {calculateCourseWindEnergy} from '../src/race-engine/simulation/calculateCourseWindEnergy'
 import {reviewCourseWindGroupTick} from '../src/race-engine/simulation/reviewCourseWindGroupTick'
 import {carryoverDigest} from '../scripts/uranius-multistage-carryover-review.mjs'
 import {reviewSportingClassification} from '../scripts/uranius-sporting-classification-review'
@@ -106,6 +107,21 @@ const constrained=wetCornerRun.ticks.flatMap(t=>t.movement.slices).find((s:any)=
 const unconstrained=wetNoCornerRun.ticks.flatMap(t=>t.movement.slices).find((s:any)=>Math.abs(s.fromKm-4)<1e-9)
 assert.ok(constrained&&unconstrained);near(constrained.fromKm,unconstrained.fromKm)
 assert.ok(constrained.speedKmh<unconstrained.speedKmh,'matched wet descent with supplied corner geometry must be traction-limited')
+const optionSlices=race.ticks[0].movement.slices,optionRider={currentEnergy:80,baseSpeedKmh:50,gradientPercent:0,stamina:70,resistance:65,recovery:60}
+const validOptions={baseSpeedKmhBySlice:optionSlices.map(()=>50),additionalEnergyMultiplierBySlice:optionSlices.map(()=>1.05)}
+assert.ok(calculateCourseWindEnergy(optionRider,optionSlices,1,undefined,openingWeather,validOptions).uncappedCost>0)
+const sparseBase=[...validOptions.baseSpeedKmhBySlice];delete (sparseBase as any)[0]
+assert.throws(()=>calculateCourseWindEnergy(optionRider,optionSlices,1,undefined,openingWeather,{...validOptions,baseSpeedKmhBySlice:sparseBase} as any),/shape|missing/)
+const missingEntry=[...validOptions.additionalEnergyMultiplierBySlice];missingEntry[0]=undefined as any
+assert.throws(()=>calculateCourseWindEnergy(optionRider,optionSlices,1,undefined,openingWeather,{additionalEnergyMultiplierBySlice:missingEntry} as any),/invalid/)
+assert.throws(()=>calculateCourseWindEnergy(optionRider,optionSlices,1,undefined,openingWeather,
+ {baseSpeedKmhBySlice:Array.from({length:optionSlices.length+1},()=>50)} as any),/shape/)
+assert.throws(()=>calculateCourseWindEnergy(optionRider,optionSlices,1,undefined,openingWeather,{...validOptions,unknownFactor:1} as any),/unsupported/)
+const hiddenOption={...validOptions};Object.defineProperty(hiddenOption,'unknownFactor',{value:1})
+assert.throws(()=>calculateCourseWindEnergy(optionRider,optionSlices,1,undefined,openingWeather,hiddenOption as any),/unsupported/)
+assert.throws(()=>calculateCourseWindEnergy(optionRider,optionSlices,1,undefined,openingWeather,{} as any),/unsupported/)
+assert.throws(()=>calculateCourseWindEnergy(optionRider,optionSlices,1,undefined,openingWeather,null as any),/shape/)
+assert.throws(()=>calculateCourseWindEnergy(optionRider,optionSlices,1,undefined,openingWeather,{additionalEnergyMultiplierBySlice:optionSlices.map(()=>1.4)} as any),/invalid/)
 console.log(`PASS 2/4 complete 24-rider mixed mountain stage; ticks=${race.ticks.length}, slices=${raceSlices.length}, simultaneousBoundaryKm=2.000000, boundarySecond=${simultaneousSecond.toFixed(3)}, wetCobbles=${raceSlices.filter((s:any)=>s.materialSurface!=='asphalt'&&s.roadConstraint.surface!=='dry').length}, runtime=${elapsed.toFixed(1)}ms`)
 
 // Group 3: one continuous stage composes ascent/descent, cobble, dynamic rain/wind, explicit wetness and workload.
@@ -114,10 +130,33 @@ assert.ok(new Set(raceSlices.map((s:any)=>s.sourceWeatherSnapshotId)).size>=4)
 assert.ok(raceSlices.some((s:any)=>s.roadConstraint.surface==='dry')&&raceSlices.some((s:any)=>s.roadConstraint.surface==='wet')&&raceSlices.some((s:any)=>s.roadConstraint.surface==='saturated'))
 assert.ok(race.ticks.every((t:any)=>t.movement.finished===false||t===race.ticks.at(-1)))
 assert.ok(race.terminalWeatherFatigueDiagnostic[riders[0].riderId]>=0,'weather fatigue remains diagnostic only')
-assert.throws(()=>reviewSportingClassification({finish:race as any,policy:{} as any,incidents:[],expectedPolicySha256:'',expectedIncidentsSha256:'',integratedEvidence:{mode:'043BK1_combined_surface_terrain_weather_v1'} as any}),/recognized, exclusive integrated mode/)
-const tourPacket={provenance:'synthetic_review_fixture',integratedWeather:true,firstSource:{stageNumber:1,stageId:stage.stageId,runId:uuid(901),date:'2026-03-01',difficultyCategory:1},stages:[],initialResources:[]}
+const sportingPolicy={provenance:'synthetic_review_fixture' as const,groupGapSeconds:1,timeLimitPercent:10,sprintZoneKm:0,flatFinish:false},noIncidents:any[]=[]
+assert.throws(()=>reviewSportingClassification({finish:race as any,policy:sportingPolicy,incidents:noIncidents,
+ expectedPolicySha256:carryoverDigest(sportingPolicy),expectedIncidentsSha256:carryoverDigest(noIncidents),
+ integratedEvidence:{mode:'043BK1_combined_surface_terrain_weather_v1',stage:combinedEvidence,expectedSha256:carryoverDigest(combinedEvidence),
+  receipt:race,workloadAudit:auditCombinedSurfaceReceipt(combinedEvidence,race)} as any}),/recognized, exclusive integrated mode and frozen evidence required/)
+const tourRunIds=[uuid(901),uuid(902),uuid(903)],tourStageIds=[uuid(801),uuid(802),uuid(803)],tourDates=['2026-03-01','2026-03-02','2026-03-03']
+const firstTourStage={...stage,stageId:tourStageIds[0],seed:'043bk1-tour-1'}
+const firstTourSource={provenance:'synthetic_review_fixture',completeSyntheticEvidence:true,raceId:stage.raceId,stageId:firstTourStage.stageId,
+ runId:tourRunIds[0],date:tourDates[0],stageNumber:1,difficultyCategory:1,
+ participants:riders.map(r=>({race_id:stage.raceId,stage_id:firstTourStage.stageId,rider_id:r.riderId,team_id:r.teamId,accepted:true,selected:true,selection_blocked:false})),
+ riderRows:riders.map(r=>({race_id:stage.raceId,stage_id:firstTourStage.stageId,rider_id:r.riderId,team_id:r.teamId,fatigue_before_stage:0,fatigue:0,
+  start_stamina:r.attributes.stamina,morale:50,recovery:r.attributes.recovery,availability_status:'fit'})),
+ modifierRows:riders.map(r=>({race_id:stage.raceId,stage_id:firstTourStage.stageId,rider_id:r.riderId,team_id:r.teamId,preparation_applied:false,
+  equipment_selected:false,in_stage_energy_cost_multiplier:1,post_stage_fatigue_multiplier:1,equipment_fatigue_reduction_pct:0,
+  post_stage_recovery_bonus_points:0,non_neutral_command_capability_bonus:0,equipment_engine_stage_bonus_pct:0,
+  supply_stage_performance_pct:0,health_incident_risk_multiplier:1,mechanical_incident_risk_multiplier:1,mechanical_time_loss_multiplier:1,equipment_condition_factor:1})),
+ prior:null,expectedPriorSha256:null,recoveryReceipts:[]}
+const tourStages=tourStageIds.map((stageId,i)=>({input:{...stage,stageId,seed:`043bk1-tour-${i+1}`},runId:tourRunIds[i],date:tourDates[i],difficultyCategory:1,
+ weatherCancelled:false,context:{terrainType:'mountain',weatherCondition:'clear',precipitationMm:0,rainProbabilityPct:0,weatherMultiplier:1,severeWeather:false,
+  flatSprint:false,plans:riders.map(r=>({riderId:r.riderId,stageRole:'domestique',commands:{phase1:'hold',phase2:'hold',phase3:'hold',phase4:'hold'}})),gcStandings:[]},
+ policy:sportingPolicy,modifierRows:firstTourSource.modifierRows.map((m:any)=>({...m,stage_id:stageId})),recovery:[],
+ resourceRequests:[{resourceType:'supply',resourceId:'synthetic-tour-supply',selectedQuantity:0,selectedStageUses:0,conditionLossPerRaceDay:0}],
+ integratedWeather:{mode:'043BK1_combined_surface_terrain_weather_v1',receipt:race}}))
+const tourPacket={provenance:'synthetic_review_fixture',integratedWeather:true,firstSource:firstTourSource,stages:tourStages,
+ initialResources:[{resourceType:'supply',resourceId:'synthetic-tour-supply',teamId:teamIds[0],quantity:100,stageUsesRemaining:null,maxStageUses:null,condition:null,lastUsedDate:null}]}
 assert.throws(()=>reviewMultistagePhysicalTour({packet:tourPacket,expectedPacketSha256:carryoverDigest(tourPacket)}),
- 'the single-stage combined receipt must not be accepted as multistage evidence')
+ /one recognized, exclusive integrated weather mode required per stage/)
 console.log('PASS 3/4 unified dynamic mountain execution, changing wind/rain/wetness, individual workload and explicit sporting/tour refusal')
 
 // Group 4: independent audit/replay reject altered boundaries, physics, workloads, state and chronology.
@@ -141,6 +180,18 @@ const attacks=[
  (r:any)=>{r.ticks.push({raceSecond:999999,groupId:'g0',riderIds:[],fromKm:24,toKm:24,elapsedSeconds:0,finished:true,movement:{slices:[],finished:true}})},
 ]
 for(const attack of attacks){const bad=clone();attack(bad);assert.throws(()=>auditCombinedSurfaceReceipt(combinedEvidence,bad));assert.equal(verifyCombinedSurfaceReplay(combinedEvidence,bad),false)}
+const witnessAttacks=[
+ (r:any)=>{r.ticks[0].movement.slices[0].terrainAppliedSpeedKmh+=.1},
+ (r:any)=>{r.ticks[0].movement.slices[0].terrainReferenceSpeedKmh+=.1},
+ (r:any)=>{r.ticks[0].movement.slices[0].cobbledGroupSpeedFactor+=.01},
+ (r:any)=>{r.ticks[0].movement.slices[0].surfaceEnergyMultiplierByRider[riders[0].riderId]+=.1},
+ (r:any)=>{r.ticks[0].riders[0].supplyMultiplier-=.01},
+ (r:any)=>{r.ticks[0].movement.elapsedSeconds+=1},
+ (r:any)=>{r.ticks[0].movement.averageSpeedKmh+=1},
+ (r:any)=>{r.ticks[0].riders[0].workloadSlices[0].grossCost+=.01},
+ (r:any)=>{r.ticks[0].riders[0].workloadSlices[0].efficiencyMultiplier+=.01},
+]
+for(const attack of witnessAttacks){const bad=clone();attack(bad);rehash(bad);assert.throws(()=>auditCombinedSurfaceReceipt(combinedEvidence,bad));assert.equal(verifyCombinedSurfaceReplay(combinedEvidence,bad),false)}
 const forgedWeatherWitness=clone();forgedWeatherWitness.ticks[0].movement.slices[0].weather.speedMultiplier+=.01;rehash(forgedWeatherWitness)
 assert.throws(()=>auditCombinedSurfaceReceipt(combinedEvidence,forgedWeatherWitness),/weather, wetness|slice duration/,
  'weather-factor forgery must fail the independent audit even after recomputing the receipt digest')
@@ -150,6 +201,29 @@ const selfConsistentSurface=clone(),tampered=selfConsistentSurface.ticks[0].move
 tampered.materialSurface='moderate_cobble';tampered.surfaceEnergyMultiplierByRider=Object.fromEntries(riders.map(r=>[r.riderId,1.1]))
 for(const row of selfConsistentSurface.ticks[0].riders){const work=row.workloadSlices[0];work.additionalEnergyMultiplier=1.1;work.uncappedCost*=1.1}
 assert.throws(()=>auditCombinedSurfaceReceipt(combinedEvidence,selfConsistentSurface),/material, weather|slice distance|surface/,'mutually consistent forged material and workload evidence must be rejected')
+const coherentMovementAndWorkloadForgery=clone(),forgedTick=coherentMovementAndWorkloadForgery.ticks[0]
+assert.equal(forgedTick.movement.slices.length,1,'first fixture tick must remain inside one spatial interval')
+const forgedSlice=forgedTick.movement.slices[0]
+forgedSlice.speedKmh*=1.01;forgedSlice.toKm=forgedSlice.fromKm+forgedSlice.speedKmh*forgedSlice.seconds/3600
+forgedTick.toKm=forgedSlice.toKm;forgedTick.movement.nextDistanceKm=forgedSlice.toKm
+forgedTick.movement.averageSpeedKmh=(forgedTick.toKm-forgedTick.fromKm)*3600/forgedTick.movement.elapsedSeconds
+for(const row of forgedTick.riders){
+ const rider=riders.find(r=>r.riderId===row.riderId)!,work=row.workloadSlices[0],duration=forgedSlice.seconds/60
+ const previousSliceCost=work.uncappedCost
+ const ratio=forgedSlice.speedKmh/forgedSlice.terrainReferenceSpeedKmh
+ const score=rider.attributes.stamina*.5+rider.attributes.resistance*.3+rider.attributes.recovery*.2
+ const gross=Math.max(0,duration*.1+duration*Math.max(0,ratio-.5)*.2+
+  duration*Math.max(0,forgedSlice.roadConstraint.gradientPercent)*.03-
+  duration*Math.min(Math.max(0,-forgedSlice.roadConstraint.gradientPercent),10)*.01)
+ work.grossCost=gross;work.efficiencyMultiplier=1-(score/100)*.4
+ work.uncappedCost=gross*work.efficiencyMultiplier*forgedSlice.energyMultiplier*
+  forgedSlice.surfaceEnergyMultiplierByRider[row.riderId]*row.supplyMultiplier
+ row.uncappedCost=row.uncappedCost-previousSliceCost+work.uncappedCost
+ row.energyCost=Math.min(row.openingEnergy,row.uncappedCost);row.energy=Math.max(0,row.openingEnergy-row.uncappedCost)
+}
+rehash(coherentMovementAndWorkloadForgery)
+assert.throws(()=>auditCombinedSurfaceReceipt(combinedEvidence,coherentMovementAndWorkloadForgery),/slice distance|chronology|movement summary/,
+ 'coherently forged movement, workload and receipt digest must still fail source-based physical validation')
 const badSupply={...combinedEvidence,supply:{...combinedEvidence.supply,[riders[0].riderId]:.91}}
 assert.throws(()=>auditCombinedSurfaceReceipt(badSupply,race),/evidence payload|bound to the reviewed synthetic evidence/)
 const duplicateTicks=clone();duplicateTicks.ticks.splice(1,0,structuredClone(duplicateTicks.ticks[0]))
