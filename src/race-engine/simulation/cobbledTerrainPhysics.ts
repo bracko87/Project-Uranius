@@ -12,6 +12,7 @@ import {calculateCourseWindEnergy} from './calculateCourseWindEnergy'
 import {integrateCourseWindTick} from './integrateCourseWindTick'
 import {calculateRiderEnergyCost} from './energyCost'
 import {calculateWeatherPerformanceEffects} from './weatherPerformanceEffects'
+import {validateCourseBearingSegments} from './directionalWindEffects'
 import type {StageWeatherInput} from '../domain/StageInput'
 import type {RiderEnergyCostInput} from './energyCost'
 
@@ -72,6 +73,7 @@ function validateInput(i:CobbledStageInput):void {
  assert(Object.keys(i).every(k=>allowed.includes(k)),'unknown or unsupported stage input field')
  assert(i&&typeof i==='object'&&i.weather?.source==='synthetic_review_fixture'&&i.weather.condition==='clear'&&i.weather.windSpeedKmh===0,'explicit synthetic calm dry-road input required')
  assert(i.weather.courseBearingSegments&&Array.isArray(i.weather.courseBearingSegments),'complete course bearing input required')
+ validateCourseBearingSegments(i.weather,i.distanceKm)
  let bearingCursor=0
  for(const [index,b] of i.weather.courseBearingSegments.entries()){
   assert(b.fromKm===bearingCursor&&finite(b.toKm)&&b.toKm>b.fromKm&&b.toKm<=i.distanceKm,'course bearing coverage must be complete and contiguous')
@@ -176,24 +178,31 @@ export function auditCobbledPhysicalReceipt(input:CobbledStageInput,receipt:Cobb
  type State={riderIds:string[];distanceKm:number;energy:Record<string,number>;exposure:Record<string,number>}
  const states=new Map<string,State>([['g0',{riderIds:input.riders.map(r=>r.riderId).sort(),distanceKm:0,energy:Object.fromEntries(input.riders.map(r=>[r.riderId,r.energy])),exposure:Object.fromEntries(input.riders.map(r=>[r.riderId,0]))}]])
  const knownGroupIds=new Set(['g0']),finish=new Map<string,{second:number;energy:number}>(),auditedEvents:any[]=[]
+ assert(receipt.ticks.length>0,'race receipt must contain movement ticks')
  for(const [tickIndex,tickUnknown] of receipt.ticks.entries()){
   const tick=tickUnknown as any,raceSecond=tickIndex*input.tickSeconds
   assert(tick.raceSecond===raceSecond&&Array.isArray(tick.groups)&&Array.isArray(tick.separations),'tick chronology or shape is invalid')
   const active=[...states.entries()].filter(([,s])=>s.distanceKm<input.distanceKm).sort((a,b)=>a[0].localeCompare(b[0]))
+  assert(active.length>0,'additional tick appears after all groups finished')
+  assert(tick.groups.length>0,'empty post-finish movement tick is forbidden')
   assert(tick.groups.length===active.length,'movement group count disagrees with active membership')
   for(const [groupIndex,[groupId,state]] of active.entries()){
    const row=tick.groups[groupIndex]
    assert(row.groupId===groupId&&equalEvidence(row.riderIds,state.riderIds)&&row.fromKm===state.distanceKm,'group identity, membership or movement origin is inconsistent')
-   assert(close(row.movement.nextDistanceKm,row.toKm)&&row.movement.finished===(row.toKm===input.distanceKm)&&row.elapsedSeconds===row.movement.elapsedSeconds&&close(row.movement.nextDistanceKm-row.fromKm,row.movement.slices.reduce((sum:number,s:any)=>sum+s.speedKmh*s.seconds/3600,0)),'movement distance, finish witness or elapsed witness is inconsistent')
-   assert(row.elapsedSeconds>0&&row.elapsedSeconds<=input.tickSeconds&&(!row.finished||row.elapsedSeconds<input.tickSeconds+1e-8),'invalid full/fractional tick duration')
+   assert(close(row.movement.nextDistanceKm,row.toKm)&&row.movement.finished===(row.toKm===input.distanceKm)&&row.elapsedSeconds===row.movement.elapsedSeconds&&row.finished===row.movement.finished&&close(row.movement.nextDistanceKm-row.fromKm,row.movement.slices.reduce((sum:number,s:any)=>sum+s.speedKmh*s.seconds/3600,0)),'movement distance, finish flag or elapsed witness is inconsistent')
+   assert(row.elapsedSeconds>0&&row.elapsedSeconds<=input.tickSeconds&&(!row.finished?row.elapsedSeconds===input.tickSeconds:row.elapsedSeconds<input.tickSeconds+1e-8),'unfinished group must cover full tick duration; finish tick must be fractional')
    assert(Array.isArray(row.movement.slices)&&row.movement.slices.length>0,'movement has no chronological slices')
    let cursor=row.fromKm,seconds=0
    for(const s of row.movement.slices){
     assert(close(s.fromKm,cursor)&&s.toKm>s.fromKm&&s.seconds>0&&s.speedKmh>0,'movement slices are not contiguous and advancing')
     const surface=segmentAt(input.segments,s.fromKm)
     assert(s.surface===surface.surface&&s.toKm<=surface.toKm+1e-9,'movement slice crosses or mislabels a cobbled surface boundary')
+    const bearing=input.weather.courseBearingSegments!.find(b=>s.fromKm>=b.fromKm&&s.fromKm<b.toKm)
+    assert(bearing&&s.toKm<=bearing.toKm+1e-9,'movement slice crosses a course-bearing boundary')
     assert(close(s.toKm-s.fromKm,s.speedKmh*s.seconds/3600),'movement slice distance does not match speed and duration')
-    const wx=calculateWeatherPerformanceEffects(input.weather,s.fromKm).speedMultiplier
+    const effects=calculateWeatherPerformanceEffects(input.weather,s.fromKm),wx=effects.speedMultiplier
+    const expectedEnergyMultiplier=Math.max(effects.energyConsumptionMultiplier,effects.staminaConsumptionMultiplier)
+    assert(close(s.energyMultiplier,expectedEnergyMultiplier),'canonical weather energy multiplier witness mismatch')
     const expectedSpeed=Math.min(input.maximumSpeedKmh,input.baseSpeedKmh*wx*state.riderIds.reduce((sum,id)=>sum+cobbledSurfaceEffects(surface.surface,cobbledSuitabilityScore(byId.get(id)!.attributes),policy).speedFactor,0)/state.riderIds.length)
     assert(close(s.speedKmh,expectedSpeed),'movement slice speed violates the applicable surface, skill or maximum-speed policy')
     cursor=s.toKm;seconds+=s.seconds
@@ -211,7 +220,8 @@ export function auditCobbledPhysicalReceipt(input:CobbledStageInput,receipt:Cobb
     let uncapped=0
     for(const [sliceIndex,ws] of work.workloadSlices.entries()){
      const ms=row.movement.slices[sliceIndex],surface=segmentAt(input.segments,ms.fromKm).surface,fx=cobbledSurfaceEffects(surface,score,policy)
-     assert(ws.fromKm===ms.fromKm&&ws.toKm===ms.toKm&&ws.seconds===ms.seconds&&ws.speedKmh===ms.speedKmh&&ws.surface===surface&&close(ws.baseEnergyMultiplier,ms.energyMultiplier)&&close(ws.surfaceEnergyMultiplier,fx.energyMultiplier)&&close(ws.energyMultiplier,ws.baseEnergyMultiplier*ws.surfaceEnergyMultiplier),'individual slice workload witness is inconsistent')
+     const effects=calculateWeatherPerformanceEffects(input.weather,ms.fromKm),canonicalWeatherMultiplier=Math.max(effects.energyConsumptionMultiplier,effects.staminaConsumptionMultiplier)
+     assert(ws.fromKm===ms.fromKm&&ws.toKm===ms.toKm&&ws.seconds===ms.seconds&&ws.speedKmh===ms.speedKmh&&ws.surface===surface&&close(ws.baseEnergyMultiplier,canonicalWeatherMultiplier)&&close(ws.surfaceEnergyMultiplier,fx.energyMultiplier)&&close(ws.energyMultiplier,canonicalWeatherMultiplier*fx.energyMultiplier),'individual slice workload witness is inconsistent')
      const canonical=calculateRiderEnergyCost({currentEnergy:work.openingEnergy,speedKmh:ms.speedKmh,baseSpeedKmh:input.baseSpeedKmh,gradientPercent:0,tickSeconds:1,stamina:rider.attributes.stamina,resistance:rider.attributes.resistance,recovery:rider.attributes.recovery})
      const gross=canonical.grossEnergyCost*ms.seconds
      const charge=gross*canonical.efficiencyMultiplier*ws.energyMultiplier*(input.supplyMultiplier??1)
@@ -229,23 +239,21 @@ export function auditCobbledPhysicalReceipt(input:CobbledStageInput,receipt:Cobb
   const newEvents=tick.separations.slice(auditedEvents.length)
   for(const ev of newEvents){
    const source=states.get(ev.sourceGroupId),row=tick.groups.find((x:any)=>x.groupId===ev.sourceGroupId)
-   assert(source&&row&&ev.frontGroupId===ev.sourceGroupId&&typeof ev.droppedGroupId==='string'&&!knownGroupIds.has(ev.droppedGroupId),'unknown, duplicate or invalid separation group identifier')
+   assert(source&&row&&ev.frontGroupId===ev.sourceGroupId&&ev.droppedGroupId===`${ev.sourceGroupId}:cobble:${tick.raceSecond}`&&!knownGroupIds.has(ev.droppedGroupId),'unknown, duplicate or invalid separation group identifier')
    assert(ev.kilometre===row.toKm&&close(ev.raceSecond,tick.raceSecond+row.elapsedSeconds)&&row.toKm<input.distanceKm,'separation did not occur at actual prefinish movement endpoint')
-   const current=segmentAt(input.segments,Math.min(row.toKm,input.distanceKm-Number.EPSILON)).surface
+   const probeKm=Math.min(row.toKm,input.distanceKm-Number.EPSILON),current=segmentAt(input.segments,probeKm).surface
    assert(current==='moderate_cobble'||current==='severe_cobble','separation outside a cobbled sector')
    const ranked=source.riderIds.map(id=>({id,score:cobbledSuitabilityScore(byId.get(id)!.attributes),exposure:source.exposure[id]}))
-   const mean=ranked.reduce((n,r)=>n+r.score,0)/ranked.length,weather=calculateWeatherPerformanceEffects(input.weather,row.toKm).speedMultiplier
+   const mean=ranked.reduce((n,r)=>n+r.score,0)/ranked.length,weather=calculateWeatherPerformanceEffects(input.weather,probeKm).speedMultiplier
    const groupSpeed=Math.min(input.maximumSpeedKmh,input.baseSpeedKmh*weather*ranked.reduce((n,r)=>n+cobbledSurfaceEffects(current,r.score,policy).speedFactor,0)/ranked.length)
-   const eligible=ranked.filter(r=>{
-    const deficit=groupSpeed-Math.min(input.maximumSpeedKmh,input.baseSpeedKmh*weather*cobbledSurfaceEffects(current,r.score,policy).speedFactor)
-    return mean-r.score>=policy.separationMinimumSkillGap&&r.exposure>=policy.separationExposureSeconds&&deficit>0
-   }).map(r=>r.id)
+   const deficits=Object.fromEntries(ranked.map(r=>[r.id,groupSpeed-Math.min(input.maximumSpeedKmh,input.baseSpeedKmh*weather*cobbledSurfaceEffects(current,r.score,policy).speedFactor)]))
+   const eligible=ranked.filter(r=>mean-r.score>=policy.separationMinimumSkillGap&&r.exposure>=policy.separationExposureSeconds&&deficits[r.id]>0).map(r=>r.id)
    assert(eligible.length>0&&eligible.length<source.riderIds.length&&equalEvidence(ev.riderIds,eligible),'separation eligibility does not match measured exposure and physically constrained pace')
    assert(groupSpeed===Math.min(input.maximumSpeedKmh,groupSpeed),'separation group pace is invalid')
    assert(states.size+1<=policy.maximumGroups,'maximum group count exceeded by simultaneous separation events')
    const dropped=new Set(eligible),frontIds=source.riderIds.filter(id=>!dropped.has(id))
    assert(frontIds.length>0&&source.riderIds.every(id=>eligible.includes(id)||frontIds.includes(id)),'separation membership does not partition source group')
-   assert(Object.keys(ev.paceDeficitsKmh).sort().join(',')===eligible.slice().sort().join(',')&&eligible.every(id=>ev.paceDeficitsKmh[id]>0),'positive pace-deficit evidence is incomplete')
+   assert(Object.keys(ev.paceDeficitsKmh).sort().join(',')===eligible.slice().sort().join(',')&&equalEvidence(ev.paceDeficitsKmh,Object.fromEntries(eligible.map(id=>[id,deficits[id]]))),'numerical separation pace deficits do not match independently calculated pace')
    const splitEnergy=source.energy,splitExposure=source.exposure
    source.riderIds=frontIds;source.energy=Object.fromEntries(frontIds.map(id=>[id,splitEnergy[id]]));source.exposure=Object.fromEntries(frontIds.map(id=>[id,splitExposure[id]]))
    states.set(ev.droppedGroupId,{riderIds:eligible,distanceKm:source.distanceKm,energy:Object.fromEntries(eligible.map(id=>[id,splitEnergy[id]])),exposure:Object.fromEntries(eligible.map(id=>[id,splitExposure[id]]))})

@@ -62,6 +62,7 @@ assert.equal(runCobbledTerrainStage(speedCapped).separationEvents.length,0,'a sh
 const longer:CobbledStageInput={...base,distanceKm:6,segments:[{fromKm:0,toKm:6,surface:'severe_cobble'}],weather:{...weather,courseBearingSegments:[{fromKm:0,toKm:6,courseBearingDegrees:0}]}}
 const diverse:CobbledRider[]=Array.from({length:48},(_,i)=>({riderId:`synthetic-diverse-${String(i).padStart(2,'0')}`,attributes:attrs(5+i*1.9),energy:100}))
 const many=runCobbledTerrainStage({...longer,riders:diverse})
+assert.equal(auditCobbledPhysicalReceipt({...longer,riders:diverse},many),true,'independent auditor must accept the 48-rider simultaneous-split fixture under the eight-group cap')
 assert.ok(many.separationEvents.length>0&&many.groups.length<=COBBLED_POLICY.maximumGroups)
 let previousEventCount=0,maxSimultaneousSplits=0
 for(const tick of many.ticks as any[]){assert.ok(tick.separations.length>=previousEventCount&&tick.separations.length<=COBBLED_POLICY.maximumGroups-1);const added=tick.separations.length-previousEventCount;maxSimultaneousSplits=Math.max(maxSimultaneousSplits,added);assert.ok(tick.separations.length+1<=COBBLED_POLICY.maximumGroups);previousEventCount=tick.separations.length}
@@ -84,6 +85,35 @@ for(const mutate of [
  (r:any)=>{r.ticks[0].groups[0].riderIds.pop()},
  (r:any)=>{r.ticks[0].groups[0].perRider[0].workloadSlices[0].energyMultiplier+=.2},
 ]){const tampered=clone();mutate(tampered);assert.throws(()=>auditCobbledPhysicalReceipt(mixed,tampered));assert.equal(verifyCobbledReplay(mixed,tampered),false)}
+const partialTick=clone(),partialRow=partialTick.ticks[0].groups[0],partialSlice=partialRow.movement.slices.at(-1),partialSeconds=partialSlice.seconds-1
+partialSlice.seconds=partialSeconds;partialSlice.toKm=partialSlice.fromKm+partialSlice.speedKmh*partialSeconds/3600
+partialRow.elapsedSeconds=partialRow.movement.elapsedSeconds=partialSeconds;partialRow.toKm=partialRow.movement.nextDistanceKm=partialSlice.toKm
+assert.throws(()=>auditCobbledPhysicalReceipt(mixed,partialTick),/unfinished group must cover full tick duration/,'internally consistent shortened unfinished tick must be rejected')
+const emptyTicks=clone();emptyTicks.ticks=[]
+assert.throws(()=>auditCobbledPhysicalReceipt(mixed,emptyTicks),/must contain movement ticks/)
+const postFinishTick=clone();postFinishTick.ticks.push({raceSecond:postFinishTick.ticks.length*mixed.tickSeconds,groups:[],separations:postFinishTick.separationEvents})
+assert.throws(()=>auditCobbledPhysicalReceipt(mixed,postFinishTick),/after all groups finished|empty post-finish/)
+const badFinishFlag=clone(),finishRow=badFinishFlag.ticks.flatMap((t:any)=>t.groups).find((g:any)=>g.finished)
+assert.ok(finishRow);finishRow.finished=false
+assert.throws(()=>auditCobbledPhysicalReceipt(mixed,badFinishFlag),/finish flag/)
+const bearingWeather:StageWeatherInput={...weather,courseBearingSegments:[{fromKm:0,toKm:.5,courseBearingDegrees:0},{fromKm:.5,toKm:3,courseBearingDegrees:90}]}
+const bearingInput={...mixed,weather:bearingWeather},bearingRace=runCobbledTerrainStage(bearingInput)
+assert.equal(auditCobbledPhysicalReceipt(bearingInput,bearingRace),true)
+const bearingTamper=structuredClone(bearingRace) as any,boundarySlice=bearingTamper.ticks.flatMap((t:any)=>t.groups).flatMap((g:any)=>g.movement.slices).find((s:any)=>Math.abs(s.toKm-.5)<1e-10)
+assert.ok(boundarySlice,'fixture must contain a movement slice ending at the course-bearing boundary');boundarySlice.toKm+=.001
+assert.throws(()=>auditCobbledPhysicalReceipt(bearingInput,bearingTamper),/course-bearing boundary/)
+const canonicalWeatherTamper=clone(),weatherRow=canonicalWeatherTamper.ticks[0].groups[0],weatherSlice=weatherRow.movement.slices[0]
+weatherSlice.energyMultiplier*=1.1
+for(const riderWork of weatherRow.perRider){const witness=riderWork.workloadSlices[0];witness.baseEnergyMultiplier=weatherSlice.energyMultiplier;witness.energyMultiplier=witness.baseEnergyMultiplier*witness.surfaceEnergyMultiplier}
+assert.throws(()=>auditCobbledPhysicalReceipt(mixed,canonicalWeatherTamper),/canonical weather energy multiplier/,'mutually consistent forged movement and workload multipliers must fail independent weather recalculation')
+const badDeficit=clone(),deficitEvent=badDeficit.separationEvents[0]
+const forgedDeficit=deficitEvent.paceDeficitsKmh[deficitEvent.riderIds[0]]*2
+deficitEvent.paceDeficitsKmh[deficitEvent.riderIds[0]]=forgedDeficit
+for(const event of badDeficit.ticks.flatMap((t:any)=>t.separations).filter((e:any)=>e.droppedGroupId===deficitEvent.droppedGroupId))event.paceDeficitsKmh[deficitEvent.riderIds[0]]=forgedDeficit
+assert.throws(()=>auditCobbledPhysicalReceipt(mixed,badDeficit),/numerical separation pace deficits/)
+const badGroupId=clone();badGroupId.separationEvents[0].droppedGroupId+=':tampered'
+badGroupId.ticks.flatMap((t:any)=>t.separations).find((e:any)=>e.sourceGroupId===badGroupId.separationEvents[0].sourceGroupId).droppedGroupId=badGroupId.separationEvents[0].droppedGroupId
+assert.throws(()=>auditCobbledPhysicalReceipt(mixed,badGroupId),/group identifier/)
 assert.throws(()=>runCobbledTerrainStage({...mixed,openingGroups:[{groupId:'g0',riderIds:riders.map(r=>r.riderId),distanceKm:1,energyByRiderId:Object.fromEntries(riders.map(r=>[r.riderId,r.energy])),exposureSecondsByRiderId:Object.fromEntries(riders.map(r=>[r.riderId,100]))}]}),/continuation or supplied opening group/)
 assert.throws(()=>runCobbledTerrainStage({...mixed,riders:mixed.riders.map(r=>({...r,attributes:{...r.attributes,stamina:undefined}} as any))}),/invalid rider attribute stamina/)
 assert.throws(()=>runCobbledTerrainStage({...mixed,riders:mixed.riders.map(r=>({...r,attributes:{...r.attributes,climbing:80}} as any))}),/complete rider attributes/)
