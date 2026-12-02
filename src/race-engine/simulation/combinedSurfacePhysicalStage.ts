@@ -472,10 +472,10 @@ export function runCombinedGroupPursuitPhysicalStage(e:CombinedGroupPursuitEvide
    }
   }
   bk2Fail(contacts.length<=1,'multiple simultaneous contacts in one tick are outside the admitted topology')
-  const rows:any[]=[];const next:BK2Group[]=[];let tickElapsed=e.stage.settings.tickSeconds,contact=contacts[0]
+  const rows:any[]=[];const next:BK2Group[]=[];const tickElapsed=e.stage.settings.tickSeconds,contact=contacts[0]
   const consumedByContact=new Set<string>(),targetAliases=new Map<string,string>()
   if(contact){
-   const {follower,target,at,position}=contact;tickElapsed=Math.max(...pre.map(x=>Math.min(x.movement.elapsedSeconds,e.stage.settings.tickSeconds)))
+   const {follower,target,at,position}=contact
    const fPrefix=bk2Truncate(follower.movement.slices,at),tPrefix=bk2Truncate(target.movement.slices,at)
    const fWork=bk2Work(base,follower.group.riderIds,follower.group.energy,fPrefix),tWork=bk2Work(base,target.group.riderIds,target.group.energy,tPrefix)
    Object.assign(terminalEnergy,fWork.after,tWork.after)
@@ -758,13 +758,15 @@ export function auditCombinedGroupPursuitReceipt(e:CombinedGroupPursuitEvidence,
     const prefixWork=[...followerRow.riders,...targetRow.riders].find((work:any)=>work.riderId===id)
     const suffixWork=mergedRow?.riders.find((work:any)=>work.riderId===id)
     const openingEnergy=followerState.energy[id]??targetState.energy[id]
-    const prefixCost=prefixWork?.uncappedCost??NaN,suffixCost=suffixWork?.uncappedCost??0
-    const terminal=Math.max(0,openingEnergy-prefixCost-suffixCost),observed=suffixWork?.energy??prefixWork?.energy
-    bk2Fail(prefixWork&&close(prefixWork.openingEnergy,openingEnergy)&&close(observed,terminal),
-     'contact prefix/remainder energy is not exactly conserved with one reserve cap')
-    if(suffixWork)bk2Fail(close(suffixWork.openingEnergy,prefixWork.energy)&&close(suffixWork.tickOpeningEnergy,openingEnergy)&&
-     close(suffixWork.tickUncappedCost,prefixCost+suffixCost)&&close(suffixWork.tickTerminalEnergy,terminal),
-     'combined contact-tick workload, opening reserve or terminal reserve witness is inconsistent')
+    const prefixCost=prefixWork?.uncappedCost??NaN,suffixCost=suffixWork?.uncappedCost??0,totalUncapped=prefixCost+suffixCost
+    const prefixTerminal=Math.max(0,openingEnergy-prefixCost),terminal=Math.max(0,openingEnergy-totalUncapped)
+    bk2Fail(prefixWork&&close(prefixWork.openingEnergy,openingEnergy)&&close(prefixWork.energy,prefixTerminal),
+     'contact prefix workload or capped intermediate reserve is not independently reconciled')
+    if(suffixWork)bk2Fail(close(suffixWork.openingEnergy,prefixTerminal)&&close(suffixWork.energy,terminal)&&
+     close(suffixWork.tickOpeningEnergy,openingEnergy)&&close(suffixWork.tickUncappedCost,prefixCost+suffixCost)&&
+     close(suffixWork.tickTerminalEnergy,terminal),
+     'combined contact-tick prefix/suffix workload, authoritative terminal cap or reserve continuity is inconsistent')
+    else bk2Fail(close(prefixTerminal,terminal),'tick-boundary contact changed its prefix-only terminal reserve')
    }
    const fEnergy=Object.fromEntries(followerRow.riders.map((w:any)=>[w.riderId,w.energy]))
    const tEnergy=Object.fromEntries(targetRow.riders.map((w:any)=>[w.riderId,w.energy]))
@@ -774,12 +776,12 @@ export function auditCombinedGroupPursuitReceipt(e:CombinedGroupPursuitEvidence,
      eq(mergedRow.riderIds,event.riderIds)&&mergedRow.pursuitTargetGroupId===null,
      'in-tick merged group has invalid opening membership, position or target')
     for(const work of mergedRiders)bk2Fail(close(work.openingEnergy,energy[work.riderId]),'merged movement opening reserve differs from contact-prefix terminal reserve')
-    position=mergedRow.toKm;energy=Object.fromEntries(mergedRiders.map((w:any)=>[w.riderId,w.energy]))
+   position=mergedRow.toKm;energy=Object.fromEntries(mergedRiders.map((w:any)=>[w.riderId,w.tickTerminalEnergy??w.energy]))
    }
    bk2Fail(!usedGroupIds.has(event.mergedGroupId),'merge reuses an existing group identifier');usedGroupIds.add(event.mergedGroupId)
    targetAliases.set(event.followerGroupId,event.mergedGroupId);targetAliases.set(event.targetGroupId,event.mergedGroupId)
-   nextState.set(event.mergedGroupId,{riderIds:event.riderIds.slice().sort(),position,energy,targetGroupId,finished:!!mergedRow?.finished})
-   if(mergedRow?.finished)for(const id of event.riderIds){finishTimes[id]=mergedRow.toSecond;finishEnergy[id]=energy[id]}
+   if(mergedRow?.finished){for(const id of event.riderIds){finishTimes[id]=mergedRow.toSecond;finishEnergy[id]=energy[id]}}
+   else nextState.set(event.mergedGroupId,{riderIds:event.riderIds.slice().sort(),position,energy,targetGroupId,finished:false})
   }
   for(const [groupId,state] of activeState){
    if(contactSources.has(groupId))continue
@@ -811,6 +813,10 @@ export function auditCombinedGroupPursuitReceipt(e:CombinedGroupPursuitEvidence,
   bk2Fail(new Set(nextMembers).size===nextMembers.length&&new Set([...nextMembers,...Object.keys(finishTimes)]).size===allRiders.size&&
    new Set([...nextMembers,...Object.keys(finishTimes)]).size===nextMembers.length+Object.keys(finishTimes).length&&
    nextState.size<=COMBINED_GROUP_PURSUIT_POLICY.maximumGroups,'post-event active topology does not conserve each unfinished rider exactly once within the supported group limit')
+  const observedTickEnd=Math.max(...tick.groups.map((row:any)=>row.toSecond))
+  bk2Fail(close(tick.elapsedSeconds,observedTickEnd-tick.raceSecond),'world tick duration does not match the latest actual movement boundary')
+  if(nextState.size>0)bk2Fail(close(tick.elapsedSeconds,e.stage.settings.tickSeconds),
+   'world tick ended prematurely while an unfinished group remained active')
   for(const [groupId,state] of nextState){
    if(state.targetGroupId){const target=nextState.get(state.targetGroupId)!
     bk2Fail(target.position>=state.position-1e-9,'pursuit target is behind its active group')
@@ -835,8 +841,9 @@ export function auditCombinedGroupPursuitReceipt(e:CombinedGroupPursuitEvidence,
  const classificationMatches=eq(receipt.classification,auditedClassification),classificationHashMatches=receipt.classificationSha256===createCanonicalHashedValue(auditedClassification).hash
  const auditedTerminal=Object.fromEntries(auditedClassification.slice().sort((a,b)=>a.riderId.localeCompare(b.riderId)).map(row=>[row.riderId,row.energy]))
  const terminalMatches=eq(receipt.terminalEnergy,auditedTerminal)
+ const classificationMismatch=receipt.classification.findIndex((row,index)=>!eq(row,auditedClassification[index]))
  bk2Fail(classificationMatches&&classificationHashMatches&&terminalMatches,
-  `final classification or terminal reserve does not follow audited rider paths (rows=${classificationMatches}; hash=${classificationHashMatches}; terminal=${terminalMatches}; keys=${Object.keys(receipt.terminalEnergy).slice(0,2).join(',')}/${Object.keys(auditedTerminal).slice(0,2).join(',')}; sample=${JSON.stringify([receipt.classification?.[0],auditedClassification[0]])})`)
+  `final classification or terminal reserve does not follow audited rider paths (rows=${classificationMatches}; hash=${classificationHashMatches}; terminal=${terminalMatches}; mismatch=${classificationMismatch}; actual=${JSON.stringify(receipt.classification[classificationMismatch])}; expected=${JSON.stringify(auditedClassification[classificationMismatch])})`)
  const replay=runCombinedGroupPursuitPhysicalStage(e)
  bk2Fail(eq(receipt,replay),'independent topology, movement, contact, workload or classification replay differs')
  return true

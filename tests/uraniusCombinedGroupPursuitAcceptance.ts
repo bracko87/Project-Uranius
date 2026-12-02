@@ -32,6 +32,17 @@ const evidence:CombinedGroupPursuitEvidence={...base,weatherIntervals:[
  {id:'rain',fromSecond:180,condition:'rain',windSpeedKmh:18,windFromDegrees:90,averageTemperatureC:12,precipitationMm:5}],
  wetnessIntervals:[{id:'wet-start',fromSecond:0,surface:'wet'},{id:'saturated',fromSecond:190,surface:'saturated'},
   {id:'drying',fromSecond:250,surface:'dry'}]}
+function finishAtDistance(input:any,distanceKm:number){
+ const points=input.stage.profilePoints as Array<{kilometre:number;elevationMetres:number}>
+ let left=points[0],right=points.at(-1)!
+ for(let i=1;i<points.length;i++)if(points[i].kilometre>=distanceKm){left=points[i-1];right=points[i];break}
+ const fraction=(distanceKm-left.kilometre)/(right.kilometre-left.kilometre)
+ const elevation=left.elevationMetres+(right.elevationMetres-left.elevationMetres)*fraction
+ const clip=(segments:any[])=>segments.map(s=>({...s,toKm:Math.min(s.toKm,distanceKm)})).filter(s=>s.toKm>s.fromKm)
+ return {...input,stage:{...input.stage,distanceKm,profilePoints:[...points.filter(p=>p.kilometre<distanceKm),{kilometre:distanceKm,elevationMetres:elevation}]},
+  materialSegments:clip(input.materialSegments),roadGeometry:clip(input.roadGeometry),
+  openingWeather:{...input.openingWeather,courseBearingSegments:clip(input.openingWeather.courseBearingSegments)}}
+}
 
 // Rejected modes cannot be smuggled in through BK1 evidence or arbitrary opening state.
 assert.throws(()=>runCombinedGroupPursuitPhysicalStage({...evidence,mode:'043BK1_combined_surface_terrain_weather_v1'} as any),/043BK.2/)
@@ -87,6 +98,15 @@ const nearFinishRace=runCombinedGroupPursuitPhysicalStage(nearFinishEvidence),ne
 assert.ok(nearFinishContact&&nearFinishContact.atKm<nearFinishEvidence.stage.distanceKm,
  'contact before the actual finish remains eligible even when the groups’ unrevised movement would finish later in that tick')
 assert.equal(auditCombinedGroupPursuitReceipt(nearFinishEvidence,nearFinishRace),true)
+const nearFinishMerged=nearFinishRace.ticks.flatMap((t:any)=>t.groups).find((g:any)=>g.groupId===nearFinishContact.mergedGroupId)
+assert.ok(nearFinishMerged&&nearFinishMerged.toKm>nearFinishContact.atKm,'the merged roster has positive physical movement after the catch')
+const mergedFinishEvidence=finishAtDistance(nearFinishEvidence,(nearFinishMerged.toKm+nearFinishContact.atKm)/2)
+const mergedFinishRace=runCombinedGroupPursuitPhysicalStage(mergedFinishEvidence)
+const mergedFinishContact=mergedFinishRace.ticks.flatMap((t:any)=>t.contacts)[0]
+assert.ok(mergedFinishContact,'the same physical groups still contact before the shorter finish line')
+const mergedFinishRow=mergedFinishRace.ticks.flatMap((t:any)=>t.groups).find((g:any)=>g.groupId===mergedFinishContact.mergedGroupId)
+assert.ok(mergedFinishRow?.finished,"a valid pre-finish contact can complete the merged group's race within that same world tick")
+assert.equal(auditCombinedGroupPursuitReceipt(mergedFinishEvidence,mergedFinishRace),true)
 const finishAtContactKm=nearFinishContact.atKm
 const finishElevation=nearFinishEvidence.stage.profilePoints[3].elevationMetres+
  (nearFinishEvidence.stage.profilePoints[4].elevationMetres-nearFinishEvidence.stage.profilePoints[3].elevationMetres)*
@@ -138,6 +158,18 @@ assert.ok(continuingThird&&continuingThird.pursuitTargetGroupId===threeContact.m
  'a surviving group target is deterministically redirected to the merged front group')
 assert.ok(threeGroupRace.ticks.every((t:any)=>t.groups.filter((g:any)=>Math.abs(g.fromSecond-t.raceSecond)<1e-8).length<=3),
  'the narrowed three-active-group admission bound holds throughout the complete race')
+const threeMergedRow=threeContactTick.groups.find((g:any)=>g.groupId===threeContact.mergedGroupId)!
+assert.ok(threeMergedRow.toKm>Math.max(unaffectedRow.toKm,threeContact.atKm),'the unaffected cohort trails the merged group and the contact point')
+const trailingFinishEvidence=finishAtDistance(threeGroupEvidence,(threeMergedRow.toKm+Math.max(unaffectedRow.toKm,threeContact.atKm))/2)
+const trailingFinishRace=runCombinedGroupPursuitPhysicalStage(trailingFinishEvidence)
+const trailingContactTick=trailingFinishRace.ticks.find((t:any)=>t.contacts.length>0)
+assert.ok(trailingContactTick,'shortening the finish after the contact and before the trailing cohort preserves physical pursuit')
+const trailingContact=trailingContactTick.contacts[0]
+const finishedMerged=trailingContactTick.groups.find((g:any)=>g.groupId===trailingContact.mergedGroupId)!
+const stillTrailing=trailingContactTick.groups.find((g:any)=>g.groupId===unaffectedRow.groupId)
+assert.ok(finishedMerged.finished&&stillTrailing&&!stillTrailing.finished,
+ 'the merged group finishes during the contact tick while the unaffected trailing group continues to the next tick')
+assert.equal(auditCombinedGroupPursuitReceipt(trailingFinishEvidence,trailingFinishRace),true)
 const exactBoundaryEvidence={...threeGroupEvidence,weatherIntervals:[{...threeGroupEvidence.weatherIntervals[0]},
  {...threeGroupEvidence.weatherIntervals[1],fromSecond:109.28813460018637}]}
 const exactBoundaryRace=runCombinedGroupPursuitPhysicalStage(exactBoundaryEvidence)
@@ -249,6 +281,25 @@ firstClassified.energy+=1;forgedReserve.classificationSha256=createCanonicalHash
 forgedReserve.terminalEnergy[firstClassified.riderId]=firstClassified.energy;rehash(forgedReserve)
 assert.throws(()=>auditCombinedGroupPursuitReceipt(threeGroupEvidence,forgedReserve),/classification|terminal reserve/,
  'mutually updated classification and terminal reserve cannot bypass path-energy reconciliation')
+const prematureTick=structuredClone(race) as any
+prematureTick.ticks[0].elapsedSeconds-=1;rehash(prematureTick)
+assert.throws(()=>auditCombinedGroupPursuitReceipt(evidence,prematureTick),/duration|prematurely|coverage/,
+ 'rehashed premature tick termination is rejected even when later receipt data remains intact')
+const finishedContinuation=structuredClone(trailingFinishRace) as any
+const finishedContactIndex=finishedContinuation.ticks.findIndex((t:any)=>t.contacts.length>0)
+const finishedMergedId=finishedContinuation.ticks[finishedContactIndex].contacts[0].mergedGroupId
+const finishedMergedRow=finishedContinuation.ticks[finishedContactIndex].groups.find((g:any)=>g.groupId===finishedMergedId)
+const nextTrailingTick=finishedContinuation.ticks[finishedContactIndex+1]
+assert.ok(finishedMergedRow?.finished&&nextTrailingTick,'finish-during-contact fixture has a later tick for the independent trailing group')
+nextTrailingTick.groups.push(structuredClone(finishedMergedRow));rehash(finishedContinuation)
+assert.throws(()=>auditCombinedGroupPursuitReceipt(trailingFinishEvidence,finishedContinuation),/active opening group|unexpected group|chronological/,
+ 'a rehashed continuation of a rider group that already finished is rejected')
+const forgedContactTerminal=structuredClone(mergedFinishRace) as any
+forgedContactTerminal.classification[0].energy+=1
+forgedContactTerminal.terminalEnergy[forgedContactTerminal.classification[0].riderId]=forgedContactTerminal.classification[0].energy
+forgedContactTerminal.classificationSha256=createCanonicalHashedValue(forgedContactTerminal.classification).hash;rehash(forgedContactTerminal)
+assert.throws(()=>auditCombinedGroupPursuitReceipt(mergedFinishEvidence,forgedContactTerminal),/classification|terminal reserve|energy/,
+ 'a rehashed forged terminal energy after a finish-during-contact cannot alter classification')
 const unsupportedContactTopology=structuredClone(threeGroupRace) as any
 const unsupportedContactTick=unsupportedContactTopology.ticks.find((t:any)=>t.contacts.length>0)
 unsupportedContactTick.contacts.push(structuredClone(unsupportedContactTick.contacts[0]));rehash(unsupportedContactTopology)
