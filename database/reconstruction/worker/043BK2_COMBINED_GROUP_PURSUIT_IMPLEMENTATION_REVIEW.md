@@ -4,7 +4,7 @@
 
 - Branch: `review/043bk2-combined-group-pursuit`
 - Base: latest `origin/main`, `33d3554ca6bf78eae32ca465c41a58a8095fa9dd`
-- Implementation commit: recorded below after commit
+- Implementation correction commit: `d9d002b894fbfdca45a0f6b2eecba78de0b594fa`
 - Owner-verified native baseline before this refinement: **318/318** (unchanged by local refinements)
 - Master checklist: **49/60** (unchanged)
 - Scope: local synthetic review only; not merged, published, hosted, official, sporting or accounting authority
@@ -56,7 +56,7 @@ The final **19-suite offline regression matrix passed**. It covers BK1 combined 
 
 Full normalized TypeScript comparison used TypeScript **5.9.3**, identical `tsconfig.json`, compiler flags and dependency tree, with `origin/main`'s exact combined-stage source restored temporarily for the base run and the new BK2 test excluded for both comparison inputs. Both base and review exited **2** with **2,488 diagnostics / 4,800 output lines**. The complete ordered text, including messages, was identical: zero introduced and zero resolved diagnostics. An initial run detected one new strict error in the auditor's rider-ID iteration; that typing issue was fixed and the exact-base/review comparison rerun to identical output. This is diagnostic parity with an inherited non-clean tree, not a clean typecheck.
 
-`git -c core.whitespace=cr-at-eol diff --cached --check`: **PASS** after staging all task files.
+`git -c core.whitespace=cr-at-eol diff --cached --check`: **PASS** after staging all task files. The implementation and acceptance changes are committed as `d9d002b894fbfdca45a0f6b2eecba78de0b594fa` on the existing isolated branch.
 
 Latest final focused rerun after the typing fix and finish-boundary case: **4/4 PASS**. The complete **19-suite offline regression matrix**, application production build, and CRLF-aware whitespace checks passed. The build's only notice is the repository's existing stale Browserslist data warning.
 
