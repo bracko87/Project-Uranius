@@ -5,6 +5,10 @@ PASS only when the acceptance criterion in PROJECT_URANIUS_MASTER_PLAN.md is ver
 Allowed statuses: TODO, IN_PROGRESS, BLOCKED, PASS.
 Progress: 49/60 verified.
 
+## Isolated worker implementation review (not an additional master-plan task)
+
+043BJ cobbled-terrain review is being developed on `review/043bj-cobbled-terrain-physics` from `origin/main` `ac8082b82f66b0103cf7256ace2234008d20a0e3`. The owner-verified acceptance baseline is 310/310 after owner acceptance of the original four 043BJ groups; the current source-review refinements have not received a further owner-native rerun. Implementation evidence is in `database/reconstruction/worker/043BJ_COBBLED_TERRAIN_IMPLEMENTATION_REVIEW.md`. This review does not change the fixed U1.01–U5.12 task count or mark a milestone passed.
+
 ## Milestone 1 — Source clone, Codex connection and safety (12 tasks)
 
 | ID | Task | Status | Evidence / commit |
