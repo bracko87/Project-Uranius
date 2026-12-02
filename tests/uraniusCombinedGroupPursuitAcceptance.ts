@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import type {StageInput,StageWeatherInput} from '../src/race-engine/domain/StageInput'
-import {COMBINED_GROUP_PURSUIT_POLICY,auditCombinedGroupPursuitReceipt,runCombinedGroupPursuitPhysicalStage,verifyCombinedGroupPursuitReplay,type CombinedGroupPursuitEvidence,type CombinedSurfaceEvidence} from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
+import {COMBINED_GROUP_PURSUIT_POLICY,auditCombinedGroupPursuitReceipt,runCombinedGroupPursuitPhysicalStage,solveCombinedGroupContactSeconds,verifyCombinedGroupPursuitReplay,type CombinedGroupPursuitEvidence,type CombinedSurfaceEvidence} from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import {createCanonicalHashedValue} from '../src/race-engine/simulation/canonicalSerialization'
 import {carryoverDigest} from '../scripts/uranius-multistage-carryover-review.mjs'
 import {reviewSportingClassification} from '../scripts/uranius-sporting-classification-review'
@@ -36,6 +36,17 @@ const evidence:CombinedGroupPursuitEvidence={...base,weatherIntervals:[
 // Rejected modes cannot be smuggled in through BK1 evidence or arbitrary opening state.
 assert.throws(()=>runCombinedGroupPursuitPhysicalStage({...evidence,mode:'043BK1_combined_surface_terrain_weather_v1'} as any),/043BK.2/)
 assert.throws(()=>runCombinedGroupPursuitPhysicalStage({...evidence,policy:{...COMBINED_GROUP_PURSUIT_POLICY,maximumGroups:9}} as any),/policy/)
+assert.equal(COMBINED_GROUP_PURSUIT_POLICY.maximumGroups,3,'the current BK2 admission bound is explicitly narrowed to three active groups')
+const exactBoundaryA=[{fromKm:0,speedKmh:36,seconds:.5},{fromKm:.005,speedKmh:36,seconds:.5}]
+const exactBoundaryB=[{fromKm:.006,speedKmh:14.4,seconds:.5},{fromKm:.008,speedKmh:14.4,seconds:.5}]
+assert.equal(solveCombinedGroupContactSeconds(exactBoundaryA,exactBoundaryB,1),1,'contact exactly at a shared temporal/spatial and tick-end boundary is retained')
+assert.equal(solveCombinedGroupContactSeconds(exactBoundaryA,exactBoundaryB,.75),null,'fractional horizon before intersection rejects the unfinished near contact')
+assert.equal(solveCombinedGroupContactSeconds(exactBoundaryA,[{fromKm:.006,speedKmh:14.4,seconds:.8}],1),null,
+ 'intersection after the shorter target trajectory finishes is outside the actual shared path interval')
+assert.equal(solveCombinedGroupContactSeconds(exactBoundaryA,[{fromKm:.010000000001,speedKmh:0,seconds:1}],1),null,
+ 'a positive near-contact gap is not promoted to a physical intersection by tolerance')
+assert.ok(Math.abs(solveCombinedGroupContactSeconds([{fromKm:0,speedKmh:36,seconds:1}],
+ [{fromKm:.009,speedKmh:0,seconds:1}],1)!-.9)<1e-12,'fractional contact within the actual overlapping interval is solved exactly')
 console.log('PASS 1/4 strict mode, frozen policy, common-start and unsupported-state admission')
 
 const started=performance.now(),race=runCombinedGroupPursuitPhysicalStage(evidence),elapsed=performance.now()-started
@@ -48,7 +59,7 @@ const allRows=race.ticks.flatMap(t=>t.groups)
 assert.ok(allRows.some((g:any)=>g.groupId!=='g0'),'the dropped cohort must receive an independently simulated group identity')
 assert.ok(allRows.every(g=>g.slices.every((s:any)=>s.riderIds.every((id:string)=>g.riderIds.includes(id)))))
 assert.ok(race.classification.every(r=>Number.isFinite(r.finishTimeSeconds)&&Number.isFinite(r.energy)&&r.energy>=0))
-assert.ok(race.ticks.every((t:any)=>t.groups.length<=8&&t.separations.length<=7&&t.contacts.length<=1))
+assert.ok(race.ticks.every((t:any)=>t.groups.length<=COMBINED_GROUP_PURSUIT_POLICY.maximumGroups&&t.separations.length<=2&&t.contacts.length<=1))
 const contactTick=race.ticks.find(t=>t.contacts.length>0)!,contact=contactTick.contacts[0]
 const prefixRows=contactTick.groups.filter((g:any)=>g.groupId===contact.followerGroupId||g.groupId===contact.targetGroupId)
 const mergedRow=contactTick.groups.find((g:any)=>g.groupId===contact.mergedGroupId)!
@@ -65,6 +76,30 @@ assert.ok(separatedConditions,
 const wetSlices=race.ticks.flatMap((t:any)=>t.groups.flatMap((g:any)=>g.slices))
 assert.ok(wetSlices.some((s:any)=>Math.abs(s.weather.toSecond-190)<1e-8)&&wetSlices.some((s:any)=>Math.abs(s.weather.fromSecond-190)<1e-8&&s.wetnessIntervalId==='saturated'),
  'the exact wetness transition inside simulation ticks must create a physical movement boundary')
+const nearFinishEvidence={...evidence,stage:{...stage,distanceKm:2.82,
+ profilePoints:[{kilometre:0,elevationMetres:900},{kilometre:1,elevationMetres:900},{kilometre:1.6,elevationMetres:900},
+  {kilometre:1.89,elevationMetres:893},{kilometre:2.82,elevationMetres:830}]},
+ openingWeather:{...openingWeather,courseBearingSegments:[{fromKm:0,toKm:2.82,courseBearingDegrees:0}]},
+ materialSegments:[{fromKm:0,toKm:1,surface:'asphalt' as const},{fromKm:1,toKm:1.6,surface:'severe_cobble' as const},
+  {fromKm:1.6,toKm:1.89,surface:'moderate_cobble' as const},{fromKm:1.89,toKm:2.82,surface:'asphalt' as const}],
+ roadGeometry:[{fromKm:0,toKm:1.6,cornerRadiusMeters:null},{fromKm:1.6,toKm:2.82,cornerRadiusMeters:10}]}
+const nearFinishRace=runCombinedGroupPursuitPhysicalStage(nearFinishEvidence),nearFinishContact=nearFinishRace.ticks.flatMap(t=>t.contacts)[0]
+assert.ok(nearFinishContact&&nearFinishContact.atKm<nearFinishEvidence.stage.distanceKm,
+ 'contact before the actual finish remains eligible even when the groups’ unrevised movement would finish later in that tick')
+assert.equal(auditCombinedGroupPursuitReceipt(nearFinishEvidence,nearFinishRace),true)
+const finishAtContactKm=nearFinishContact.atKm
+const finishElevation=nearFinishEvidence.stage.profilePoints[3].elevationMetres+
+ (nearFinishEvidence.stage.profilePoints[4].elevationMetres-nearFinishEvidence.stage.profilePoints[3].elevationMetres)*
+ ((finishAtContactKm-nearFinishEvidence.stage.profilePoints[3].kilometre)/
+  (nearFinishEvidence.stage.profilePoints[4].kilometre-nearFinishEvidence.stage.profilePoints[3].kilometre))
+const finishBoundaryEvidence={...nearFinishEvidence,stage:{...nearFinishEvidence.stage,distanceKm:finishAtContactKm,
+ profilePoints:[...nearFinishEvidence.stage.profilePoints.filter(p=>p.kilometre<finishAtContactKm),{kilometre:finishAtContactKm,elevationMetres:finishElevation}]},
+ materialSegments:nearFinishEvidence.materialSegments.map(s=>({...s,toKm:Math.min(s.toKm,finishAtContactKm)})).filter(s=>s.toKm>s.fromKm),
+ roadGeometry:nearFinishEvidence.roadGeometry.map(s=>({...s,toKm:Math.min(s.toKm,finishAtContactKm)})).filter(s=>s.toKm>s.fromKm),
+ openingWeather:{...nearFinishEvidence.openingWeather,courseBearingSegments:nearFinishEvidence.openingWeather.courseBearingSegments.map(s=>({...s,toKm:Math.min(s.toKm,finishAtContactKm)})).filter(s=>s.toKm>s.fromKm)}}
+const finishBoundaryRace=runCombinedGroupPursuitPhysicalStage(finishBoundaryEvidence)
+assert.equal(finishBoundaryRace.ticks.flatMap(t=>t.contacts).length,0,'a path intersection exactly at the physical finish is not a group contact')
+assert.equal(auditCombinedGroupPursuitReceipt(finishBoundaryEvidence,finishBoundaryRace),true)
 console.log('PASS 2/4 24-rider mixed-surface/weather race, physical cobble split, independent group movement and fractional conditions')
 console.log(`PASS BK2 physical multi-group race: ticks=${race.ticks.length}, groups=${new Set(allRows.map(g=>g.groupId)).size}, splits=${race.ticks.flatMap(t=>t.separations).length}, contacts=${race.ticks.flatMap(t=>t.contacts).length}, contact=${contact.atSecond.toFixed(6)}s/${contact.atKm.toFixed(9)}km, runtime=${elapsed.toFixed(1)}ms`)
 
@@ -81,6 +116,42 @@ const multiGroupEvidence={...noCatchEvidence,stage:{...stage,riders:tieredRiders
  materialSegments:[{fromKm:0,toKm:1,surface:'asphalt' as const},{fromKm:1,toKm:5.8,surface:'severe_cobble' as const},{fromKm:5.8,toKm:6,surface:'asphalt' as const}],
  roadGeometry:[{fromKm:0,toKm:6,cornerRadiusMeters:null}]}
 const multiGroups=runCombinedGroupPursuitPhysicalStage(multiGroupEvidence),multiSplits=multiGroups.ticks.flatMap(t=>t.separations)
+const threeGroupRiders=tieredRiders.map((r,i)=>({...r,attributes:{...r.attributes,climbing:i<4?35:i<8?95:38}}))
+const threeGroupEvidence={...multiGroupEvidence,stage:{...stage,riders:threeGroupRiders,
+ profilePoints:[{kilometre:0,elevationMetres:900},{kilometre:1,elevationMetres:900},{kilometre:1.6,elevationMetres:900},
+  {kilometre:1.89,elevationMetres:893},{kilometre:3,elevationMetres:980},{kilometre:6,elevationMetres:980}]},
+ materialSegments:[{fromKm:0,toKm:1,surface:'asphalt' as const},{fromKm:1,toKm:5.8,surface:'severe_cobble' as const},{fromKm:5.8,toKm:6,surface:'asphalt' as const}],
+ roadGeometry:[{fromKm:0,toKm:1.6,cornerRadiusMeters:null},{fromKm:1.6,toKm:6,cornerRadiusMeters:10}],
+ descendingCapabilities:riders.map(r=>({riderId:r.riderId,score:95}))}
+const threeStarted=performance.now(),threeGroupRace=runCombinedGroupPursuitPhysicalStage(threeGroupEvidence),threeElapsed=performance.now()-threeStarted
+assert.equal(auditCombinedGroupPursuitReceipt(threeGroupEvidence,threeGroupRace),true)
+const threeContactTick=threeGroupRace.ticks.find((t:any)=>t.contacts.length>0)!,threeContact=threeContactTick.contacts[0]
+const contactOpeningRows=threeContactTick.groups.filter((g:any)=>Math.abs(g.fromSecond-threeContactTick.raceSecond)<1e-8)
+assert.equal(contactOpeningRows.length,3,'two merging groups and one unaffected group are simultaneously active')
+assert.equal(new Set(threeContactTick.groups.map((g:any)=>g.groupId)).size,threeContactTick.groups.length,'one group must have one row per chronological processing interval')
+const unaffectedRow=threeContactTick.groups.find((g:any)=>![threeContact.followerGroupId,threeContact.targetGroupId,threeContact.mergedGroupId].includes(g.groupId))
+assert.ok(unaffectedRow&&Math.abs(unaffectedRow.toSecond-(threeContactTick.raceSecond+threeContactTick.elapsedSeconds))<1e-8&&unaffectedRow.slices.length>0,
+ 'the third group continues independently through the contact tick exactly once')
+const afterContactTick=threeGroupRace.ticks.find((t:any)=>Math.abs(t.raceSecond-(threeContactTick.raceSecond+threeContactTick.elapsedSeconds))<1e-8)!
+const continuingThird=afterContactTick.groups.find((g:any)=>g.groupId===unaffectedRow.groupId)
+assert.ok(continuingThird&&continuingThird.pursuitTargetGroupId===threeContact.mergedGroupId,
+ 'a surviving group target is deterministically redirected to the merged front group')
+assert.ok(threeGroupRace.ticks.every((t:any)=>t.groups.filter((g:any)=>Math.abs(g.fromSecond-t.raceSecond)<1e-8).length<=3),
+ 'the narrowed three-active-group admission bound holds throughout the complete race')
+const exactBoundaryEvidence={...threeGroupEvidence,weatherIntervals:[{...threeGroupEvidence.weatherIntervals[0]},
+ {...threeGroupEvidence.weatherIntervals[1],fromSecond:109.28813460018637}]}
+const exactBoundaryRace=runCombinedGroupPursuitPhysicalStage(exactBoundaryEvidence)
+const exactBoundaryTick=exactBoundaryRace.ticks.find((t:any)=>t.contacts.length>0)!,exactBoundaryContact=exactBoundaryTick.contacts[0]
+assert.equal(exactBoundaryContact.atSecond,300,'natural physical paths meet exactly at the 300-second tick boundary')
+assert.equal(exactBoundaryTick.raceSecond+exactBoundaryTick.elapsedSeconds,300)
+assert.equal(exactBoundaryTick.groups.some((g:any)=>g.groupId===exactBoundaryContact.mergedGroupId),false,
+ 'tick-end contact has no zero-duration merged row')
+const boundaryContinuation=exactBoundaryRace.ticks.find((t:any)=>t.raceSecond===300)!.groups.find((g:any)=>g.groupId===exactBoundaryContact.mergedGroupId)
+assert.ok(boundaryContinuation&&boundaryContinuation.fromSecond===300&&boundaryContinuation.fromKm===exactBoundaryContact.atKm&&
+ boundaryContinuation.slices.length>0&&boundaryContinuation.slices[0].seconds>0&&boundaryContinuation.pursuitTargetGroupId===null,
+ 'the physically merged group starts with positive movement at the next tick opening')
+assert.equal(auditCombinedGroupPursuitReceipt(exactBoundaryEvidence,exactBoundaryRace),true)
+console.log(`INFO BK2 unaffected-group contact fixture: ticks=${threeGroupRace.ticks.length}, splits=${threeGroupRace.ticks.flatMap((t:any)=>t.separations).length}, activeAtContact=${contactOpeningRows.length}, runtime=${threeElapsed.toFixed(1)}ms`)
 assert.equal(auditCombinedGroupPursuitReceipt(multiGroupEvidence,multiGroups),true)
 assert.equal(multiSplits.length,2,'two independent sustained cobble separations must be witnessed')
 assert.ok(new Set(multiSplits.map((s:any)=>s.droppedGroupId)).size===multiSplits.length)
@@ -88,6 +159,26 @@ assert.ok(multiGroups.ticks.every(t=>t.groups.length<=COMBINED_GROUP_PURSUIT_POL
 assert.ok(multiGroups.ticks.flatMap(t=>t.contacts).length===0,'natural pursuit must not be forced when physical conditions do not close the gaps')
 const noSplit=runCombinedGroupPursuitPhysicalStage({...evidence,materialSegments:[{fromKm:0,toKm:6,surface:'asphalt'}]})
 assert.equal(noSplit.ticks.flatMap(t=>t.separations).length,0,'asphalt control must not trigger the cobble separation rule')
+const resetExposure=runCombinedGroupPursuitPhysicalStage({...evidence,materialSegments:[
+ {fromKm:0,toKm:1,surface:'asphalt'},{fromKm:1,toKm:1.1,surface:'severe_cobble'},
+ {fromKm:1.1,toKm:1.2,surface:'asphalt'},{fromKm:1.2,toKm:1.3,surface:'severe_cobble'},
+ {fromKm:1.3,toKm:6,surface:'asphalt'}]})
+assert.equal(resetExposure.ticks.flatMap(t=>t.separations).length,0,'asphalt must reset separated sub-threshold cobble exposure sectors')
+const shortSector=runCombinedGroupPursuitPhysicalStage({...evidence,materialSegments:[
+ {fromKm:0,toKm:1,surface:'asphalt'},{fromKm:1,toKm:1.03,surface:'severe_cobble'},{fromKm:1.03,toKm:6,surface:'asphalt'}]})
+assert.equal(shortSector.ticks.flatMap(t=>t.separations).length,0,'a cobble sector shorter than the exposure threshold must not split')
+const bindingCapEvidence={...evidence,
+ stage:{...stage,profilePoints:[{kilometre:0,elevationMetres:900},{kilometre:1,elevationMetres:900},{kilometre:1.6,elevationMetres:900},
+  {kilometre:1.89,elevationMetres:893},{kilometre:3,elevationMetres:830},{kilometre:6,elevationMetres:830}]},
+ materialSegments:[{fromKm:0,toKm:1.89,surface:'asphalt' as const},{fromKm:1.89,toKm:3,surface:'moderate_cobble' as const},{fromKm:3,toKm:6,surface:'asphalt' as const}],
+ roadGeometry:[{fromKm:0,toKm:1.89,cornerRadiusMeters:null},{fromKm:1.89,toKm:3,cornerRadiusMeters:5},{fromKm:3,toKm:6,cornerRadiusMeters:null}],
+ wetnessIntervals:[{id:'saturated-all-course',fromSecond:0,surface:'saturated' as const}]}
+const bindingCap=runCombinedGroupPursuitPhysicalStage(bindingCapEvidence)
+assert.equal(bindingCap.ticks.flatMap(t=>t.separations).length,0,'identical binding maximum-speed constraints prevent nominal suitability deficits from creating a split')
+assert.ok(bindingCap.ticks.flatMap((t:any)=>t.groups.flatMap((g:any)=>g.slices)).some((s:any)=>
+ s.roadConstraint.groupSpeedCapKmh<s.terrainAppliedSpeedKmh*s.cobbledGroupSpeedFactor*s.weather.speedMultiplier&&
+ Math.abs(s.speedKmh-s.roadConstraint.groupSpeedCapKmh)<1e-8),
+ 'the cap control must demonstrate that shared wet-road traction, rather than a nonbinding nominal cap, limits both cohorts')
 const lowReserveId=riders[0].riderId,lowReserveEvidence={...noCatchEvidence,stage:{...stage,riders:riders.map((r,i)=>i===0?
  {...r,condition:{startingEnergy:.001,fatigueBeforeStage:0,morale:50,availabilityStatus:'fit' as const}}:r)}}
 const lowReserveRace=runCombinedGroupPursuitPhysicalStage(lowReserveEvidence)
@@ -130,5 +221,38 @@ assert.throws(()=>auditCombinedGroupPursuitReceipt(evidence,{...race,official:tr
 const forgedContact=structuredClone(race) as any
 forgedContact.ticks[contactIndex].contacts[0].atKm+=.01;rehash(forgedContact)
 assert.throws(()=>auditCombinedGroupPursuitReceipt(evidence,forgedContact),'rehashing must not authenticate a forged contact witness')
+const duplicateUnaffected=structuredClone(threeGroupRace) as any
+const duplicateTick=duplicateUnaffected.ticks.find((t:any)=>t.contacts.length>0),duplicateEvent=duplicateTick.contacts[0]
+const unaffected=duplicateTick.groups.find((g:any)=>![duplicateEvent.followerGroupId,duplicateEvent.targetGroupId,duplicateEvent.mergedGroupId].includes(g.groupId))
+duplicateTick.groups.push(structuredClone(unaffected));rehash(duplicateUnaffected)
+assert.throws(()=>auditCombinedGroupPursuitReceipt(threeGroupEvidence,duplicateUnaffected),/processed more than once/,
+ 'the independent audit rejects duplicate processing of the third active group even after outer receipt rehash')
+const forgedTarget=structuredClone(threeGroupRace) as any;forgedTarget.ticks[0].groups[0].pursuitTargetGroupId='ghost-target';rehash(forgedTarget)
+assert.throws(()=>auditCombinedGroupPursuitReceipt(threeGroupEvidence,forgedTarget),/pursuit target/,'unknown pursuit target is independently rejected')
+const missingChronology=structuredClone(threeGroupRace) as any,coverageTick=missingChronology.ticks.find((t:any)=>t.groups.some((g:any)=>g.slices.length>1))
+const coverageRow=coverageTick.groups.find((g:any)=>g.slices.length>1)
+const removedSlice=coverageRow.slices.pop();coverageRow.riders.forEach((w:any)=>w.workloadSlices.pop())
+void removedSlice;rehash(missingChronology)
+assert.throws(()=>auditCombinedGroupPursuitReceipt(threeGroupEvidence,missingChronology),/coverage|chronological|complete tick/,
+ 'missing slice coverage is rejected independently after recomputing the receipt hash')
+const forgedSurfaceWork=structuredClone(threeGroupRace) as any
+const surfaceRow=forgedSurfaceWork.ticks.flatMap((t:any)=>t.groups).find((g:any)=>g.slices.some((s:any)=>Object.keys(s.surfaceEnergyMultiplierByRider).length>1))
+const surfaceSlice=surfaceRow.slices[0],surfaceRider=surfaceRow.riderIds[0]
+const previousMultiplier=surfaceSlice.surfaceEnergyMultiplierByRider[surfaceRider],surfaceWork=surfaceRow.riders.find((w:any)=>w.riderId===surfaceRider)
+surfaceSlice.surfaceEnergyMultiplierByRider[surfaceRider]+=.01
+surfaceWork.workloadSlices[0].uncappedCost*=surfaceSlice.surfaceEnergyMultiplierByRider[surfaceRider]/previousMultiplier
+rehash(forgedSurfaceWork)
+assert.throws(()=>auditCombinedGroupPursuitReceipt(threeGroupEvidence,forgedSurfaceWork),/surface workload multiplier/,
+ 'forged individual cobble workload factors are rejected by independent coefficient reconstruction')
+const forgedReserve=structuredClone(threeGroupRace) as any,firstClassified=forgedReserve.classification[0]
+firstClassified.energy+=1;forgedReserve.classificationSha256=createCanonicalHashedValue(forgedReserve.classification).hash
+forgedReserve.terminalEnergy[firstClassified.riderId]=firstClassified.energy;rehash(forgedReserve)
+assert.throws(()=>auditCombinedGroupPursuitReceipt(threeGroupEvidence,forgedReserve),/classification|terminal reserve/,
+ 'mutually updated classification and terminal reserve cannot bypass path-energy reconciliation')
+const unsupportedContactTopology=structuredClone(threeGroupRace) as any
+const unsupportedContactTick=unsupportedContactTopology.ticks.find((t:any)=>t.contacts.length>0)
+unsupportedContactTick.contacts.push(structuredClone(unsupportedContactTick.contacts[0]));rehash(unsupportedContactTopology)
+assert.throws(()=>auditCombinedGroupPursuitReceipt(threeGroupEvidence,unsupportedContactTopology),/topology/,
+ 'unsupported duplicate contact topology is refused before deterministic replay')
 assert.equal(verifyCombinedGroupPursuitReplay(evidence,race),true)
 console.log('PASS 4/4 independent source physics/workload audit, rehashed adversarial receipt rejection and strict deterministic replay')
