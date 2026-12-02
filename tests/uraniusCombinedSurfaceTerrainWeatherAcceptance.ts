@@ -122,6 +122,30 @@ assert.throws(()=>calculateCourseWindEnergy(optionRider,optionSlices,1,undefined
 assert.throws(()=>calculateCourseWindEnergy(optionRider,optionSlices,1,undefined,openingWeather,{} as any),/unsupported/)
 assert.throws(()=>calculateCourseWindEnergy(optionRider,optionSlices,1,undefined,openingWeather,null as any),/shape/)
 assert.throws(()=>calculateCourseWindEnergy(optionRider,optionSlices,1,undefined,openingWeather,{additionalEnergyMultiplierBySlice:optionSlices.map(()=>1.4)} as any),/invalid/)
+const precisionRiderIndex=7,precisionRiderId=riders[precisionRiderIndex].riderId
+const precisionEvidence=(startingEnergy:number):CombinedSurfaceEvidence=>({...combinedEvidence,stage:{...stage,riders:stage.riders.map((r,i)=>i===precisionRiderIndex?
+ {...r,condition:{startingEnergy,fatigueBeforeStage:0,morale:50,availabilityStatus:'fit' as const}}:r)}})
+let precisionStartingEnergy=10
+for(let attempt=0;attempt<6;attempt++){
+ const sample=runCombinedSurfacePhysicalStage(precisionEvidence(precisionStartingEnergy))
+ precisionStartingEnergy=sample.ticks.slice(0,20).reduce((sum,t)=>sum+t.riders.find((r:any)=>r.riderId===precisionRiderId).uncappedCost,0)+.001
+}
+const precisionInput=precisionEvidence(precisionStartingEnergy),precisionRace=runCombinedSurfacePhysicalStage(precisionInput)
+assert.ok(precisionRace.ticks[19].riders.find((r:any)=>r.riderId===precisionRiderId).energy<.01,
+ 'the precision fixture must retain a positive near-depleted reserve after 20 consecutive ticks')
+assert.ok(precisionRace.ticks[19].riders.find((r:any)=>r.riderId===precisionRiderId).energy>0,
+ 'the precision fixture must retain a positive reserve rather than rely on the zero-energy cap')
+const precisionRiderRows=precisionRace.ticks.slice(0,20).map(t=>t.riders.find((r:any)=>r.riderId===precisionRiderId))
+assert.ok(precisionRiderRows.every((row:any,index:number)=>index===0||row.openingEnergy===precisionRiderRows[index-1].energy),
+ 'strict opening-reserve equality must hold across consecutive low-reserve ticks without accumulated drift')
+assert.ok(new Set(riders.map(r=>`${r.attributes.stamina}/${r.attributes.resistance}/${r.attributes.recovery}`)).size>1,
+ 'the varied-rider fixture must exercise independent efficiency values')
+assert.ok(precisionRace.ticks.flatMap(t=>t.movement.slices).some((s:any)=>!Number.isInteger(s.seconds)),
+ 'the precision fixture must contain fractional-duration movement slices')
+assert.equal(auditCombinedSurfaceReceipt(precisionInput,precisionRace),true,
+ 'canonical one-second operation order must accept a valid fractional-slice low-reserve receipt')
+assert.equal(verifyCombinedSurfaceReplay(precisionInput,precisionRace),true,
+ 'valid low-reserve receipts must still pass strict deterministic replay equality')
 console.log(`PASS 2/4 complete 24-rider mixed mountain stage; ticks=${race.ticks.length}, slices=${raceSlices.length}, simultaneousBoundaryKm=2.000000, boundarySecond=${simultaneousSecond.toFixed(3)}, wetCobbles=${raceSlices.filter((s:any)=>s.materialSurface!=='asphalt'&&s.roadConstraint.surface!=='dry').length}, runtime=${elapsed.toFixed(1)}ms`)
 
 // Group 3: one continuous stage composes ascent/descent, cobble, dynamic rain/wind, explicit wetness and workload.

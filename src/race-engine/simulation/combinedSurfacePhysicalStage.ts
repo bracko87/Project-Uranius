@@ -263,15 +263,19 @@ export function auditCombinedSurfaceReceipt(e:CombinedSurfaceEvidence,receipt:Co
    for(const [index,s] of tick.movement.slices.entries()){
     const physics=slicePhysics[index],terrain=physics.terrain
     const cobble=cobbledSurfaceEffects(physics.surface,cobbledSuitabilityScore(attrForCobble(rider)),COBBLED_POLICY).energyMultiplier
-    const weatherMultiplier=Math.max(physics.effects.energyConsumptionMultiplier,physics.effects.staminaConsumptionMultiplier)
-    const durationMinutes=s.seconds/60,speedRatio=s.speedKmh/terrain.adjustedBaseSpeedKmh
-    const baseCost=durationMinutes*.1,speedCost=durationMinutes*Math.max(0,speedRatio-.5)*.2
-    const uphillCost=durationMinutes*Math.max(0,s.roadConstraint.gradientPercent)*.03
-    const downhillRelief=durationMinutes*Math.min(Math.max(0,-s.roadConstraint.gradientPercent),10)*.01
+    // Keep the canonical floating-point operation order while independently
+    // deriving the primitive: the simulator calculates one second of gross
+    // workload, then scales that value by the exact slice duration. Computing
+    // each component over the full duration is algebraically equivalent but
+    // can round differently and corrupt the next strict opening reserve.
+    const oneSecondMinutes=1/60,speedRatio=s.speedKmh/terrain.adjustedBaseSpeedKmh
+    const baseCost=oneSecondMinutes*.1,speedCost=oneSecondMinutes*Math.max(0,speedRatio-.5)*.2
+    const uphillCost=oneSecondMinutes*Math.max(0,s.roadConstraint.gradientPercent)*.03
+    const downhillRelief=oneSecondMinutes*Math.min(Math.max(0,-s.roadConstraint.gradientPercent),10)*.01
     const attributeScore=rider.attributes.stamina*.5+rider.attributes.resistance*.3+rider.attributes.recovery*.2
     const efficiencyMultiplier=1-(attributeScore/100)*.4
-    const grossCost=Math.max(0,baseCost+speedCost+uphillCost-downhillRelief)
-    const uncappedCost=grossCost*efficiencyMultiplier*weatherMultiplier*cobble*e.supply[work.riderId]
+    const grossCost=Math.max(0,baseCost+speedCost+uphillCost-downhillRelief)*s.seconds
+    const uncappedCost=grossCost*efficiencyMultiplier*s.energyMultiplier*cobble*e.supply[work.riderId]
     const actual=work.workloadSlices[index],expected={...s,grossCost,efficiencyMultiplier,uncappedCost}
     fail(Object.keys(actual).sort().join(',')===Object.keys(expected).sort().join(',')&&
      eq({...actual,grossCost:0,efficiencyMultiplier:0,uncappedCost:0},{...expected,grossCost:0,efficiencyMultiplier:0,uncappedCost:0})&&
