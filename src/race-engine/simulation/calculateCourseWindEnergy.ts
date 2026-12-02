@@ -8,11 +8,17 @@ export function calculateCourseWindEnergy(
  rider:RiderInput,slices:readonly WindTickSlice[],supplyMultiplier:number,
  shelterBySnapshotId?:Readonly<Record<string,number>>,
  courseWeather?:StageWeatherInput,
+ options?:Readonly<{baseSpeedKmhBySlice?:readonly number[];additionalEnergyMultiplierBySlice?:readonly number[]}>,
 ){
  if(!Number.isFinite(supplyMultiplier)||supplyMultiplier<.9||supplyMultiplier>1)
   throw Error('invalid wind energy supply multiplier')
  if(!Number.isFinite(rider.currentEnergy)||rider.currentEnergy<0||rider.currentEnergy>100||!slices.length)
   throw Error('invalid wind energy reserve or empty workload')
+ if(options?.baseSpeedKmhBySlice!==undefined&&(!Array.isArray(options.baseSpeedKmhBySlice)||options.baseSpeedKmhBySlice.length!==slices.length||
+  options.baseSpeedKmhBySlice.some(v=>!Number.isFinite(v)||v<=0)))throw Error('invalid per-slice energy reference speed')
+ if(options?.additionalEnergyMultiplierBySlice!==undefined&&(!Array.isArray(options.additionalEnergyMultiplierBySlice)||
+  options.additionalEnergyMultiplierBySlice.length!==slices.length||
+  options.additionalEnergyMultiplierBySlice.some(v=>!Number.isFinite(v)||v<.9||v>1.3)))throw Error('invalid per-slice additional energy multiplier')
  const rows=slices.map((s,i)=>{
   if(![s.fromKm,s.toKm,s.seconds,s.speedKmh,s.energyMultiplier].every(Number.isFinite)||
    s.fromKm<0||s.toKm<s.fromKm||s.seconds<=0||s.speedKmh<0||
@@ -30,10 +36,12 @@ export function calculateCourseWindEnergy(
   if(!Number.isFinite(shelterMultiplier)||shelterMultiplier<.9||shelterMultiplier>1)
    throw Error('missing or invalid exact-slice echelon shelter multiplier')
   const roadGradient=(s as WindTickSlice&{roadConstraint?:{gradientPercent:number}}).roadConstraint?.gradientPercent
-  const canonical=calculateRiderEnergyCost({...rider,...(roadGradient===undefined?{}:{gradientPercent:roadGradient}),speedKmh:s.speedKmh,tickSeconds:1})
+  const baseSpeedKmh=options?.baseSpeedKmhBySlice?.[i]??rider.baseSpeedKmh
+  const additionalEnergyMultiplier=options?.additionalEnergyMultiplierBySlice?.[i]??1
+  const canonical=calculateRiderEnergyCost({...rider,baseSpeedKmh,...(roadGradient===undefined?{}:{gradientPercent:roadGradient}),speedKmh:s.speedKmh,tickSeconds:1})
   const grossCost=canonical.grossEnergyCost*s.seconds
   return {...s,grossCost,efficiencyMultiplier:canonical.efficiencyMultiplier,
-   uncappedCost:grossCost*canonical.efficiencyMultiplier*s.energyMultiplier*supplyMultiplier*shelterMultiplier}
+   uncappedCost:grossCost*canonical.efficiencyMultiplier*s.energyMultiplier*additionalEnergyMultiplier*supplyMultiplier*shelterMultiplier}
  })
  const uncappedCost=rows.reduce((n,s)=>n+s.uncappedCost,0)
  const nextEnergy=Math.max(0,rider.currentEnergy-uncappedCost)

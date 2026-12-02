@@ -19,7 +19,7 @@ export type WeatherAwareWindTickSlice=WindTickSlice&{
 /** Split elapsed time first, using the accepted distance integrator in each window. */
 export function integrateDynamicCourseWindTick(
  timeline:DynamicRaceWeather,stageDistanceKm:number,startKm:number,raceSecond:number,
- tickSeconds:number,speedAt:(speedMultiplier:number,positionKm?:number)=>number,
+ tickSeconds:number,speedAt:(speedMultiplier:number,positionKm?:number,raceSecond?:number)=>number,
  additionalBoundariesKm?:readonly number[],
 ):Omit<ReturnType<typeof integrateCourseWindTick>,'slices'>&{slices:WeatherAwareWindTickSlice[]}{
  if(!Number.isFinite(stageDistanceKm)||stageDistanceKm<=0||!Number.isFinite(raceSecond)||raceSecond<0||!Number.isFinite(tickSeconds)||tickSeconds<=0||
@@ -31,7 +31,8 @@ export function integrateDynamicCourseWindTick(
  for(let i=timeline.indexAt(raceSecond);second<end&&position<stageDistanceKm;i++){
   const interval=timeline.intervals[i]
   const until=Math.min(end,timeline.intervals[i+1]?.fromSecond??end)
-  const part=integrateCourseWindTick(interval.weather,stageDistanceKm,position,until-second,speedAt,additionalBoundariesKm)
+  const part=integrateCourseWindTick(interval.weather,stageDistanceKm,position,until-second,
+   (factor,km,elapsed)=>speedAt(factor,km,second+(elapsed??0)),additionalBoundariesKm)
   let at=second
   for(const [index,s] of part.slices.entries()){
    const effects=calculateWeatherPerformanceEffects(interval.weather,s.fromKm)
@@ -49,7 +50,7 @@ export function integrateDynamicCourseWindTick(
 }
 export function integrateCourseWindTick(
  weather:StageWeatherInput, stageDistanceKm:number, startKm:number,
- tickSeconds:number, speedAt:(speedMultiplier:number,positionKm?:number)=>number,
+ tickSeconds:number, speedAt:(speedMultiplier:number,positionKm?:number,elapsedSeconds?:number)=>number,
  additionalBoundariesKm?:readonly number[],
 ){
  if(![stageDistanceKm,startKm,tickSeconds].every(Number.isFinite)||
@@ -68,7 +69,7 @@ export function integrateCourseWindTick(
   if(remaining<=0||position>=stageDistanceKm)break
   if(boundary<=position)continue
   const effects=calculateWeatherPerformanceEffects(weather,position)
-  const speed=speedAt(effects.speedMultiplier,position)
+  const speed=speedAt(effects.speedMultiplier,position,tickSeconds-remaining)
   if(!Number.isFinite(speed)||speed<0)throw Error('invalid wind integration speed')
   // A stationary group cannot reach a positive-distance boundary.
   const duration=speed===0?Infinity:(boundary-position)*3600/speed
