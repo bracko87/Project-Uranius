@@ -32,7 +32,7 @@ const materialSegments:CombinedCrosswindEchelonEvidence['materialSegments']=[{fr
 const roadGeometry:CombinedCrosswindEchelonEvidence['roadGeometry']=[{fromKm:0,toKm:2,cornerRadiusMeters:null},
  {fromKm:2,toKm:4,cornerRadiusMeters:22},{fromKm:4,toKm:distance,cornerRadiusMeters:null}]
 const common={provenance:'synthetic_review_fixture' as const,stage,openingWeather,materialSegments,roadGeometry,
- descendingCapabilities:riders.map((r,i)=>({riderId:r.riderId,score:i<4?45:92})),supply:Object.fromEntries(riders.map(r=>[r.riderId,1])),
+ descendingCapabilities:riders.map((r,i)=>({riderId:r.riderId,score:i<4?45:92})),supply:Object.fromEntries(riders.map((r,i)=>[r.riderId,.92+(i%5)*.02])),
  policy:COMBINED_CROSSWIND_ECHELON_POLICY,crosswindPolicy:{...DEFAULT_CROSSWIND_REVIEW_POLICY,minimumLateralWindKmh:18,
   requiredExposureSeconds:60,minimumCapabilityGap:8,minimumPaceDeficitKmh:.05,pursuitWindKmh:8,maximumActiveGroups:3},
  echelon:{roadWidthSegments:[{fromKm:0,toKm:1.5,widthMeters:.75},{fromKm:1.5,toKm:3,widthMeters:6},
@@ -72,8 +72,8 @@ assert.ok(perRiderEnergy.every((row:any)=>Number.isFinite(row.uncappedCost)&&row
 assert.ok(race.echelonTicks.some(t=>t.rotations.some((r:any)=>r.reason==='scheduled')),'rotation boundaries create explicit front-change evidence')
 assert.ok(new Set(race.echelonTicks.flatMap(t=>t.rotations.filter((r:any)=>r.reason==='scheduled').map((r:any)=>r.frontRiderId))).size>1,
  'the scheduled front rotation gives eligible riders recurring rotation opportunities')
-assert.ok(race.ticks.every(t=>t.groups.every((g:any)=>g.slices.every((s:any)=>s.supplyMultiplier===undefined||s.supplyMultiplier===1))),
- 'supply is applied through the existing single per-rider workload path')
+assert.ok(race.ticks.every(t=>t.groups.every((g:any)=>g.riders.every((r:any)=>r.supplyMultiplier===common.supply[r.riderId]))),
+ 'non-neutral per-rider supply is applied once through the canonical workload path')
 console.log(`INFO BK3 mixed 24-rider stage: ticks=${race.ticks.length}, slices=${allSlices.length}, splits=${race.ticks.reduce((n,t)=>n+t.separations.length,0)}, contacts=${race.ticks.reduce((n,t)=>n+t.contacts.length,0)}, runtime=${runtime.toFixed(1)}ms`)
 console.log('PASS 2/4 mixed surface, terrain, weather, variable width, rotation, local shelter, workload and fractional finish')
 
@@ -115,7 +115,23 @@ const overlap=overlapRace.ticks.flatMap(t=>t.separations).find((event:any)=>even
 assert.ok(overlap,'fixture must make cobble and crosswind split candidates overlap')
 assert.equal(overlap.trigger,'cobble','deterministic overlap precedence selects the accepted cobble split')
 assert.equal(overlap.overlapResolution.selected,'cobble')
-console.log(`INFO BK3 controls: narrowShelter=${shelteredSlots(narrowControl)}, wideShelter=${shelteredSlots(wideControl)}, overlap=${overlap.overlapResolution.cobbleCandidates.length}/${overlap.overlapResolution.crosswindCandidates.length}`)
+const repeatedEvidence:CombinedCrosswindEchelonEvidence={...shortControl(.75,90),
+ stage:{...shortControl(.75,90).stage,distanceKm:8,profilePoints:[{kilometre:0,elevationMetres:100},{kilometre:8,elevationMetres:100}],
+  riders:riders.map((r,i)=>({...r,condition:{startingEnergy:85,fatigueBeforeStage:0,morale:50,availabilityStatus:'fit' as const},attributes:{...r.attributes,
+  flat:i<4?30:i<8?45:i<12?60:100,teamwork:80,climbing:70}}))},
+ openingWeather:{...shortControl(.75,90).openingWeather,courseBearingSegments:[{fromKm:0,toKm:8,courseBearingDegrees:0}]},
+ materialSegments:[{fromKm:0,toKm:8,surface:'asphalt'}],roadGeometry:[{fromKm:0,toKm:8,cornerRadiusMeters:null}],
+ echelon:{roadWidthSegments:[{fromKm:0,toKm:8,widthMeters:.75}],policy:shortControl(.75,90).echelon.policy},
+ crosswindPolicy:{...evidence.crosswindPolicy,requiredExposureSeconds:30,minimumCapabilityGap:1,minimumPaceDeficitKmh:.05,splitCooldownSeconds:30}}
+const repeatedRace=runCombinedCrosswindEchelonPhysicalStage(repeatedEvidence)
+assert.equal(auditCombinedCrosswindEchelonReceipt(repeatedEvidence,repeatedRace),true)
+const repeatedSplits=repeatedRace.ticks.flatMap(t=>t.separations).filter((event:any)=>event.trigger==='crosswind')
+assert.ok(repeatedSplits.length>=2,'retained exposure must support a later independent crosswind separation after cooldown')
+assert.ok(repeatedSplits[0].crosswindDecision.postSplitExposureByRider[repeatedSplits[0].riderIds[0]]===0,
+ 'the first dropped crosswind cohort resets exposure at its membership transition')
+assert.ok(repeatedSplits[1].crosswindDecision.cooldownUntilSecond<=repeatedSplits[1].crosswindDecision.evaluatedAtSecond,
+ 'the next separation occurs only after the parent cooldown expires')
+console.log(`INFO BK3 controls: narrowShelter=${shelteredSlots(narrowControl)}, wideShelter=${shelteredSlots(wideControl)}, overlap=${overlap.overlapResolution.cobbleCandidates.length}/${overlap.overlapResolution.crosswindCandidates.length}, repeatedCrosswindSplits=${repeatedSplits.length}`)
 
 const crosswindSplits=race.ticks.flatMap(t=>t.separations).filter((event:any)=>event.trigger==='crosswind')
 assert.ok(crosswindSplits.length>0,'the exposed low-flat cohort should separate by actual measured crosswind and positive constrained deficit')
@@ -142,6 +158,11 @@ assert.ok(contacts.some((contact:any)=>pursuitSplits.some((split:any)=>contact.r
 const naturalContact=contacts.find((contact:any)=>pursuitSplits.some((split:any)=>contact.riderIds.some((id:string)=>split.riderIds.includes(id))))!
 console.log(`INFO BK3 natural pursuit control: splits=${pursuitSplits.length}, contacts=${contacts.length}, contact=${naturalContact.atSecond.toFixed(3)}s/${naturalContact.atKm.toFixed(6)}km, finishSpan=${(Math.max(...pursuitRace.classification.map(r=>r.finishTimeSeconds))-Math.min(...pursuitRace.classification.map(r=>r.finishTimeSeconds))).toFixed(3)}s, runtime=${pursuitRuntime.toFixed(1)}ms`)
 assert.ok(naturalContact.atSecond>120,'the catch must follow the weakening-wind boundary')
+assert.equal(naturalContact.contactKind,'eligible_pursuit_rejoin')
+assert.equal(naturalContact.pursuitEligibility.eligible,true,'weakening wind must activate pursuit eligibility before the physical catch')
+const preWeakPursuitRows=pursuitRace.ticks.filter(t=>t.raceSecond<120).flatMap(t=>t.groups).filter((g:any)=>g.pursuitTargetGroupId)
+assert.ok(preWeakPursuitRows.length>0&&preWeakPursuitRows.every((g:any)=>!g.pursuitEligibility.eligible),
+ 'the split group is not marked as actively pursuing while crosswind remains above policy')
 const naturalContactTick=pursuitRace.ticks.find(t=>t.contacts.includes(naturalContact))!
 const mergedGroup=naturalContactTick.groups.find((g:any)=>g.groupId===naturalContact.mergedGroupId)
 assert.ok(mergedGroup&&mergedGroup.slices.length>0&&mergedGroup.slices[0].echelonFormation,
@@ -154,6 +175,51 @@ for(const split of pursuitSplits){
  const front=next.groups.find((g:any)=>g.groupId===split.frontGroupId),drop=next.groups.find((g:any)=>g.groupId===split.droppedGroupId)
  assert.ok(front&&drop&&front.fromKm===drop.fromKm&&front.fromSecond===drop.fromSecond,'split begins at the shared physical point')
 }
+const sensitivityBase:CombinedCrosswindEchelonEvidence={...pursuitEvidence,
+ weatherIntervals:[{...pursuitEvidence.weatherIntervals[0],id:'strong-crosswind',fromSecond:0,windSpeedKmh:30,windFromDegrees:90},
+  {...pursuitEvidence.weatherIntervals[0],id:'weak-crosswind',fromSecond:120,windSpeedKmh:6,windFromDegrees:90}]}
+const lowPursuitThreshold=runCombinedCrosswindEchelonPhysicalStage({...sensitivityBase,crosswindPolicy:{...sensitivityBase.crosswindPolicy,pursuitWindKmh:4}})
+const highPursuitThreshold=runCombinedCrosswindEchelonPhysicalStage({...sensitivityBase,crosswindPolicy:{...sensitivityBase.crosswindPolicy,pursuitWindKmh:8}})
+const lowThresholdContact=lowPursuitThreshold.ticks.flatMap(t=>t.contacts)[0],highThresholdContact=highPursuitThreshold.ticks.flatMap(t=>t.contacts)[0]
+assert.ok(lowThresholdContact&&highThresholdContact,'early climbing must allow the physically weaker-on-flat group to make actual contact')
+assert.equal(lowThresholdContact.contactKind,'incidental_physical_contact','wind above the low pursuit threshold does not authorize active pursuit')
+assert.equal(highThresholdContact.contactKind,'eligible_pursuit_rejoin','wind below the high pursuit threshold activates pursuit')
+assert.equal(lowThresholdContact.atSecond,highThresholdContact.atSecond,'pursuit policy must not add speed or alter physical contact timing')
+assert.deepEqual(lowPursuitThreshold.classification,highPursuitThreshold.classification,'policy sensitivity changes eligibility evidence only')
+assert.ok(lowPursuitThreshold.ticks.filter(t=>t.raceSecond<90).flatMap(t=>t.groups).filter((g:any)=>g.pursuitTargetGroupId)
+ .every((g:any)=>g.pursuitEligibility.eligible===false&&g.pursuitEligibility.reason==='strong_crosswind'),
+ 'the initial strong-wind phase is explicitly ineligible for active pursuit')
+const thresholdBase=shortControl(.75,90),thresholdEvidence:CombinedCrosswindEchelonEvidence={...thresholdBase,
+ stage:{...thresholdBase.stage,riders:thresholdBase.stage.riders.map((r,i)=>({...r,
+  condition:{startingEnergy:i===0?25.01:i===1?25:i===2?24.99:80,fatigueBeforeStage:0,morale:50,availabilityStatus:'fit' as const},
+  attributes:{...r.attributes,teamwork:80}}))},
+ weatherIntervals:[{...thresholdBase.weatherIntervals[0],id:'threshold-open',fromSecond:0},
+  {...thresholdBase.weatherIntervals[0],id:'threshold-fraction',fromSecond:.5}],
+ crosswindPolicy:{...thresholdBase.crosswindPolicy,minimumLateralWindKmh:35},
+ echelon:{...thresholdBase.echelon,policy:{...thresholdBase.echelon.policy,minimumPullerEnergy:25,minimumPullerTeamwork:40}}}
+const thresholdRace=runCombinedCrosswindEchelonPhysicalStage(thresholdEvidence)
+const thresholdSlices=thresholdRace.ticks.flatMap(t=>t.groups.flatMap((g:any)=>g.slices))
+const thresholdAtOpen=thresholdSlices.find((s:any)=>s.weather.fromSecond===0)!.echelonFormation.eligibleRiderIds
+const thresholdAfterFraction=thresholdSlices.find((s:any)=>s.weather.fromSecond===.5)!.echelonFormation.eligibleRiderIds
+assert.ok(thresholdAtOpen.includes(uid(100))&&thresholdAtOpen.includes(uid(101))&&!thresholdAtOpen.includes(uid(102)),
+ 'initial eligibility includes energy immediately above and exactly at the minimum threshold')
+assert.ok(thresholdAfterFraction.includes(uid(100))&&!thresholdAfterFraction.includes(uid(101))&&!thresholdAfterFraction.includes(uid(102)),
+ 'consecutive fractional slices recalculate eligibility from canonical segment-opening energy')
+assert.equal(auditCombinedCrosswindEchelonReceipt(thresholdEvidence,thresholdRace),true)
+const boundaryBase:CombinedCrosswindEchelonEvidence={...shortControl(.75,90),crosswindPolicy:{...shortControl(.75,90).crosswindPolicy,minimumLateralWindKmh:35},
+ weatherIntervals:[{...evidence.weatherIntervals[0],id:'simultaneous-open',fromSecond:0,windSpeedKmh:30,windFromDegrees:90},
+  {...evidence.weatherIntervals[0],id:'simultaneous-weather-rotation',fromSecond:60,windSpeedKmh:28,windFromDegrees:90}],
+ echelon:{...evidence.echelon,roadWidthSegments:[{fromKm:0,toKm:2,widthMeters:.75}],policy:{...evidence.echelon.policy,rotationDurationSeconds:60}}}
+const boundaryBaseline=runCombinedCrosswindEchelonPhysicalStage(boundaryBase)
+const sixtySecondSlice=boundaryBaseline.ticks.flatMap(t=>t.groups.flatMap((g:any)=>g.slices)).find((s:any)=>s.weather.toSecond===60)!
+const exactBoundaryKm=sixtySecondSlice.toKm
+const simultaneousEvidence:CombinedCrosswindEchelonEvidence={...boundaryBase,
+ echelon:{...boundaryBase.echelon,roadWidthSegments:[{fromKm:0,toKm:exactBoundaryKm,widthMeters:.75},{fromKm:exactBoundaryKm,toKm:2,widthMeters:12}]}}
+const simultaneousRace=runCombinedCrosswindEchelonPhysicalStage(simultaneousEvidence)
+const simultaneousSlice=simultaneousRace.ticks.flatMap(t=>t.groups.flatMap((g:any)=>g.slices)).find((s:any)=>s.weather.fromSecond===60&&s.fromKm===exactBoundaryKm)!
+assert.ok(simultaneousSlice&&simultaneousSlice.echelonFormation.roadWidthMeters===12&&simultaneousSlice.echelonFormation.rotationOrdinal===1&&
+ simultaneousSlice.sourceWeatherSnapshotId==='simultaneous-weather-rotation','width, dynamic weather and rotation share one exact chronological boundary')
+assert.equal(auditCombinedCrosswindEchelonReceipt(simultaneousEvidence,simultaneousRace),true)
 console.log('PASS 3/4 crosswind split, physical pursuit, exact contact and natural rejoining within the three-group bound')
 
 const forged=structuredClone(race) as any
@@ -184,6 +250,18 @@ const weatherForgery=forge((candidate)=>{candidate.ticks[0].groups[0].slices[0].
 assert.throws(()=>auditCombinedCrosswindEchelonReceipt(evidence,weatherForgery),/witness|canonical|weather/)
 const reserveForgery=forge((candidate)=>{const id=Object.keys(candidate.terminalEnergy)[0];candidate.terminalEnergy[id]+=.01})
 assert.throws(()=>auditCombinedCrosswindEchelonReceipt(evidence,reserveForgery),/classification|terminal|canonical/)
+const exposureForgery=forge((candidate)=>{const row=candidate.ticks.flatMap((t:any)=>t.groups).find((g:any)=>g.crosswindExposureAfterByRider);
+ const id=Object.keys(row.crosswindExposureAfterByRider)[0];row.crosswindExposureAfterByRider[id]+=.25})
+assert.throws(()=>auditCombinedCrosswindEchelonReceipt(evidence,exposureForgery),/independent per-rider crosswind exposure/,
+ 'rehashed exposure counters are independently recalculated from wind and shelter slots')
+const cooldownForgery=forge((candidate)=>{const event=candidate.ticks.flatMap((t:any)=>t.separations).find((x:any)=>x.trigger==='crosswind');
+ event.crosswindDecision.cooldownUntilSecond+=30})
+assert.throws(()=>auditCombinedCrosswindEchelonReceipt(evidence,cooldownForgery),/independent exposure\/reset\/cooldown/,
+ 'rehashed cooldown witnesses cannot bypass the stateful audit')
+const omittedSplitForgery=forge((candidate)=>{const tick=candidate.ticks.find((t:any)=>t.separations.some((x:any)=>x.trigger==='crosswind'));
+ const row=tick.groups.find((g:any)=>g.splitAfter?.trigger==='crosswind');row.splitAfter=null;tick.separations=[]})
+assert.throws(()=>auditCombinedCrosswindEchelonReceipt(evidence,omittedSplitForgery),/independent eligible crosswind\/cobble split event was omitted/,
+ 'an internally rehashed omitted eligible split is detected before replay comparison')
 const sportingPolicy={provenance:'synthetic_review_fixture' as const,groupGapSeconds:1,timeLimitPercent:10,sprintZoneKm:0,flatFinish:false},noIncidents:any[]=[]
 assert.throws(()=>reviewSportingClassification({finish:{} as any,policy:sportingPolicy,incidents:noIncidents,
  expectedPolicySha256:carryoverDigest(sportingPolicy),expectedIncidentsSha256:carryoverDigest(noIncidents),

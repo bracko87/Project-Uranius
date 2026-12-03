@@ -4,7 +4,7 @@
 
 - Isolated branch: `review/043bk3-combined-crosswind-echelon`
 - Exact base: `6e7e3f7fc5135a880f00958f071b2f491a4dd63e`
-- Owner-verified native baseline remains **318/318**; this implementation's four groups are local review evidence and do not increase that count.
+- Owner-verified native baseline is **322/322**, as reported by the owner after verifying the four BK3 native acceptance groups. The additional refinements below are local review evidence and do not add acceptance groups.
 - Formal master checklist remains **49/60**. This isolated worker implementation is not a passed master-plan task or official-engine activation.
 - Scope was limited to the combined synthetic physical stage, its focused acceptance fixture, and review documentation.
 
@@ -41,7 +41,21 @@ Full TypeScript 5.9.3 exact-base/review comparison used identical `tsconfig.json
 - Echelon shelter uses the existing discrete slot geometry. It is not continuous rider-body geometry, CFD, or an additional longitudinal pace effect.
 - Topology remains limited to three active groups and one physical contact per tick. Chained/multi-edge contact, simultaneous contact networks, tactical attacks, mechanical incidents/repairs, equipment effects, sporting classification, persistent workload, tours, live commands and hosted persistence remain unsupported.
 - This mode is synthetic/review-only and cannot activate or replace the official engine. No hosted database, production service, deployment, purchase, push or merge was used.
-- The 49/60 master checklist and owner-verified 318/318 baseline are unchanged pending owner review.
+- The 49/60 master checklist is unchanged. The owner-verified 322/322 baseline covers the four original BK3 groups; the targeted source-review refinements below have not received a further owner-native rerun.
+
+## Targeted source-review refinements (2026-12-03)
+
+The BK3 runner now uses the accepted BF weakening-wind pursuit threshold as an eligibility witness. Each pursuing group's tick-opening witness records the actual local crosswind and threshold; contacts separately state whether they were eligible pursuit rejoins or incidental physical contacts. This policy changes eligibility evidence only: movement, physical intersection time, final classification and energy receive no pursuit bonus or forced catch. Strong-wind, weakening-wind and threshold-sensitivity controls cover both outcomes.
+
+Crosswind exposure auditing now replays exposure and recovery by rider across movement slices and group transitions. It checks cooldowns, below-threshold recovery, split resets, membership, contact merges, cobble-first overlap precedence, and both emitted and omitted eligible split events. A rehashed receipt with three successive natural crosswind splits is independently accepted; forged exposure, cooldown and shelter witnesses are rejected.
+
+Combined aerodynamic workload uses the canonical per-rider order exactly once: gross cost, efficiency, weather, surface, supply, then shelter, followed by one authoritative tick-terminal reserve cap. The independent auditor recalculates each factor and reconciles segment-opening energy and rotation eligibility against the same cumulative uncapped cost state. Tests cover non-neutral supply, energy immediately below/at/above the puller threshold, fractional slices, contact membership changes, and simultaneous road-width, weather and rotation boundaries.
+
+Final focused BK3 acceptance: **4/4 PASS**. The mixed 24-rider stage completed **40 ticks / 85 slices**, with one split and fractional finishes; measured runtime **2,529.8 ms**. The repeated-exposure 24-rider, 8 km control generated **three** crosswind separations, remaining within the three-active-group maximum and observing cooldown. The 24-rider natural pursuit fixture produced one separation and physical contact at **1,100.704 seconds / 12.331708 km**; finish span remained zero. Final measured runtime was **5,712.0 ms**. The 12 m versus 0.75 m shelter controls remained 182 versus zero sheltered rider-slices; overlapping cobble/crosswind eligibility remained 4/4 candidates with accepted cobble-first precedence.
+
+The full **37/37** relevant offline regression suites passed. `npm.cmd run build` exited **0** and CRLF-aware whitespace checks passed. TypeScript **5.9.3** exact-base/review comparison used the same compiler, configuration and dependency tree: both runs exited **2** with **2,488 diagnostics / 4,800 lines**; full ordered output had **zero normalized differences**. This confirms inherited diagnostic parity, not a clean typecheck. The earlier comparison caught five introduced diagnostics, which were corrected before final verification.
+
+The test receipt binds active pursuit eligibility but physical contacts remain incidental when wind exceeds policy. Maximum topology remains three active groups and one contact per tick. Existing synthetic/uncalibrated coefficient and scope limitations remain unchanged. No hosted database, production, deployment, merge, push or official engine activation occurred.
 
 ## Windows CMD reproduction
 
