@@ -57,6 +57,10 @@ The full **37/37** relevant offline regression suites passed. `npm.cmd run build
 
 The test receipt binds active pursuit eligibility but physical contacts remain incidental when wind exceeds policy. Maximum topology remains three active groups and one contact per tick. Existing synthetic/uncalibrated coefficient and scope limitations remain unchanged. No hosted database, production, deployment, merge, push or official engine activation occurred.
 
+## Independent dropped-cohort safeguard (2026-12-03)
+
+The chronological audit now compares the event's dropped rider IDs directly to its independently calculated crosswind-eligible cohort before processing group transitions or invoking the shared deterministic replay. A rehashed adversarial receipt substitutes a retained rider into the dropped cohort and is rejected with the independent cohort-mismatch assertion. Focused BK3 acceptance remains **4/4 PASS**; the final run measured the natural pursuit stage at **20,759.9 ms** under the current local execution conditions, with the same physical contact at **1,100.704 seconds / 12.331708 km**. All **37/37** relevant regression suites passed, the application build and whitespace checks passed, and the final TypeScript comparison restored full exact-base parity (**2,488 diagnostics / 4,800 lines each; zero normalized differences**). The added guard changes no movement, workload, coefficients, policy or receipt admission semantics. TypeScript remains diagnostically non-clean; the initial comparison hit the default Node heap limit and the completed comparison used an 8 GB heap. Full output is recorded in `TEST_REPORT.md`.
+
 ## Windows CMD reproduction
 
 Run from the isolated review worktree:

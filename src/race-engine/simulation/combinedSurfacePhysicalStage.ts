@@ -1195,6 +1195,8 @@ function auditCombinedCrosswindChronology(e:CombinedCrosswindEchelonEvidence,r:C
    bk2Fail((event?.trigger??null)===expected,
     expected?'independent eligible crosswind/cobble split event was omitted':event?'split event was emitted without independently eligible exposure, cooldown, precedence or topology':'')
    if(event){
+    bk2Fail(event.trigger!=='crosswind'||same(event.riderIds,crosswindWeak),
+     'crosswind dropped-rider cohort differs from independently calculated eligibility')
     acceptedSplits++
     const frontForDecision=state.riderIds.filter(id=>!weak.includes(id))
     const postSplitExposure=Object.fromEntries([...frontForDecision.map(id=>[id,end.crosswindExposure[id]] as const),

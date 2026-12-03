@@ -880,3 +880,11 @@ The final focused BK3 acceptance suite passed **4/4**. Its 24-rider mixed stage 
 All **37/37** relevant offline acceptance/regression suites passed. `npm.cmd run build` exited **0**, and CRLF-aware `git diff --check` passed. With TypeScript 5.9.3 and identical configuration/dependencies, exact-base and review both exited **2**, each with **2,488 diagnostics / 4,800 output lines**; full ordered diagnostics had **zero normalized differences**. This is diagnostic parity, not a clean typecheck. The first comparison exposed five new diagnostics; the implementation and test types were corrected and the final comparison restored exact parity.
 
 The 043BK3 review document contains Windows CMD reproduction commands and full evidence. No hosted database, production, deployment, merge, push or official engine activation occurred.
+
+## 043BK.3 independent dropped-cohort safeguard (2026-12-03)
+
+Added an explicit comparison in `auditCombinedCrosswindChronology`: for each crosswind event, the receipt's dropped rider IDs must exactly equal the independently recalculated eligible cohort. The check runs before state transitions and before deterministic replay. A rehashed adversarial receipt replaces one eligible dropped rider with a retained rider and is rejected specifically by this independent cohort check. No movement, workload, coefficient, policy or authority behavior changed.
+
+The focused BK3 acceptance suite passed **4/4** with the forged-cohort case. The physical contact and classification remained unchanged; the latest local natural-pursuit runtime measured **20,759.9 ms** (runtime varies locally; earlier comparable focused runs measured 5,712.0 ms).
+
+All **37/37** relevant offline regression suites passed. The application build exited **0** and CRLF-aware whitespace checks passed. TypeScript **5.9.3** exact-base/review comparison used identical configuration and dependencies: both runs exited **2** with **2,488 diagnostics / 4,800 lines** and **zero normalized differences**. The first review comparison reached Node's default heap limit; rerunning the same compiler invocation with an 8 GB Node heap completed and restored the expected full diagnostic parity. This is diagnostic parity, not a clean typecheck.

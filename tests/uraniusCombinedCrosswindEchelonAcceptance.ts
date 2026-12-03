@@ -262,6 +262,12 @@ const omittedSplitForgery=forge((candidate)=>{const tick=candidate.ticks.find((t
  const row=tick.groups.find((g:any)=>g.splitAfter?.trigger==='crosswind');row.splitAfter=null;tick.separations=[]})
 assert.throws(()=>auditCombinedCrosswindEchelonReceipt(evidence,omittedSplitForgery),/independent eligible crosswind\/cobble split event was omitted/,
  'an internally rehashed omitted eligible split is detected before replay comparison')
+const wrongCohortForgery=forge((candidate)=>{const tick=candidate.ticks.find((t:any)=>t.separations.some((x:any)=>x.trigger==='crosswind'))
+ const event=tick.separations.find((x:any)=>x.trigger==='crosswind'),parent=tick.groups.find((g:any)=>g.splitAfter?.trigger==='crosswind')
+ const retained=parent.riderIds.find((id:string)=>!event.riderIds.includes(id))
+ event.riderIds[0]=retained;parent.splitAfter.riderIds[0]=retained})
+assert.throws(()=>auditCombinedCrosswindEchelonReceipt(evidence,wrongCohortForgery),/crosswind dropped-rider cohort differs from independently calculated eligibility/,
+ 'the independent chronology audit rejects a rehashed incorrect dropped-rider cohort before deterministic replay')
 const sportingPolicy={provenance:'synthetic_review_fixture' as const,groupGapSeconds:1,timeLimitPercent:10,sprintZoneKm:0,flatFinish:false},noIncidents:any[]=[]
 assert.throws(()=>reviewSportingClassification({finish:{} as any,policy:sportingPolicy,incidents:noIncidents,
  expectedPolicySha256:carryoverDigest(sportingPolicy),expectedIncidentsSha256:carryoverDigest(noIncidents),
