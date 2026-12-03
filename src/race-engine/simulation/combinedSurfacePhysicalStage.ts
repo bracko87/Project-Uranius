@@ -11,6 +11,7 @@ import {calculateGroupTerrainPace} from './groupTerrainPace'
 import {integrateDynamicCourseWindTick} from './integrateCourseWindTick'
 import {calculateWeatherPerformanceEffects} from './weatherPerformanceEffects'
 import {calculateCourseWindEnergy} from './calculateCourseWindEnergy'
+import {calculateRiderEnergyCost} from './energyCost'
 import {calculateWeatherFatigueForSlices} from './runtimeWeatherFatigue'
 import {DynamicRaceWeather,type WeatherInterval} from './dynamicRaceWeather'
 import {createCanonicalHashedValue} from './canonicalSerialization'
@@ -309,4 +310,544 @@ export function auditCombinedSurfaceReceipt(e:CombinedSurfaceEvidence,receipt:Co
 }
 export function verifyCombinedSurfaceReplay(e:CombinedSurfaceEvidence,receipt:CombinedPhysicalReceipt){
  try{auditCombinedSurfaceReceipt(e,receipt);const expected=runCombinedSurfacePhysicalStage(e);return eq(receipt,expected)}catch{return false}
+}
+
+/**
+ * 043BK.2 is an explicitly separate offline mode.  The 043BK.1 evidence,
+ * simulation and receipt formats above remain frozen so its accepted hashes
+ * and single-group behavior cannot drift as group pursuit is developed.
+ */
+export const COMBINED_GROUP_PURSUIT_POLICY=Object.freeze({
+ id:'043BK2_combined_physical_groups_v1',
+ separation:'043BJ_sustained_cobble_exposure_positive_constrained_deficit_at_tick_end',
+ pursuit:'natural_group_pace_only_target_front_parent_no_speed_bonus',
+ contact:'piecewise_constant_physical_intersection_recompute_merged_remainder',
+ // BK2 deliberately bounds the admitted topology to three simultaneous
+ // groups until broader simultaneous-contact stress evidence is available.
+ maximumGroups:3,
+ maximumContactsPerTick:1,
+ authority:'offline_only_no_sporting_tour_or_hosted_write',
+})
+export interface CombinedGroupPursuitEvidence extends Omit<CombinedSurfaceEvidence,'mode'|'policy'>{
+ readonly mode:'043BK2_combined_group_pursuit_v1'
+ readonly policy:typeof COMBINED_GROUP_PURSUIT_POLICY
+}
+export interface CombinedGroupPursuitReceipt{
+ readonly evidence:CombinedGroupPursuitEvidence;readonly evidenceSha256:string;readonly ticks:readonly any[]
+ readonly classification:readonly {riderId:string;finishTimeSeconds:number;rank:number;energy:number}[]
+ readonly classificationSha256:string;readonly terminalEnergy:Readonly<Record<string,number>>
+ readonly hash:string;readonly official:false;readonly hostedWriteAllowed:false;readonly sportingAllowed:false;readonly accountingAllowed:false
+}
+type BK2Group={groupId:string;riderIds:string[];position:number;energy:Record<string,number>;exposure:Record<string,number>;targetGroupId:string|null;finished:boolean}
+type BK2Slice=CombinedSlice&{groupId:string;riderIds:readonly string[];raceSecond:number}
+const bk2Fail:(ok:unknown,message:string)=>asserts ok=(ok,message)=>{if(!ok)throw Error(`043BK.2 ${message}`)}
+function bk2AsBK1(e:CombinedGroupPursuitEvidence):CombinedSurfaceEvidence{
+ return {...e,mode:'043BK1_combined_surface_terrain_weather_v1',policy:COMBINED_SURFACE_POLICY}
+}
+function validateBK2(e:CombinedGroupPursuitEvidence){
+ bk2Fail(e&&e.provenance==='synthetic_review_fixture'&&e.mode==='043BK2_combined_group_pursuit_v1','explicit 043BK.2 mode is required')
+ bk2Fail(eq(e.policy,COMBINED_GROUP_PURSUIT_POLICY),'unsupported group pursuit policy')
+ const base=bk2AsBK1(e),validated=validateEvidence(base)
+ bk2Fail(Object.keys(e).sort().join(',')==='descendingCapabilities,materialSegments,mode,openingWeather,policy,provenance,roadGeometry,stage,supply,weatherIntervals,wetnessIntervals',
+  'unknown or missing group pursuit evidence fields')
+ bk2Fail(validated.initial.groups[Object.keys(validated.initial.groups)[0]].riderIds.length>=24,'at least 24 stage riders are required')
+ return {...validated,base}
+}
+function bk2Physics(e:CombinedSurfaceEvidence,caps:ReadonlyMap<string,number>,ids:readonly string[],energies:Readonly<Record<string,number>>,km:number,second:number,weatherFactor:number){
+ const riders=ids.map(id=>({...e.stage.riders.find(r=>r.riderId===id)! as RiderState,stageStatus:'racing',energy:energies[id]})) as RiderState[]
+ const terrain=terrainAt(e,riders,km),material=surfaceAt(e.materialSegments,km),road=roadWitness(e,caps,ids,km,second)
+ const factors=ids.map(id=>cobbledSurfaceEffects(material.surface,cobbledSuitabilityScore(attrForCobble(e.stage.riders.find(r=>r.riderId===id) as RiderState)),COBBLED_POLICY))
+ const cobbleSpeed=factors.reduce((a,f)=>a+f.speedFactor,0)/factors.length
+ const speed=calculateCombinedSurfaceSpeedKmh({terrainSpeedKmh:terrain.appliedSpeedKmh,cobbledSpeedFactor:cobbleSpeed,
+  weatherSpeedFactor:weatherFactor,maximumSpeedKmh:e.stage.settings.maximumSpeedKmh,tractionCapKmh:road.groupSpeedCapKmh})
+ return {terrain,material,road,factors,cobbleSpeed,speed}
+}
+function bk2Enrich(e:CombinedSurfaceEvidence,caps:ReadonlyMap<string,number>,ids:readonly string[],energies:Readonly<Record<string,number>>,
+ slices:ReturnType<typeof integrateDynamicCourseWindTick>['slices'],weather:DynamicRaceWeather):BK2Slice[]{
+ return slices.map(s=>{
+  const second=s.weather!.fromSecond,source=sourceWeatherAt(weather,second),material=surfaceAt(e.materialSegments,s.fromKm)
+  const physics=bk2Physics(e,caps,ids,energies,s.fromKm,second,s.weather!.speedMultiplier)
+  return {...s,groupId:'',riderIds:ids.slice(),raceSecond:second,materialSurface:material.surface,materialFromKm:material.fromKm,materialToKm:material.toKm,
+   roadConstraint:physics.road,sourceWeatherSnapshotId:source.id,wetnessIntervalId:wetAt(e.wetnessIntervals,second).id,
+   terrainAppliedSpeedKmh:physics.terrain.appliedSpeedKmh,terrainReferenceSpeedKmh:physics.terrain.adjustedBaseSpeedKmh,
+   cobbledGroupSpeedFactor:physics.cobbleSpeed,surfaceEnergyMultiplierByRider:Object.fromEntries(ids.map(id=>[id,
+    cobbledSurfaceEffects(material.surface,cobbledSuitabilityScore(attrForCobble(e.stage.riders.find(r=>r.riderId===id) as RiderState)),COBBLED_POLICY).energyMultiplier]))}
+ })
+}
+function bk2Work(e:CombinedSurfaceEvidence,ids:readonly string[],opening:Readonly<Record<string,number>>,slices:readonly BK2Slice[]){
+ const rows:any[]=[];const after:Record<string,number>={}
+ for(const id of ids){
+  const rider=e.stage.riders.find(r=>r.riderId===id)! as RiderState
+  if(!slices.length)continue
+  const work=calculateCourseWindEnergy({currentEnergy:opening[id],baseSpeedKmh:e.stage.settings.maximumSpeedKmh,gradientPercent:0,
+   stamina:rider.attributes.stamina,resistance:rider.attributes.resistance,recovery:rider.attributes.recovery},slices,e.supply[id],undefined,e.openingWeather,
+   {baseSpeedKmhBySlice:slices.map(s=>s.terrainReferenceSpeedKmh),additionalEnergyMultiplierBySlice:slices.map(s=>s.surfaceEnergyMultiplierByRider[id])})
+  after[id]=work.nextEnergy;rows.push({riderId:id,openingEnergy:opening[id],energy:work.nextEnergy,energyCost:work.energyCost,uncappedCost:work.uncappedCost,
+   supplyMultiplier:e.supply[id],workloadSlices:work.rows})
+ }
+ return {rows,after}
+}
+function bk2Movement(e:CombinedSurfaceEvidence,caps:ReadonlyMap<string,number>,group:BK2Group,weather:DynamicRaceWeather,combined:DynamicRaceWeather,
+ second:number,duration:number,boundaries:readonly number[]){
+ const roster=group.riderIds.slice().sort(),opening={...group.energy}
+ const movement=integrateDynamicCourseWindTick(combined,e.stage.distanceKm,group.position,second,duration,(factor,km,time)=>
+  bk2Physics(e,caps,roster,opening,km??group.position,time??second,factor).speed,boundaries)
+ const slices=bk2Enrich(e,caps,roster,opening,movement.slices,weather).map(s=>({...s,groupId:group.groupId}))
+ const work=bk2Work(e,roster,opening,slices)
+ return {movement:{...movement,slices},work,opening}
+}
+function bk2PositionAt(slices:readonly BK2Slice[],startKm:number,atOffset:number){
+ let elapsed=0,position=startKm
+ for(const s of slices){if(atOffset<=elapsed+s.seconds)return s.fromKm+s.speedKmh*Math.max(0,Math.min(s.seconds,atOffset-elapsed))/3600
+  elapsed+=s.seconds;position=s.toKm}
+ return position
+}
+function bk2PathAt(segments:readonly any[],at:number){
+ let position=segments[0]?.fromKm??0
+ for(const segment of segments){if(at<=segment.toSecond+1e-10)return bk2PositionAt(segment.slices,segment.fromKm,Math.max(segment.fromSecond,at)-segment.fromSecond)
+  position=segment.toKm}
+ return position
+}
+export type CombinedGroupContactPathSlice=Readonly<{fromKm:number;speedKmh:number;seconds:number}>
+export function solveCombinedGroupContactSeconds(a:readonly CombinedGroupContactPathSlice[],b:readonly CombinedGroupContactPathSlice[],horizon:number):number|null{
+ // Piecewise-linear trajectories are compared at every union of slice boundaries.
+ const duration=(slices:readonly CombinedGroupContactPathSlice[])=>slices.reduce((sum,s)=>sum+s.seconds,0)
+ if(!Number.isFinite(horizon)||horizon<=0||[...a,...b].some(s=>!Number.isFinite(s.fromKm)||!Number.isFinite(s.speedKmh)||s.speedKmh<0||!Number.isFinite(s.seconds)||s.seconds<=0))return null
+ const sharedHorizon=Math.min(horizon,duration(a),duration(b));if(sharedHorizon<=0)return null
+ const cuts=new Set<number>([0,sharedHorizon]);for(const x of [a,b]){let t=0;for(const s of x){cuts.add(t);t+=s.seconds;cuts.add(Math.min(sharedHorizon,t))}}
+ const sorted=[...cuts].filter(t=>Number.isFinite(t)&&t>=0&&t<=sharedHorizon).sort((x,y)=>x-y)
+ const position=(slices:readonly CombinedGroupContactPathSlice[],offset:number)=>{
+  let elapsed=0
+  for(const s of slices){if(offset<=elapsed+s.seconds)return s.fromKm+s.speedKmh*Math.max(0,Math.min(s.seconds,offset-elapsed))/3600;elapsed+=s.seconds}
+  return slices.at(-1)!.fromKm+slices.at(-1)!.speedKmh*slices.at(-1)!.seconds/3600
+ }
+ for(let i=1;i<sorted.length;i++){
+  const lo=sorted[i-1],hi=sorted[i],gapLo=position(a,lo)-position(b,lo),gapHi=position(a,hi)-position(b,hi)
+  // Strict sign crossing is essential: a tiny negative gap at the right
+  // boundary is still a near miss, not physical contact.
+  if(gapLo<0&&gapHi>=0){
+   const denominator=gapLo-gapHi
+   if(!(denominator<0))continue
+   const fraction=gapLo/denominator,at=lo+(hi-lo)*fraction
+   if(Number.isFinite(at)&&fraction>=0&&fraction<=1&&at>=lo&&at<=hi)return at
+  }
+ }
+ return null
+}
+function bk2FindContact(a:readonly BK2Slice[],b:readonly BK2Slice[],_tickSecond:number,horizon:number){
+ return solveCombinedGroupContactSeconds(a,b,horizon)
+}
+function bk2Truncate(slices:readonly BK2Slice[],seconds:number){
+ let left=seconds;const out:BK2Slice[]=[]
+ for(const slice of slices){if(left<=1e-10)break;const used=Math.min(left,slice.seconds),distance=slice.speedKmh*used/3600
+  out.push({...slice,seconds:used,toKm:slice.fromKm+distance,weather:{...slice.weather!,toSecond:slice.weather!.fromSecond+used}});left-=used}
+ return out
+}
+
+/** Complete offline synthetic race. Splits happen at tick boundaries; at most
+ * one physical contact is admitted per tick. Contact terminates both old
+ * paths; merged membership receives a fresh remainder, or starts at the next
+ * tick opening when contact is exactly on the world-tick boundary. */
+export function runCombinedGroupPursuitPhysicalStage(e:CombinedGroupPursuitEvidence):CombinedGroupPursuitReceipt{
+ const {initial,weather,caps,base}=validateBK2(e),combined=combineTimelines(base,weather),ids=initial.groups[Object.keys(initial.groups)[0]].riderIds.slice().sort(),boundaries=allSpatialBoundaries(base)
+ let groups:BK2Group[]=[{groupId:'g0',riderIds:ids,position:0,energy:Object.fromEntries(ids.map(id=>[id,initial.riders[id].energy])),
+  exposure:Object.fromEntries(ids.map(id=>[id,0])),targetGroupId:null,finished:false}]
+ const usedIds=new Set(['g0']),finishedAt:Record<string,number>={},terminalEnergy:Record<string,number>=Object.fromEntries(ids.map(id=>[id,initial.riders[id].energy])),ticks:any[]=[],raceSecond=0;let second=raceSecond,guard=0
+ while(groups.some(g=>!g.finished)){
+  bk2Fail(++guard<100000,'stage exceeded deterministic tick bound')
+  const active=groups.filter(g=>!g.finished),pre=active.map(g=>({group:g,...bk2Movement(base,caps,g,weather,combined,second,e.stage.settings.tickSeconds,boundaries)}))
+  let contacts:any[]=[]
+  for(let i=0;i<pre.length;i++)for(let j=i+1;j<pre.length;j++){
+   const x=pre[i],y=pre[j];let follower:any,target:any
+   if(x.group.targetGroupId===y.group.groupId){follower=x;target=y}else if(y.group.targetGroupId===x.group.groupId){follower=y;target=x}else continue
+   if(follower.group.position>=target.group.position-1e-9)continue
+   const at=bk2FindContact(follower.movement.slices,target.movement.slices,second,
+    Math.min(follower.movement.elapsedSeconds,target.movement.elapsedSeconds))
+   const sharedHorizon=Math.min(follower.movement.elapsedSeconds,target.movement.elapsedSeconds)
+   const followerFinishesAtContact=follower.movement.finished&&close(at??-Infinity,follower.movement.elapsedSeconds)
+   const targetFinishesAtContact=target.movement.finished&&close(at??-Infinity,target.movement.elapsedSeconds)
+   if(at!==null&&at>1e-9&&at<=sharedHorizon&&!followerFinishesAtContact&&!targetFinishesAtContact){
+    const position=bk2PathAt([{fromKm:follower.group.position,toKm:0,fromSecond:second,toSecond:second+at,slices:follower.movement.slices}],second+at)
+    contacts.push({follower,target,at,position})
+   }
+  }
+  bk2Fail(contacts.length<=1,'multiple simultaneous contacts in one tick are outside the admitted topology')
+  const rows:any[]=[];const next:BK2Group[]=[];const tickElapsed=e.stage.settings.tickSeconds,contact=contacts[0]
+  const consumedByContact=new Set<string>(),targetAliases=new Map<string,string>()
+  if(contact){
+   const {follower,target,at,position}=contact
+   const fPrefix=bk2Truncate(follower.movement.slices,at),tPrefix=bk2Truncate(target.movement.slices,at)
+   const fWork=bk2Work(base,follower.group.riderIds,follower.group.energy,fPrefix),tWork=bk2Work(base,target.group.riderIds,target.group.energy,tPrefix)
+   Object.assign(terminalEnergy,fWork.after,tWork.after)
+   const joinedIds=[...follower.group.riderIds,...target.group.riderIds].sort(),joinedEnergy={...fWork.after,...tWork.after}
+   const mergeId=`merge:${second+at}:${[follower.group.groupId,target.group.groupId].sort().join(':')}`
+   bk2Fail(!usedIds.has(mergeId),'generated merge identifier collision');usedIds.add(mergeId)
+   const joinedExposure:Record<string,number>={}
+   for(const id of follower.group.riderIds)joinedExposure[id]=follower.group.exposure[id]??0
+   for(const id of target.group.riderIds)joinedExposure[id]=target.group.exposure[id]??0
+   for(const [memberIds,path] of [[follower.group.riderIds,fPrefix],[target.group.riderIds,tPrefix]] as const)
+    for(const s of path)for(const id of memberIds)joinedExposure[id]=s.materialSurface==='asphalt'?0:(joinedExposure[id]??0)+s.seconds
+   const merged:BK2Group={groupId:mergeId,riderIds:joinedIds,position,energy:joinedEnergy,exposure:joinedExposure,targetGroupId:null,finished:false}
+   const remainder=tickElapsed-at
+   bk2Fail(remainder>=-1e-9,'contact cannot occur after the world tick boundary')
+   // Boundary contact changes membership at the next tick opening. Never
+   // manufacture a zero-duration movement slice for a just-merged group.
+   const mergedMove=remainder>1e-9?bk2Movement(base,caps,merged,weather,combined,second+at,remainder,boundaries):null
+   const tickOpeningEnergy={...follower.group.energy,...target.group.energy},totalUncapped:Record<string,number>={}
+   for(const id of joinedIds){
+    const prefix=(fWork.rows.find(row=>row.riderId===id)?.uncappedCost??0)+(tWork.rows.find(row=>row.riderId===id)?.uncappedCost??0)
+    const suffix=mergedMove?.work.rows.find(row=>row.riderId===id)?.uncappedCost??0,total=prefix+suffix
+    totalUncapped[id]=total
+    const terminal=Math.max(0,tickOpeningEnergy[id]-total)
+    terminalEnergy[id]=terminal;if(mergedMove)mergedMove.work.after[id]=terminal
+    const row=mergedMove?.work.rows.find(row=>row.riderId===id)
+    if(row){row.tickOpeningEnergy=tickOpeningEnergy[id];row.tickUncappedCost=total;row.tickTerminalEnergy=terminal}
+   }
+   if(mergedMove)for(const s of mergedMove.movement.slices)for(const id of joinedIds)merged.exposure[id]=s.materialSurface==='asphalt'?0:(merged.exposure[id]??0)+s.seconds
+   const rowsBefore=[{group:follower.group,fromSecond:second,toSecond:second+at,slices:fPrefix,work:fWork},
+    {group:target.group,fromSecond:second,toSecond:second+at,slices:tPrefix,work:tWork}]
+   rows.push(...rowsBefore.map(x=>({groupId:x.group.groupId,riderIds:x.group.riderIds,pursuitTargetGroupId:x.group.targetGroupId,fromSecond:x.fromSecond,toSecond:x.toSecond,
+    fromKm:x.slices[0]?.fromKm??x.group.position,toKm:x.slices.at(-1)?.toKm??x.group.position,slices:x.slices,riders:x.work.rows,finished:false})))
+   if(mergedMove){rows.push({groupId:mergeId,riderIds:joinedIds,pursuitTargetGroupId:null,fromSecond:second+at,toSecond:second+at+mergedMove.movement.elapsedSeconds,
+    fromKm:position,toKm:mergedMove.movement.nextDistanceKm,slices:mergedMove.movement.slices,riders:mergedMove.work.rows,finished:mergedMove.movement.finished})
+    Object.assign(terminalEnergy,mergedMove.work.after)}
+   if(mergedMove?.movement.finished){for(const id of joinedIds)finishedAt[id]=second+at+mergedMove.movement.elapsedSeconds}
+   next.push({...merged,position:mergedMove?.movement.nextDistanceKm??position,energy:mergedMove?.work.after??joinedEnergy,exposure:merged.exposure,finished:mergedMove?.movement.finished??false})
+   const contactEvent={atSecond:second+at,atKm:position,followerGroupId:follower.group.groupId,targetGroupId:target.group.groupId,mergedGroupId:mergeId,riderIds:joinedIds}
+   consumedByContact.add(follower.group.groupId);consumedByContact.add(target.group.groupId)
+   targetAliases.set(follower.group.groupId,mergeId);targetAliases.set(target.group.groupId,mergeId)
+   ;(contact as any).event=contactEvent
+  }
+  for(const item of pre){const g=item.group;if(consumedByContact.has(g.groupId))continue
+   const m=item.movement,w=item.work,exposure={...g.exposure}
+   Object.assign(terminalEnergy,w.after)
+   for(const s of m.slices)for(const id of g.riderIds)exposure[id]=s.materialSurface==='asphalt'?0:(exposure[id]??0)+s.seconds
+   const current=surfaceAt(base.materialSegments,Math.min(m.nextDistanceKm,e.stage.distanceKm-1e-9)).surface
+   const memberScores=g.riderIds.map(id=>({id,score:cobbledSuitabilityScore(attrForCobble(initial.riders[id])),exposure:exposure[id]??0}))
+   const avg=memberScores.reduce((n,r)=>n+r.score,0)/memberScores.length
+   const activeCount=groups.filter(group=>!group.finished).length
+   const eventEligible=!m.finished&&memberScores.length>1&&current!=='asphalt'&&activeCount+rows.filter(row=>row.splitAfter).length<COMBINED_GROUP_PURSUIT_POLICY.maximumGroups
+   let split:any=null
+   if(eventEligible){
+    const candidates=memberScores.filter(r=>avg-r.score>=COBBLED_POLICY.separationMinimumSkillGap&&r.exposure>=COBBLED_POLICY.separationExposureSeconds)
+    const candidateFront=g.riderIds.filter(id=>!candidates.some(r=>r.id===id)),atKm=m.nextDistanceKm,atSecond=second+m.elapsedSeconds
+    const weatherFactor=calculateWeatherPerformanceEffects(sourceWeatherAt(weather,atSecond).weather,atKm).speedMultiplier
+    const candidateFrontSpeed=candidateFront.length?bk2Physics(base,caps,candidateFront,w.after,atKm,atSecond,weatherFactor).speed:0
+    const weak=candidates.filter(r=>candidateFrontSpeed>bk2Physics(base,caps,[r.id],w.after,atKm,atSecond,weatherFactor).speed+1e-10)
+    if(weak.length>0&&weak.length<g.riderIds.length){
+     const weakIds=weak.map(r=>r.id).sort(),frontIds=g.riderIds.filter(id=>!weakIds.includes(id))
+     const retained=bk2Physics(base,caps,frontIds,w.after,atKm,atSecond,weatherFactor).speed
+     const dropped=bk2Physics(base,caps,weakIds,w.after,atKm,atSecond,weatherFactor).speed
+     if(retained>dropped+1e-10){
+      const newId=`${g.groupId}:cobble:${atSecond}`;bk2Fail(!usedIds.has(newId),'generated group identifier collision');usedIds.add(newId)
+      const deficits=Object.fromEntries(weak.map(x=>[x.id,retained-bk2Physics(base,caps,[x.id],w.after,atKm,atSecond,weatherFactor).speed]))
+      split={raceSecond:atSecond,kilometre:atKm,sourceGroupId:g.groupId,frontGroupId:g.groupId,droppedGroupId:newId,riderIds:weakIds,
+       paceDeficitsKmh:deficits,frontConstrainedSpeedKmh:retained,droppedConstrainedSpeedKmh:dropped}
+      next.push({groupId:g.groupId,riderIds:frontIds,position:atKm,energy:Object.fromEntries(frontIds.map(id=>[id,w.after[id]])),
+       exposure:Object.fromEntries(frontIds.map(id=>[id,exposure[id]])),targetGroupId:g.targetGroupId,finished:false})
+      next.push({groupId:newId,riderIds:weakIds,position:atKm,energy:Object.fromEntries(weakIds.map(id=>[id,w.after[id]])),
+       exposure:Object.fromEntries(weakIds.map(id=>[id,exposure[id]])),targetGroupId:g.groupId,finished:false})
+     }
+    }
+   }
+   rows.push({groupId:g.groupId,riderIds:g.riderIds,pursuitTargetGroupId:g.targetGroupId,fromSecond:second,toSecond:second+m.elapsedSeconds,fromKm:g.position,toKm:m.nextDistanceKm,
+    slices:m.slices,riders:w.rows,finished:m.finished,splitAfter:split})
+   if(m.finished){for(const id of g.riderIds)finishedAt[id]=second+m.elapsedSeconds;next.push({...g,position:m.nextDistanceKm,energy:w.after,exposure,finished:true})}
+   else if(!split)next.push({...g,position:m.nextDistanceKm,energy:w.after,exposure,finished:false})
+  }
+  for(const g of next){
+   if(g.finished){g.targetGroupId=null;continue}
+   let target=g.targetGroupId
+   while(target&&targetAliases.has(target))target=targetAliases.get(target)??null
+   if(target===g.groupId||!next.some(candidate=>candidate.groupId===target&&!candidate.finished))target=null
+   g.targetGroupId=target
+  }
+  groups=next.sort((a,b)=>a.groupId.localeCompare(b.groupId));bk2Fail(groups.filter(g=>!g.finished).length<=COMBINED_GROUP_PURSUIT_POLICY.maximumGroups,'active group bound exceeded')
+  const elapsed=Math.max(...rows.map(r=>r.toSecond-second));bk2Fail(elapsed>0,'world tick did not advance')
+  ticks.push({raceSecond:second,elapsedSeconds:elapsed,groups:rows,separations:rows.flatMap(r=>r.splitAfter?[r.splitAfter]:[]),contacts:contact?.event?[contact.event]:[]})
+  second+=elapsed
+ }
+ const classification=ids.map(riderId=>({riderId,finishTimeSeconds:finishedAt[riderId],energy:terminalEnergy[riderId],rank:0}))
+  .sort((a,b)=>a.finishTimeSeconds-b.finishTimeSeconds||a.riderId.localeCompare(b.riderId)).map((r,i)=>({...r,rank:i+1}))
+ const baseValue={evidenceSha256:createCanonicalHashedValue(e).hash,ticks,classification,classificationSha256:createCanonicalHashedValue(classification).hash,
+  terminalEnergy:Object.fromEntries(ids.map(id=>[id,classification.find(r=>r.riderId===id)!.energy])),official:false as const,hostedWriteAllowed:false as const,
+  sportingAllowed:false as const,accountingAllowed:false as const}
+ return {...baseValue,evidence:e,hash:createCanonicalHashedValue(baseValue).hash}
+}
+export function auditCombinedGroupPursuitReceipt(e:CombinedGroupPursuitEvidence,receipt:CombinedGroupPursuitReceipt):true{
+ const {initial,weather,caps,base}=validateBK2(e);bk2Fail(receipt&&receipt.official===false&&receipt.hostedWriteAllowed===false&&receipt.sportingAllowed===false&&receipt.accountingAllowed===false,'authority flags are invalid')
+ bk2Fail(eq(receipt.evidence,e)&&receipt.evidenceSha256===createCanonicalHashedValue(e).hash,'receipt is not bound to exact frozen evidence')
+ bk2Fail(Array.isArray(receipt.ticks)&&receipt.ticks.length>0,'empty or malformed race receipt')
+ const digest={evidenceSha256:receipt.evidenceSha256,ticks:receipt.ticks,classification:receipt.classification,classificationSha256:receipt.classificationSha256,
+  terminalEnergy:receipt.terminalEnergy,official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
+ bk2Fail(receipt.hash===createCanonicalHashedValue(digest).hash,'canonical race digest mismatch')
+ const allRiders=new Set(e.stage.riders.map(r=>r.riderId)),allIds=[...allRiders].sort(),spatialBoundaries=allSpatialBoundaries(base)
+ const openingGroupId='g0',openingIds=initial.groups[Object.keys(initial.groups)[0]].riderIds.slice().sort()
+ type AuditGroup={riderIds:string[];position:number;energy:Record<string,number>;targetGroupId:string|null;finished:boolean}
+ let activeState=new Map<string,AuditGroup>([[openingGroupId,{riderIds:openingIds,position:0,
+  energy:Object.fromEntries(openingIds.map(id=>[id,initial.riders[id].energy])),targetGroupId:null,finished:false}]])
+ const usedGroupIds=new Set([openingGroupId]),fullPaths=new Map<string,Array<[number,number]>>(),finishTimes:Record<string,number>={},finishEnergy:Record<string,number>={}
+ let priorSecond=0
+ for(const tick of receipt.ticks){
+  bk2Fail(tick.raceSecond===priorSecond&&Number.isFinite(tick.elapsedSeconds)&&tick.elapsedSeconds>0&&Array.isArray(tick.groups)&&tick.groups.length>0,'tick chronology is invalid')
+  bk2Fail(Array.isArray(tick.contacts)&&Array.isArray(tick.separations)&&tick.contacts.length<=COMBINED_GROUP_PURSUIT_POLICY.maximumContactsPerTick,
+   'contact or separation event list is malformed or exceeds the supported per-tick topology')
+  const intervals=new Map<string,Array<[number,number]>>(),rowByGroup=new Map<string,any>()
+  for(const row of tick.groups){bk2Fail(!rowByGroup.has(row.groupId),'a group was processed more than once in one world tick');rowByGroup.set(row.groupId,row)}
+  const openingRows=tick.groups.filter((row:any)=>close(row.fromSecond,tick.raceSecond))
+  const inTickMergedIds=new Set(tick.contacts.map((event:any)=>event.mergedGroupId))
+  bk2Fail(openingRows.length===activeState.size&&activeState.size<=COMBINED_GROUP_PURSUIT_POLICY.maximumGroups,
+   'world tick does not process every active opening group exactly once within the supported group limit')
+  for(const [groupId,state] of activeState){
+   const row=rowByGroup.get(groupId)
+   bk2Fail(row&&close(row.fromSecond,tick.raceSecond)&&close(row.fromKm,state.position)&&eq(row.riderIds,state.riderIds)&&
+    row.pursuitTargetGroupId===state.targetGroupId,
+    `active group identity, opening position, membership or pursuit target does not continue from prior state (${groupId}; position=${row?.fromKm}/${state.position}; members=${eq(row?.riderIds,state.riderIds)}; target=${row?.pursuitTargetGroupId}/${state.targetGroupId})`)
+   for(const work of row.riders??[])bk2Fail(close(work.openingEnergy,state.energy[work.riderId]),'opening group reserve differs from the prior authoritative group state')
+  }
+  for(const row of tick.groups){
+   bk2Fail(typeof row.groupId==='string'&&Array.isArray(row.riderIds)&&row.riderIds.length>0&&new Set(row.riderIds).size===row.riderIds.length&&
+    (row.pursuitTargetGroupId===null||typeof row.pursuitTargetGroupId==='string')&&Array.isArray(row.slices)&&row.slices.length>0&&Array.isArray(row.riders),
+    'malformed physical group row')
+   const isOpening=activeState.has(row.groupId)&&close(row.fromSecond,tick.raceSecond)
+   bk2Fail(isOpening||inTickMergedIds.has(row.groupId),'unexpected group segment or unsupported in-tick topology transition')
+   const segmentSeconds=row.slices.reduce((sum:number,s:any)=>sum+s.seconds,0)
+   bk2Fail(Number.isFinite(row.fromSecond)&&Number.isFinite(row.toSecond)&&row.toSecond>row.fromSecond&&
+    row.fromSecond>=tick.raceSecond-1e-8&&row.toSecond<=tick.raceSecond+tick.elapsedSeconds+1e-8&&close(row.toSecond-row.fromSecond,segmentSeconds)&&
+    close(row.fromKm,row.slices[0].fromKm)&&close(row.toKm,row.slices.at(-1).toKm),'group segment has invalid or incomplete time/distance coverage')
+   for(const id of row.riderIds){bk2Fail(allRiders.has(id),'unknown rider membership in a tick');const list=intervals.get(id)??[];list.push([row.fromSecond,row.toSecond]);intervals.set(id,list)
+    const complete=fullPaths.get(id)??[];complete.push([row.fromSecond,row.toSecond]);fullPaths.set(id,complete)}
+   let sliceTime=row.fromSecond,sliceKm=row.fromKm
+   for(const s of row.slices){
+    bk2Fail(Number.isFinite(s.seconds)&&s.seconds>0&&s.toKm>=s.fromKm&&close(s.fromKm,sliceKm)&&close(s.weather?.fromSecond,sliceTime)&&
+     close(s.toKm-s.fromKm,s.speedKmh*s.seconds/3600)&&close(s.weather.toSecond-s.weather.fromSecond,s.seconds)&&
+     eq(s.riderIds,row.riderIds)&&s.groupId===row.groupId,
+     'invalid, discontinuous or duplicate group path slice')
+    bk2Fail(!spatialBoundaries.some(boundary=>boundary>s.fromKm+1e-9&&boundary<s.toKm-1e-9)&&
+     !weather.intervals.some((interval:any)=>interval.fromSecond>s.weather.fromSecond+1e-9&&interval.fromSecond<s.weather.toSecond-1e-9)&&
+     !e.wetnessIntervals.some(interval=>interval.fromSecond>s.weather.fromSecond+1e-9&&interval.fromSecond<s.weather.toSecond-1e-9),
+     'movement slice crossed an unrepresented spatial, weather or wetness boundary')
+    sliceTime=s.weather.toSecond;sliceKm=s.toKm
+   }
+   bk2Fail(row.riders.length===row.riderIds.length&&eq(row.riders.map((r:any)=>r.riderId).sort(),row.riderIds.slice().sort()),'segment workload roster is incomplete or duplicated')
+   bk2Fail(row.finished===true?close(row.toKm,e.stage.distanceKm):row.toKm<e.stage.distanceKm-1e-9,'finish flag does not match the physical course boundary')
+   if(row.finished)for(const id of row.riderIds){bk2Fail(finishTimes[id]===undefined,'rider has more than one finish event');finishTimes[id]=row.toSecond}
+   for(const work of row.riders){
+    const rider=initial.riders[work.riderId]
+    bk2Fail(row.riderIds.includes(work.riderId)&&Array.isArray(work.workloadSlices)&&work.workloadSlices.length===row.slices.length&&
+     Number.isFinite(work.openingEnergy)&&Number.isFinite(work.energy)&&work.energy>=0&&work.energy<=work.openingEnergy&&work.supplyMultiplier===e.supply[work.riderId],
+     'malformed segment energy receipt')
+    let independentCost=0
+    for(let i=0;i<row.slices.length;i++){
+     const s=row.slices[i],actual=work.workloadSlices[i]
+     const canonical=calculateRiderEnergyCost({currentEnergy:work.openingEnergy,baseSpeedKmh:s.terrainReferenceSpeedKmh,
+      gradientPercent:s.roadConstraint.gradientPercent,stamina:rider.attributes.stamina,resistance:rider.attributes.resistance,
+      recovery:rider.attributes.recovery,speedKmh:s.speedKmh,tickSeconds:1})
+     const gross=canonical.grossEnergyCost*s.seconds
+     const cost=gross*canonical.efficiencyMultiplier*s.energyMultiplier*s.surfaceEnergyMultiplierByRider[work.riderId]*e.supply[work.riderId]
+     const expectedSurfaceMultiplier=cobbledSurfaceEffects(s.materialSurface,
+      cobbledSuitabilityScore(attrForCobble(e.stage.riders.find(r=>r.riderId===work.riderId) as RiderState)),COBBLED_POLICY).energyMultiplier
+     bk2Fail(close(actual.grossCost,gross)&&close(actual.efficiencyMultiplier,canonical.efficiencyMultiplier)&&close(actual.uncappedCost,cost),
+      'independent canonical per-slice workload differs from receipt')
+     bk2Fail(Object.keys(s.surfaceEnergyMultiplierByRider).sort().join(',')===row.riderIds.slice().sort().join(',')&&
+      close(s.surfaceEnergyMultiplierByRider[work.riderId],expectedSurfaceMultiplier),
+      'per-rider surface workload multiplier is missing or incorrect')
+     independentCost+=cost
+     const sourceWeather=sourceWeatherAt(weather,s.weather!.fromSecond).weather,expectedEffects=calculateWeatherPerformanceEffects(sourceWeather,s.fromKm)
+     const physical=bk2Physics(base,caps,row.riderIds,Object.fromEntries(row.riders.map((r:any)=>[r.riderId,r.openingEnergy])),s.fromKm,s.weather!.fromSecond,s.weather!.speedMultiplier)
+     bk2Fail(close(s.weather!.speedMultiplier,expectedEffects.speedMultiplier)&&close(s.weather!.fatigueMultiplier,expectedEffects.fatigueGainMultiplier)&&
+      s.sourceWeatherSnapshotId===sourceWeatherAt(weather,s.weather!.fromSecond).id&&
+      s.materialSurface===surfaceAt(base.materialSegments,s.fromKm).surface&&s.wetnessIntervalId===wetAt(e.wetnessIntervals,s.weather!.fromSecond).id&&
+      close(s.speedKmh,physical.speed)&&eq(s.roadConstraint,physical.road)&&
+      close(s.terrainAppliedSpeedKmh,physical.terrain.appliedSpeedKmh)&&close(s.terrainReferenceSpeedKmh,physical.terrain.adjustedBaseSpeedKmh)&&
+      close(s.cobbledGroupSpeedFactor,physical.cobbleSpeed)&&close(s.energyMultiplier,Math.max(expectedEffects.energyConsumptionMultiplier,expectedEffects.staminaConsumptionMultiplier)),
+      'group-local weather, terrain, material, wet-road or membership physics witness differs')
+    }
+    bk2Fail(close(independentCost,work.uncappedCost)&&close(work.energy,Math.max(0,work.openingEnergy-independentCost)),
+     'segment accumulated energy and terminal reserve are inconsistent')
+   }
+  }
+  for(const ranges of intervals.values()){
+   ranges.sort((a,b)=>a[0]-b[0]);bk2Fail(close(ranges[0][0],tick.raceSecond),'rider path does not begin at the world-tick opening')
+   for(let i=1;i<ranges.length;i++)bk2Fail(close(ranges[i-1][1],ranges[i][0]),'same rider has overlapping or discontinuous paths inside a tick')
+   const riderId=[...intervals.entries()].find(([,candidate])=>candidate===ranges)?.[0]
+   const finish= riderId===undefined?undefined:finishTimes[riderId]
+   bk2Fail(close(ranges.at(-1)![1],finish===undefined?tick.raceSecond+tick.elapsedSeconds:finish),
+    'rider chronological movement does not cover the complete tick or exact finish')
+  }
+  const openingRiderIds=openingRows.flatMap((row:any)=>row.riderIds) as string[]
+  for(const id of new Set(openingRiderIds))bk2Fail(intervals.has(id),'active rider has no chronological movement row')
+  for(const event of tick.contacts){
+   const follower=tick.groups.find((g:any)=>g.groupId===event.followerGroupId),target=tick.groups.find((g:any)=>g.groupId===event.targetGroupId)
+   const merged=tick.groups.find((g:any)=>g.groupId===event.mergedGroupId)
+   const boundaryContact=close(event.atSecond,tick.raceSecond+tick.elapsedSeconds)
+   const nextMerged=receipt.ticks.find((candidate:any)=>close(candidate.raceSecond,event.atSecond))?.groups.find((g:any)=>g.groupId===event.mergedGroupId)
+   const pathEndsAtContact=follower&&target&&follower.pursuitTargetGroupId===target.groupId&&
+    close(follower.toSecond,event.atSecond)&&close(target.toSecond,event.atSecond)&&close(follower.toKm,event.atKm)&&
+    close(target.toKm,event.atKm)&&event.atKm<e.stage.distanceKm&&
+    eq(event.riderIds,[...follower.riderIds,...target.riderIds].sort())
+   const mergedAtContact=merged&&close(merged.fromSecond,event.atSecond)&&close(merged.fromKm,event.atKm)&&
+    eq(merged.riderIds,[...follower.riderIds,...target.riderIds].sort())&&merged.slices[0]?.seconds>0
+   const mergedAtNextTick=boundaryContact&&!merged&&nextMerged&&close(nextMerged.fromSecond,event.atSecond)&&close(nextMerged.fromKm,event.atKm)&&
+    eq(nextMerged.riderIds,[...follower.riderIds,...target.riderIds].sort())
+   const expectedMergedId=`merge:${event.atSecond}:${[event.followerGroupId,event.targetGroupId].sort().join(':')}`
+   bk2Fail(event.mergedGroupId===expectedMergedId&&pathEndsAtContact&&(mergedAtContact||mergedAtNextTick),
+    'contact must reconcile exact moving paths and continue at the in-tick remainder or next tick opening')
+   const pathPosition=(row:any,offset:number)=>{let left=offset;for(const s of row.slices){if(left<=s.seconds+1e-10)return s.fromKm+s.speedKmh*Math.max(0,left)/3600;left-=s.seconds}return row.toKm}
+   const horizon=event.atSecond-tick.raceSecond,offsets=new Set<number>([0,horizon])
+   for(const row of [follower,target]){let t=0;for(const s of row.slices){t+=s.seconds;offsets.add(t)}}
+   const ordered=[...offsets].filter(x=>x>=0&&x<=horizon+1e-8).sort((a,b)=>a-b);let independentlySolved:number|null=null
+   for(let i=1;i<ordered.length;i++){
+    const lo=ordered[i-1],hi=ordered[i],gap0=pathPosition(follower,lo)-pathPosition(target,lo),gap1=pathPosition(follower,hi)-pathPosition(target,hi)
+    if(gap0<0&&gap1>=0){const denominator=gap0-gap1,fraction=gap0/denominator,solution=lo+(hi-lo)*fraction
+     if(denominator<0&&fraction>=0&&fraction<=1&&solution>=lo&&solution<=hi)independentlySolved=solution
+     break}
+   }
+   bk2Fail(independentlySolved!==null&&close(tick.raceSecond+independentlySolved,event.atSecond)&&
+    close(pathPosition(follower,independentlySolved),event.atKm)&&close(pathPosition(target,independentlySolved),event.atKm)&&
+    follower.finished===false&&target.finished===false,'independent piecewise contact solve or finish-boundary guard failed')
+  }
+  bk2Fail(close(Math.max(...tick.groups.map((g:any)=>g.toSecond))-tick.raceSecond,tick.elapsedSeconds),'world tick elapsed summary is invalid')
+  for(const event of tick.separations){
+   const parent=tick.groups.find((g:any)=>g.groupId===event.sourceGroupId),dropped=event.droppedGroupId
+   bk2Fail(parent&&event.raceSecond===parent.toSecond&&event.kilometre===parent.toKm&&Array.isArray(event.riderIds)&&
+    event.riderIds.every((id:string)=>parent.riderIds.includes(id))&&typeof dropped==='string'&&dropped===`${event.sourceGroupId}:cobble:${event.raceSecond}`,
+    'split identity, timing, position or source membership is inconsistent')
+   const weakIds=[...event.riderIds].sort(),scores=Object.fromEntries(parent.riderIds.map((id:string)=>[id,cobbledSuitabilityScore(attrForCobble(initial.riders[id]))]))
+   const average=parent.riderIds.reduce((sum:number,id:string)=>sum+scores[id],0)/parent.riderIds.length
+   const exposure:Record<string,number>=Object.fromEntries(parent.riderIds.map((id:string)=>[id,0]))
+   for(const pastTick of receipt.ticks){for(const segment of pastTick.groups){if(segment.toSecond>event.raceSecond+1e-9)continue
+    for(const s of segment.slices){if(s.weather!.fromSecond+s.seconds>event.raceSecond+1e-9)continue
+     for(const id of segment.riderIds)if(Object.hasOwn(exposure,id))exposure[id]=s.materialSurface==='asphalt'?0:(exposure[id]??0)+s.seconds
+    }
+   }}
+   const weatherFactor=calculateWeatherPerformanceEffects(sourceWeatherAt(weather,event.raceSecond).weather,event.kilometre).speedMultiplier
+   const energy=Object.fromEntries(parent.riders.map((r:any)=>[r.riderId,r.energy]))
+   const candidates=parent.riderIds.filter((id:string)=>average-scores[id]>=COBBLED_POLICY.separationMinimumSkillGap&&exposure[id]>=COBBLED_POLICY.separationExposureSeconds)
+   const candidateFront=parent.riderIds.filter((id:string)=>!candidates.includes(id)).sort()
+   const candidateFrontSpeed=candidateFront.length?bk2Physics(base,caps,candidateFront,energy,event.kilometre,event.raceSecond,weatherFactor).speed:0
+   const expectedWeak=candidates.filter((id:string)=>candidateFrontSpeed>bk2Physics(base,caps,[id],energy,event.kilometre,event.raceSecond,weatherFactor).speed+1e-10).sort()
+   const frontIds=parent.riderIds.filter((id:string)=>!weakIds.includes(id)).sort()
+   const frontSpeed=bk2Physics(base,caps,frontIds,energy,event.kilometre,event.raceSecond,weatherFactor).speed
+   const droppedSpeed=bk2Physics(base,caps,weakIds,energy,event.kilometre,event.raceSecond,weatherFactor).speed
+   const deficits=Object.fromEntries(weakIds.map((id:string)=>[id,frontSpeed-bk2Physics(base,caps,[id],energy,event.kilometre,event.raceSecond,weatherFactor).speed]))
+   bk2Fail(eq(weakIds,expectedWeak)&&frontSpeed>droppedSpeed+1e-10&&eq(event.paceDeficitsKmh,deficits)&&
+    close(event.frontConstrainedSpeedKmh,frontSpeed)&&close(event.droppedConstrainedSpeedKmh,droppedSpeed)&&
+    surfaceAt(base.materialSegments,event.kilometre).surface!=='asphalt',
+    'independent cobble exposure, constrained cohort speeds or individual deficit evidence failed')
+   const following=receipt.ticks.find((candidate:any)=>close(candidate.raceSecond,event.raceSecond))
+   const frontOpen=following?.groups.find((g:any)=>g.groupId===event.frontGroupId),dropOpen=following?.groups.find((g:any)=>g.groupId===event.droppedGroupId)
+   bk2Fail(frontOpen&&dropOpen&&close(frontOpen.fromKm,event.kilometre)&&close(dropOpen.fromKm,event.kilometre)&&
+    eq([...frontOpen.riderIds,...dropOpen.riderIds].sort(),parent.riderIds.slice().sort()),'split must preserve a common physical position and complete membership')
+  }
+  bk2Fail(eq(tick.separations.slice().sort((a:any,b:any)=>a.raceSecond-b.raceSecond||a.sourceGroupId.localeCompare(b.sourceGroupId)),
+   tick.groups.flatMap((row:any)=>row.splitAfter?[row.splitAfter]:[]).sort((a:any,b:any)=>a.raceSecond-b.raceSecond||a.sourceGroupId.localeCompare(b.sourceGroupId))),
+   'separation event list does not exactly match the per-group split decisions')
+  const contactSources=new Set<string>(),targetAliases=new Map<string,string>(),nextState=new Map<string,AuditGroup>(),splitBySource=new Map<string,any>()
+  for(const event of tick.separations){bk2Fail(!splitBySource.has(event.sourceGroupId),'multiple splits from one source group in a tick are unsupported');splitBySource.set(event.sourceGroupId,event)}
+  for(const event of tick.contacts){
+   bk2Fail(activeState.has(event.followerGroupId)&&activeState.has(event.targetGroupId)&&event.followerGroupId!==event.targetGroupId&&
+    !contactSources.has(event.followerGroupId)&&!contactSources.has(event.targetGroupId),'contact topology reuses an absent or already consumed group')
+   contactSources.add(event.followerGroupId);contactSources.add(event.targetGroupId)
+   const followerState=activeState.get(event.followerGroupId)!,targetState=activeState.get(event.targetGroupId)!
+   bk2Fail(followerState.targetGroupId===event.targetGroupId,'contact does not follow the authoritative pursuit target')
+   const followerRow=rowByGroup.get(event.followerGroupId),targetRow=rowByGroup.get(event.targetGroupId)
+   const mergedRow=rowByGroup.get(event.mergedGroupId)
+   const mergedRiders=mergedRow?.riders
+   for(const id of event.riderIds){
+    const prefixWork=[...followerRow.riders,...targetRow.riders].find((work:any)=>work.riderId===id)
+    const suffixWork=mergedRow?.riders.find((work:any)=>work.riderId===id)
+    const openingEnergy=followerState.energy[id]??targetState.energy[id]
+    const prefixCost=prefixWork?.uncappedCost??NaN,suffixCost=suffixWork?.uncappedCost??0,totalUncapped=prefixCost+suffixCost
+    const prefixTerminal=Math.max(0,openingEnergy-prefixCost),terminal=Math.max(0,openingEnergy-totalUncapped)
+    bk2Fail(prefixWork&&close(prefixWork.openingEnergy,openingEnergy)&&close(prefixWork.energy,prefixTerminal),
+     'contact prefix workload or capped intermediate reserve is not independently reconciled')
+    if(suffixWork)bk2Fail(close(suffixWork.openingEnergy,prefixTerminal)&&close(suffixWork.energy,terminal)&&
+     close(suffixWork.tickOpeningEnergy,openingEnergy)&&close(suffixWork.tickUncappedCost,prefixCost+suffixCost)&&
+     close(suffixWork.tickTerminalEnergy,terminal),
+     'combined contact-tick prefix/suffix workload, authoritative terminal cap or reserve continuity is inconsistent')
+    else bk2Fail(close(prefixTerminal,terminal),'tick-boundary contact changed its prefix-only terminal reserve')
+   }
+   const fEnergy=Object.fromEntries(followerRow.riders.map((w:any)=>[w.riderId,w.energy]))
+   const tEnergy=Object.fromEntries(targetRow.riders.map((w:any)=>[w.riderId,w.energy]))
+   let position=event.atKm,energy={...fEnergy,...tEnergy};let targetGroupId:string|null=null
+   if(mergedRow){
+    bk2Fail(close(mergedRow.fromSecond,event.atSecond)&&close(mergedRow.fromKm,event.atKm)&&
+     eq(mergedRow.riderIds,event.riderIds)&&mergedRow.pursuitTargetGroupId===null,
+     'in-tick merged group has invalid opening membership, position or target')
+    for(const work of mergedRiders)bk2Fail(close(work.openingEnergy,energy[work.riderId]),'merged movement opening reserve differs from contact-prefix terminal reserve')
+   position=mergedRow.toKm;energy=Object.fromEntries(mergedRiders.map((w:any)=>[w.riderId,w.tickTerminalEnergy??w.energy]))
+   }
+   bk2Fail(!usedGroupIds.has(event.mergedGroupId),'merge reuses an existing group identifier');usedGroupIds.add(event.mergedGroupId)
+   targetAliases.set(event.followerGroupId,event.mergedGroupId);targetAliases.set(event.targetGroupId,event.mergedGroupId)
+   if(mergedRow?.finished){for(const id of event.riderIds){finishTimes[id]=mergedRow.toSecond;finishEnergy[id]=energy[id]}}
+   else nextState.set(event.mergedGroupId,{riderIds:event.riderIds.slice().sort(),position,energy,targetGroupId,finished:false})
+  }
+  for(const [groupId,state] of activeState){
+   if(contactSources.has(groupId))continue
+   const row=rowByGroup.get(groupId),split=splitBySource.get(groupId),energy=Object.fromEntries(row.riders.map((w:any)=>[w.riderId,w.energy]))
+   if(split){
+    bk2Fail(row.splitAfter&&eq(row.splitAfter,split),'source row split witness differs from the event summary')
+    const droppedId=split.droppedGroupId,frontId=split.frontGroupId,frontMembers=row.riderIds.filter((id:string)=>!split.riderIds.includes(id)).sort(),dropMembers=split.riderIds.slice().sort()
+    bk2Fail(frontId===groupId&&frontMembers.length>0&&dropMembers.length>0&&new Set(dropMembers).size===dropMembers.length&&
+     dropMembers.every((id:string)=>row.riderIds.includes(id))&&!usedGroupIds.has(droppedId),
+     'split front/dropped membership or generated group identifier is invalid')
+    usedGroupIds.add(droppedId)
+    nextState.set(frontId,{riderIds:frontMembers,position:row.toKm,energy:Object.fromEntries(frontMembers.map((id:string)=>[id,energy[id]])),
+     targetGroupId:row.pursuitTargetGroupId,finished:false})
+    nextState.set(droppedId,{riderIds:dropMembers,position:row.toKm,energy:Object.fromEntries(dropMembers.map((id:string)=>[id,energy[id]])),
+     targetGroupId:frontId,finished:false})
+   }else{
+    bk2Fail(!row.splitAfter,'unlisted split is present in a group row')
+    if(row.finished){for(const id of row.riderIds){finishTimes[id]=row.toSecond;finishEnergy[id]=energy[id]}}
+    else nextState.set(groupId,{riderIds:row.riderIds.slice(),position:row.toKm,energy,targetGroupId:row.pursuitTargetGroupId,finished:false})
+   }
+  }
+  for(const [groupId,state] of nextState){
+   let target=state.targetGroupId
+   while(target&&targetAliases.has(target))target=targetAliases.get(target)??null
+   if(target===groupId||!nextState.has(target??''))target=null
+   state.targetGroupId=target
+  }
+  const nextMembers=[...nextState.values()].flatMap(state=>state.riderIds)
+  bk2Fail(new Set(nextMembers).size===nextMembers.length&&new Set([...nextMembers,...Object.keys(finishTimes)]).size===allRiders.size&&
+   new Set([...nextMembers,...Object.keys(finishTimes)]).size===nextMembers.length+Object.keys(finishTimes).length&&
+   nextState.size<=COMBINED_GROUP_PURSUIT_POLICY.maximumGroups,'post-event active topology does not conserve each unfinished rider exactly once within the supported group limit')
+  const observedTickEnd=Math.max(...tick.groups.map((row:any)=>row.toSecond))
+  bk2Fail(close(tick.elapsedSeconds,observedTickEnd-tick.raceSecond),'world tick duration does not match the latest actual movement boundary')
+  if(nextState.size>0)bk2Fail(close(tick.elapsedSeconds,e.stage.settings.tickSeconds),
+   'world tick ended prematurely while an unfinished group remained active')
+  for(const [groupId,state] of nextState){
+   if(state.targetGroupId){const target=nextState.get(state.targetGroupId)!
+    bk2Fail(target.position>=state.position-1e-9,'pursuit target is behind its active group')
+    const seen=new Set<string>([groupId]);let cursor:AuditGroup|undefined=state
+    while(cursor?.targetGroupId){bk2Fail(!seen.has(cursor.targetGroupId),'pursuit target graph contains a cycle');seen.add(cursor.targetGroupId);cursor=nextState.get(cursor.targetGroupId)}
+   }
+  }
+  activeState=nextState
+  bk2Fail(tick.contacts.length<=COMBINED_GROUP_PURSUIT_POLICY.maximumContactsPerTick,'multiple merged topologies in one tick are unsupported')
+  for(const id of tick.separations.flatMap((s:any)=>s.riderIds))bk2Fail(allRiders.has(id),'split contains unknown rider')
+  priorSecond+=tick.elapsedSeconds
+ }
+ bk2Fail(activeState.size===0&&Object.keys(finishTimes).length===allRiders.size,'race ended with active groups or missing rider finishes')
+ for(const id of allIds){
+  const ranges=fullPaths.get(id)?.slice().sort((a,b)=>a[0]-b[0])??[]
+  bk2Fail(ranges.length>0&&close(ranges[0][0],0),'rider history is absent or does not begin at the common start')
+  for(let i=1;i<ranges.length;i++)bk2Fail(close(ranges[i-1][1],ranges[i][0]),'rider history has a gap or duplicate chronological workload')
+  bk2Fail(close(ranges.at(-1)![1],finishTimes[id]),'rider history does not terminate at the recorded physical finish')
+ }
+ const auditedClassification=allIds.map(riderId=>({riderId,finishTimeSeconds:finishTimes[riderId],energy:finishEnergy[riderId],rank:0}))
+  .sort((a,b)=>a.finishTimeSeconds-b.finishTimeSeconds||a.riderId.localeCompare(b.riderId)).map((row,index)=>({...row,rank:index+1}))
+ const classificationMatches=eq(receipt.classification,auditedClassification),classificationHashMatches=receipt.classificationSha256===createCanonicalHashedValue(auditedClassification).hash
+ const auditedTerminal=Object.fromEntries(auditedClassification.slice().sort((a,b)=>a.riderId.localeCompare(b.riderId)).map(row=>[row.riderId,row.energy]))
+ const terminalMatches=eq(receipt.terminalEnergy,auditedTerminal)
+ const classificationMismatch=receipt.classification.findIndex((row,index)=>!eq(row,auditedClassification[index]))
+ bk2Fail(classificationMatches&&classificationHashMatches&&terminalMatches,
+  `final classification or terminal reserve does not follow audited rider paths (rows=${classificationMatches}; hash=${classificationHashMatches}; terminal=${terminalMatches}; mismatch=${classificationMismatch}; actual=${JSON.stringify(receipt.classification[classificationMismatch])}; expected=${JSON.stringify(auditedClassification[classificationMismatch])})`)
+ const replay=runCombinedGroupPursuitPhysicalStage(e)
+ bk2Fail(eq(receipt,replay),'independent topology, movement, contact, workload or classification replay differs')
+ return true
+}
+export function verifyCombinedGroupPursuitReplay(e:CombinedGroupPursuitEvidence,receipt:CombinedGroupPursuitReceipt){
+ try{auditCombinedGroupPursuitReceipt(e,receipt);return eq(receipt,runCombinedGroupPursuitPhysicalStage(e))}catch{return false}
 }

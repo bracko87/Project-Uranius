@@ -11,6 +11,8 @@ Progress: 49/60 verified.
 
 043BK.1 combined surface, terrain and dynamic-weather implementation is under review on `review/043bk1-combined-surface-terrain-weather`, based on `origin/main` `60dbfe7b3594c411cd569355e15b4c4576a7108b`. The owner accepted its four original native groups, bringing the cumulative owner-verified baseline to 314/314. The targeted source-review refinements, including the final floating-point operation-order correction, are locally verified but have not yet received owner-native verification. This review does not change the fixed U1.01–U5.12 task count or pass any additional master-plan task.
 
+043BK.2 combined physical groups, separation, pursuit and contact is implemented for isolated review on `review/043bk2-combined-group-pursuit`, based on latest `origin/main` `33d3554ca6bf78eae32ca465c41a58a8095fa9dd`. The owner verified all four native groups, bringing the cumulative owner-verified baseline to 318/318. Current targeted source-review refinements, including contact-tick finish accounting, are locally verified and not owner-native. Focused acceptance, regression, build and diagnostic-parity evidence is recorded in `database/reconstruction/worker/043BK2_COMBINED_GROUP_PURSUIT_IMPLEMENTATION_REVIEW.md`; progress remains 49/60 and the fixed U1.01–U5.12 task count and milestone gates are unchanged.
+
 ## Milestone 1 — Source clone, Codex connection and safety (12 tasks)
 
 | ID | Task | Status | Evidence / commit |
