@@ -851,6 +851,16 @@ Isolated branch `review/043bj-cobbled-terrain-physics`, based on `origin/main` `
 
 Recovered rule provenance, synthetic policy values, measured race results, supported/guarded modes, limitations and Windows CMD reproduction are documented in `database/reconstruction/worker/043BJ_COBBLED_TERRAIN_IMPLEMENTATION_REVIEW.md`.
 
+## 043BK.3 — Combined crosswind and echelon physics (2026-12-03)
+
+Implemented the isolated opt-in BK3 physical stage using the accepted BK2 group/contact engine, BK1 combined terrain/weather/workload, BG echelon geometry and BF crosswind exposure rules. Added strict complete road-width/mode admission, exact width and rotation slice boundaries, per-rider shelter energy, independent shelter and crosswind receipt auditing, deterministic cobble-first overlap precedence, and physically evidenced split/pursuit/contact. BK2 and disabled-mode receipt shapes remain unchanged. Actual BK3 receipts are refused by sporting and multistage handoffs.
+
+Final focused acceptance: **4/4 PASS**. The mixed 24-rider 8 km stage completed 40 ticks / 85 chronological slices with one split, no contact, and fractional finishes; runtime **2,693.3 ms**. Width controls recorded 0 sheltered rider-slices at 0.75 m and 182 at 12 m; the same rider used less energy while sheltered. The 24-rider 20 km natural-pursuit fixture produced one crosswind split, then a physical rejoin at **1,100.704 seconds / 12.331708 km** after the wind weakened; finish span **0 seconds**, runtime **5,368.5 ms**. A cobble/crosswind overlap with four candidates each resolved via the documented cobble-first rule. Rehashed formation, weather, rotation and terminal-reserve tampering was rejected independently.
+
+All **37 relevant offline acceptance/regression suites** passed. `npm.cmd run build` passed, including translation validation; the existing stale Browserslist database notice is informational. CRLF-aware whitespace checks passed. TypeScript **5.9.3** exact-base and review runs used identical compiler flags and dependency tree: each exited **2** with **2,488 diagnostics / 4,800 lines**. The complete ordered diagnostics matched after normalizing worktree roots in embedded module paths (zero differences), so this is inherited diagnostic parity rather than a clean typecheck. Detailed reproduction and limitations: `database/reconstruction/worker/043BK3_COMBINED_CROSSWIND_ECHELON_IMPLEMENTATION_REVIEW.md`.
+
+Formal master checklist remains **49/60** and the owner-verified baseline remains **318/318**; BK3 is local review evidence only. No hosted database, production service, deployment, merge, push, purchase or official engine activation was used.
+
 ## 043BJ targeted receipt-audit safeguards (2026-12-02)
 
 On `review/043bj-cobbled-terrain-physics`, strengthened the independent cobbled receipt auditor to require full tick coverage for unfinished groups, consistent finish flags, nonempty race movement and no post-finish ticks. It now validates bearing schedule and slice boundaries and recalculates the canonical weather energy multiplier rather than trusting movement/workload witnesses. Separation evidence now binds exact pace-deficit values, canonical generated group IDs, permitted split membership and the shared eight-group cap. The existing 48-rider simultaneous-split adversarial receipt is independently audited.
