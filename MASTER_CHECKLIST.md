@@ -15,6 +15,8 @@ Progress: 49/60 verified.
 
 043BK.3 combined crosswind and echelon physics is implemented for isolated review on `review/043bk3-combined-crosswind-echelon`, based on exact main `6e7e3f7fc5135a880f00958f071b2f491a4dd63e`. The owner verified its four native acceptance groups, bringing the cumulative owner-verified baseline to 322/322. The final focused suite is locally 4/4, including independent dropped-cohort audit rejection; all 37 offline regression suites and the application build pass. TypeScript 5.9.3 diagnostics match the exact base after worktree normalization. Targeted source-review refinements are local evidence and have not received a further owner-native rerun. Formal progress remains 49/60. Evidence: `database/reconstruction/worker/043BK3_COMBINED_CROSSWIND_ECHELON_IMPLEMENTATION_REVIEW.md` and `TEST_REPORT.md`.
 
+043BK.4 combined incident/equipment was owner-verified at 4/4 native groups, bringing the cumulative owner-verified acceptance baseline to 326/326. Its targeted source-review refinement is limited to BK3 chronology audit composition with the BK4 incident lifecycle; evidence is maintained in `database/reconstruction/worker/043BK4_COMBINED_INCIDENT_EQUIPMENT_IMPLEMENTATION_REVIEW.md` and `TEST_REPORT.md`. The refinement does not add a master-plan task or alter formal progress (49/60).
+
 ## Milestone 1 — Source clone, Codex connection and safety (12 tasks)
 
 | ID | Task | Status | Evidence / commit |

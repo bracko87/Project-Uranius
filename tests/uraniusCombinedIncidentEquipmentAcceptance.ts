@@ -114,7 +114,7 @@ console.log('PASS 3/4 natural helper pickup/rejoin and depleted no-catch control
 
 const forgedDebit=forge(race,(c)=>{const ev=c.incidentEvents.find((x:any)=>x.kind==='incident_onset');ev.energyLossPoints+=1;
  const t=c.ticks.find((x:any)=>x.raceSecond===ev.raceSecond);t.incidentEvents[0].energyLossPoints+=1})
-assert.throws(()=>auditCombinedIncidentEquipmentReceipt(evidence(true,5),forgedDebit),/one-time debit|approved card/)
+assert.throws(()=>auditCombinedIncidentEquipmentReceipt(evidence(true,5),forgedDebit),/incident lifecycle|one-time debit|approved card/)
 const forgedEquipment=forge(race,(c)=>{c.equipmentAdjustments[riders[0].riderId]+=.25})
 assert.throws(()=>auditCombinedIncidentEquipmentReceipt(evidence(true,5),forgedEquipment),/frozen equipment/)
 const omitted=forge(race,(c)=>{c.incidentEvents=c.incidentEvents.filter((x:any)=>x.kind!=='repair_complete')})
@@ -122,6 +122,84 @@ assert.throws(()=>auditCombinedIncidentEquipmentReceipt(evidence(true,5),omitted
 const shelteredRepair=forge(race,(c)=>{const row=c.ticks.flatMap((t:any)=>t.groups).find((g:any)=>g.riderIds.includes(riders[0].riderId)&&g.slices.some((s:any)=>s.speedKmh===0));
  row.slices[0].echelonShelterMultiplierByRider[riders[0].riderId]=.9})
 assert.throws(()=>auditCombinedIncidentEquipmentReceipt(evidence(true,5),shelteredRepair),/moving-echelon shelter|per-slice workload/)
+const crosswindBase=evidence(false,5)
+const crosswindEvidence:CombinedIncidentEquipmentEvidence={...crosswindBase,
+ stage:{...crosswindBase.stage,distanceKm:20,settings:{...crosswindBase.stage.settings,minimumSpeedKmh:36,maximumSpeedKmh:60},
+  riders:riders.map((r,i)=>({...r,condition:{startingEnergy:100,fatigueBeforeStage:0,morale:50,availabilityStatus:'fit' as const},
+   attributes:{...r.attributes,flat:i<9?92:55,climbing:i<9?20:100,
+    stamina:i<9?82:45,resistance:i<9?82:45,recovery:i<9?82:45,teamwork:i<9?82:45,timeTrial:i<9?82:45,raceIq:i<9?82:45}})),
+  profilePoints:[{kilometre:0,elevationMetres:100},{kilometre:10,elevationMetres:100},{kilometre:20,elevationMetres:1100}]},
+ openingWeather:{...crosswindBase.openingWeather,windSpeedKmh:30,averageTemperatureC:20,minimumTemperatureC:20,maximumTemperatureC:20,
+  directionalWind:{scope:'synthetic_constant_bearing',courseBearingDegrees:0,windFromDegrees:90},
+  courseBearingSegments:[{fromKm:0,toKm:20,courseBearingDegrees:0}]},
+ materialSegments:[{fromKm:0,toKm:20,surface:'asphalt'}],roadGeometry:[{fromKm:0,toKm:20,cornerRadiusMeters:null}],
+ weatherIntervals:[{id:'incident-crosswind',fromSecond:0,condition:'clear',windSpeedKmh:30,windFromDegrees:90,averageTemperatureC:20,precipitationMm:0},
+  {id:'incident-wind-weakens',fromSecond:120,condition:'clear',windSpeedKmh:0,windFromDegrees:90,averageTemperatureC:20,precipitationMm:0}],
+ wetnessIntervals:[{id:'crosswind-dry',fromSecond:0,surface:'dry'}],
+ echelon:{roadWidthSegments:[{fromKm:0,toKm:20,widthMeters:.75}],policy:{...crosswindBase.echelon.policy,maximumShelteredRows:1}},
+ equipment:{...crosswindBase.equipment,terrainProfile:calculateStageProfileCategory({
+  ...crosswindBase.stage,distanceKm:20,profilePoints:[{kilometre:0,elevationMetres:100},{kilometre:10,elevationMetres:100},{kilometre:20,elevationMetres:1100}]}).category},
+ crosswindPolicy:{...crosswindBase.crosswindPolicy,minimumCapabilityGap:1,minimumPaceDeficitKmh:0,requiredExposureSeconds:90,pursuitWindKmh:8},
+ incident:{...crosswindBase.incident,riderId:riders[0].riderId,onsetSecond:30,repairSeconds:60,energyLossPoints:4}}
+const crosswindRace=runCombinedIncidentEquipmentPhysicalStage(crosswindEvidence)
+assert.equal(auditCombinedIncidentEquipmentReceipt(crosswindEvidence,crosswindRace),true)
+const incidentCrosswindSplit=crosswindRace.ticks.flatMap((t:any)=>t.separations.map((event:any)=>({tick:t,event})))
+ .find((entry:any)=>entry.event.trigger==='crosswind')
+assert.ok(incidentCrosswindSplit,'the controlled repair fixture must also produce a real crosswind separation')
+const stationaryIncidentRows=crosswindRace.ticks.flatMap((t:any)=>t.groups).filter((g:any)=>g.riderIds.includes(crosswindEvidence.incident.riderId)&&
+ g.slices.some((s:any)=>s.speedKmh===0&&s.weather.fromSecond>=30&&s.weather.fromSecond<120))
+assert.ok(stationaryIncidentRows.some((g:any)=>g.crosswindExposureAfterByRider[crosswindEvidence.incident.riderId]>0),
+ 'the stationary incident rider continues accumulating crosswind exposure under the recorded local wind')
+assert.ok(incidentCrosswindSplit.event.raceSecond>crosswindEvidence.incident.onsetSecond&&
+ incidentCrosswindSplit.tick.groups.filter((g:any)=>g.fromSecond===incidentCrosswindSplit.tick.raceSecond).length<=3,
+ 'the incident/crosswind interaction stays chronological and within three active groups')
+const affectedAfterSplit=crosswindRace.ticks.flatMap((t:any)=>t.groups).find((g:any)=>g.riderIds.includes(crosswindEvidence.incident.riderId)&&
+ g.fromSecond>=incidentCrosswindSplit.event.raceSecond&&g.pursuitTargetGroupId!==null)
+assert.ok(affectedAfterSplit&&affectedAfterSplit.pursuitTargetGroupId===incidentCrosswindSplit.event.sourceGroupId,
+ 'the incident rider keeps the retained front group as the authoritative pursuit target after its crosswind split')
+const crosswindCatch=crosswindRace.ticks.flatMap((t:any)=>t.contacts).find((contact:any)=>
+ contact.followerGroupId===incidentCrosswindSplit.event.droppedGroupId&&contact.targetGroupId===incidentCrosswindSplit.event.sourceGroupId)
+assert.ok(crosswindCatch&&crosswindCatch.atSecond>120,
+ 'the other crosswind-separated group naturally rejoins its parent after weakening wind')
+const targetAfterCrosswindMerge=crosswindRace.ticks.find((t:any)=>t.raceSecond>crosswindCatch.atSecond)?.groups
+ .find((g:any)=>g.riderIds.includes(crosswindEvidence.incident.riderId))
+assert.ok(targetAfterCrosswindMerge&&targetAfterCrosswindMerge.pursuitTargetGroupId===crosswindCatch.mergedGroupId,
+ 'the active incident rider target follows the physical parent-group merge alias')
+const forgedExposure=forge(crosswindRace,(c)=>{const entry=c.ticks.flatMap((t:any)=>t.separations.map((event:any)=>({tick:t,event})))
+ .find((x:any)=>x.event.trigger==='crosswind');const row=entry.tick.groups.find((g:any)=>g.groupId===entry.event.sourceGroupId)
+ row.crosswindExposureAfterByRider[entry.event.riderIds[0]]+=1})
+assert.throws(()=>auditCombinedIncidentEquipmentReceipt(crosswindEvidence,forgedExposure),/independent per-rider crosswind exposure/)
+const forgedStationaryExposure=forge(crosswindRace,(c)=>{const row=c.ticks.flatMap((t:any)=>t.groups).find((g:any)=>g.riderIds.includes(crosswindEvidence.incident.riderId)&&
+  g.slices.some((s:any)=>s.speedKmh===0&&s.weather.fromSecond>=30&&s.weather.fromSecond<120));row.crosswindExposureAfterByRider[crosswindEvidence.incident.riderId]+=.5})
+assert.throws(()=>auditCombinedIncidentEquipmentReceipt(crosswindEvidence,forgedStationaryExposure),/independent per-rider crosswind exposure/)
+const forgedCooldown=forge(crosswindRace,(c)=>{const entry=c.ticks.flatMap((t:any)=>t.separations.map((event:any)=>({tick:t,event})))
+ .find((x:any)=>x.event.trigger==='crosswind');const next=c.ticks.find((t:any)=>t.raceSecond>entry.tick.raceSecond&&
+  t.groups.some((g:any)=>g.groupId===entry.event.sourceGroupId&&g.fromSecond===t.raceSecond));
+ const row=next.groups.find((g:any)=>g.groupId===entry.event.sourceGroupId&&g.fromSecond===next.raceSecond);row.crosswindCooldownUntilSecond+=30})
+assert.throws(()=>auditCombinedIncidentEquipmentReceipt(crosswindEvidence,forgedCooldown),/split cooldown opening witness/)
+const forgedDroppedRider=forge(crosswindRace,(c)=>{const ti=c.ticks.findIndex((t:any)=>t.separations.some((event:any)=>event.trigger==='crosswind'))
+ const tick=c.ticks[ti],event=tick.separations.find((x:any)=>x.trigger==='crosswind'),row=tick.groups.find((g:any)=>g.groupId===event.sourceGroupId)
+ const replacement=row.riderIds.find((id:string)=>!event.riderIds.includes(id));event.riderIds=[...event.riderIds.slice(1),replacement]
+ const groupEvent=row.splitAfter;groupEvent.riderIds=[...event.riderIds]})
+assert.throws(()=>auditCombinedIncidentEquipmentReceipt(crosswindEvidence,forgedDroppedRider),/dropped-rider cohort differs/)
+const omittedCrosswind=forge(crosswindRace,(c)=>{const tick=c.ticks.find((t:any)=>t.separations.some((event:any)=>event.trigger==='crosswind'))
+ tick.separations=tick.separations.filter((event:any)=>event.trigger!=='crosswind');
+ for(const row of tick.groups)if(row.splitAfter?.trigger==='crosswind')row.splitAfter=null})
+assert.throws(()=>auditCombinedIncidentEquipmentReceipt(crosswindEvidence,omittedCrosswind),/eligible crosswind\/cobble split event was omitted/)
+const waitingHelperEvidence={...evidence(true,5),incident:{...evidence(true,5).incident,repairSeconds:300}}
+const waitingHelperRace=runCombinedIncidentEquipmentPhysicalStage(waitingHelperEvidence)
+assert.equal(auditCombinedIncidentEquipmentReceipt(waitingHelperEvidence,waitingHelperRace),true)
+const helperId=waitingHelperEvidence.incident.helperRiderId
+if(!helperId)throw Error('helper fixture unexpectedly has no helper rider')
+const waitingHelperRows=waitingHelperRace.ticks.flatMap((t:any)=>t.groups).filter((g:any)=>g.riderIds.includes(helperId)&&
+ g.slices.some((s:any)=>s.speedKmh===0&&s.weather.fromSecond>=240))
+assert.ok(waitingHelperRows.some((g:any)=>g.crosswindExposureAfterByRider[helperId]>0),
+ 'a stationary waiting helper continues accumulating crosswind exposure under its recorded local wind')
+const forgedWaitingHelperExposure=forge(waitingHelperRace,(c)=>{const row=c.ticks.flatMap((t:any)=>t.groups).find((g:any)=>g.riderIds.includes(helperId)&&
+  g.slices.some((s:any)=>s.speedKmh===0&&s.weather.fromSecond>=240));row.crosswindExposureAfterByRider[helperId]+=.5})
+assert.throws(()=>auditCombinedIncidentEquipmentReceipt(waitingHelperEvidence,forgedWaitingHelperExposure),/independent per-rider crosswind exposure/)
+console.log(`INFO BK4 crosswind incident control: split=${incidentCrosswindSplit.event.raceSecond}s riders=${incidentCrosswindSplit.event.riderIds.length} naturalContact=${crosswindCatch.atSecond.toFixed(3)}s / ${crosswindCatch.atKm.toFixed(6)}km ticks=${crosswindRace.ticks.length}`)
+console.log('PASS independent incident-aware crosswind exposure, cooldown, dropped-cohort, omitted-event and target-lifecycle audit')
 const policy={provenance:'synthetic_review_fixture' as const,groupGapSeconds:1,timeLimitPercent:10,sprintZoneKm:0,flatFinish:false},noIncidents:any[]=[]
 assert.throws(()=>reviewSportingClassification({finish:{} as any,policy,incidents:noIncidents,expectedPolicySha256:carryoverDigest(policy),
  expectedIncidentsSha256:carryoverDigest(noIncidents),integratedEvidence:{mode:'043BK4_combined_incident_equipment_v1',stage:evidence(true,5),
