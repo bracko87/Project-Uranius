@@ -39,24 +39,43 @@ function stageClass(receipt:any){
  req(Array.isArray(rows)&&rows.length>0&&uniq(rows,x=>x.riderId)&&rows.every((r:any,i:number)=>uuid(r.riderId)&&Number.isFinite(r.finishTimeSeconds)&&r.finishTimeSeconds>=0&&Number.isInteger(r.rank)&&r.rank===i+1),'invalid audited physical classification')
  return rows
 }
+function verifiedIncidentWitness(receipt:any,card:any){
+ const matches=(receipt.incidentEvents??[]).filter((x:any)=>x.kind==='incident_onset'&&x.incidentId===card?.incidentId)
+ req(matches.length===1,'sporting protection requires one actual incident onset')
+ const onset=matches[0],tick=receipt.ticks.find((t:any)=>t.raceSecond===onset.raceSecond&&
+  (t.incidentEvents??[]).some((x:any)=>carryoverDigest(x)===carryoverDigest(onset)))
+ req(tick&&onset.riderId===card.riderId&&onset.raceSecond===card.onsetSecond&&
+  Number.isFinite(onset.kilometre)&&onset.kilometre>=0&&onset.kilometre<=receipt.evidence.stage.distanceKm,
+  'incident onset does not match the controlled card or race location')
+ const priorTick=receipt.ticks.filter((t:any)=>Math.abs(t.raceSecond+t.elapsedSeconds-onset.raceSecond)<=1e-8).at(-1)
+ const before=priorTick?.groups?.find((g:any)=>g.groupId===onset.sourceGroupId&&Math.abs(g.toSecond-onset.raceSecond)<=1e-8)
+ const sourceNow=tick.groups.find((g:any)=>g.groupId===onset.sourceGroupId)
+ const affected=tick.groups.find((g:any)=>g.groupId===onset.affectedGroupId)
+ const helper=onset.helperRiderId?tick.groups.find((g:any)=>g.groupId===onset.helperGroupId):null
+ req(before&&sourceNow&&affected&&before.riderIds.includes(card.riderId)&&
+  (!card.helperRiderId||before.riderIds.includes(card.helperRiderId))&&
+  before.toKm===onset.kilometre&&affected.riderIds.length===1&&affected.riderIds[0]===card.riderId&&
+  (!card.helperRiderId||helper?.riderIds?.length===1&&helper.riderIds[0]===card.helperRiderId),
+  'pre-incident source group membership cannot be reconstructed from adjacent physical ticks')
+ const expectedSource=before.riderIds.filter((id:string)=>id!==card.riderId&&id!==card.helperRiderId).sort()
+ req(JSON.stringify(sourceNow.riderIds.slice().sort())===JSON.stringify(expectedSource),
+  'incident source-group split does not match the reconstructed pre-incident membership')
+ return {incidentId:card.incidentId,riderId:card.riderId,kind:'technical_incident',km:onset.kilometre,
+  sourceGroupRiderIds:before.riderIds.slice().sort(),affectedRiderIds:[card.riderId]}
+}
 function sportingProjection(receipt:any,policy:any,incident:any){
  req(policy?.provenance===P&&Number.isFinite(policy.groupGapSeconds)&&policy.groupGapSeconds>=.001&&policy.groupGapSeconds<=10&&Number.isFinite(policy.timeLimitPercent)&&policy.timeLimitPercent>=0&&policy.timeLimitPercent<=100&&Number.isFinite(policy.sprintZoneKm)&&policy.sprintZoneKm>=0&&policy.sprintZoneKm<=5&&typeof policy.flatFinish==='boolean','invalid frozen sporting policy')
  const physical=stageClass(receipt),winner=Math.floor(physical[0].finishTimeSeconds),limit=Math.floor(winner*(1+policy.timeLimitPercent/100)+1e-9)
  let last=physical[0].finishTimeSeconds,groupTime=winner,rank=0
  const groups=new Map<string,number>()
  for(const r of physical){if(round(r.finishTimeSeconds-last)>=policy.groupGapSeconds)groupTime=Math.floor(r.finishTimeSeconds);groups.set(r.riderId,groupTime);last=r.finishTimeSeconds}
- let actualIncident:any=null
- if(incident){
-  actualIncident=receipt.incidentEvents?.find((x:any)=>x.kind==='incident_onset')
-  req(actualIncident&&actualIncident.incidentId===incident.incidentId&&actualIncident.riderId===incident.riderId&&actualIncident.raceSecond===incident.onsetSecond,'incident protection must bind to actual executed onset')
- }
+ const actualIncident=incident?verifiedIncidentWitness(receipt,incident):null
  const out=physical.map((r:any)=>{
   let time=groups.get(r.riderId)!,protectionIncidentId:string|null=null
   if(actualIncident&&r.riderId===incident.riderId&&policy.flatFinish&&policy.sprintZoneKm>0){
-   const distance=receipt.evidence.stage.distanceKm,km=actualIncident.kmFromStart
-   if(distance-km<=policy.sprintZoneKm+1e-9){
-    const source=receipt.ticks.flatMap((t:any)=>t.groups).find((g:any)=>g.riderIds.includes(r.riderId)&&g.incidentEvents?.some((x:any)=>x.kind==='incident_onset'))
-    const members=source?.riderIds??[];const refs=members.filter((id:string)=>id!==r.riderId&&groups.has(id))
+   const distance=receipt.evidence.stage.distanceKm
+   if(distance-actualIncident.km<=policy.sprintZoneKm+1e-9&&actualIncident.kind!=='exhaustion'){
+    const refs=actualIncident.sourceGroupRiderIds.filter((id:string)=>!actualIncident.affectedRiderIds.includes(id)&&groups.has(id))
     if(refs.length){const protectedTime=Math.min(...refs.map((id:string)=>groups.get(id)!));if(protectedTime<time){time=protectedTime;protectionIncidentId=incident.incidentId}}
    }
   }
@@ -64,6 +83,50 @@ function sportingProjection(receipt:any,policy:any,incident:any){
   return {riderId:r.riderId,teamId:receipt.evidence.stage.riders.find((x:any)=>x.riderId===r.riderId)?.teamId,status:otl?'otl':'finished',physicalRank:r.rank,physicalElapsedSeconds:r.finishTimeSeconds,sportingRank:otl?null:++rank,sportingElapsedSeconds:otl?null:time,sportingGapSeconds:otl?null:time-winner,groupedElapsedSeconds:groups.get(r.riderId),adjustedTimeBeforeLimit:time,protectionIncidentId,energy:r.energy}
  })
  return {rows:out,winnerSportingSeconds:winner,timeLimitSeconds:limit,physicalClassificationSha256:carryoverDigest(physical),physicalStateUnchanged:true,...flags()}
+}
+export function reviewCombinedSportingProjection({receipt,policy,incident}:{receipt:any;policy:any;incident:any}){
+ return sportingProjection(receipt,policy,incident)
+}
+function auditSportingProjection(receipt:any,policy:any,card:any){
+ const physical=stageClass(receipt),winner=Math.floor(physical[0].finishTimeSeconds)
+ req(policy?.provenance===P&&Number.isFinite(policy.groupGapSeconds)&&Number.isFinite(policy.timeLimitPercent)&&
+  Number.isFinite(policy.sprintZoneKm)&&typeof policy.flatFinish==='boolean','frozen sporting policy missing during independent audit')
+ const limit=Math.floor(winner*(1+policy.timeLimitPercent/100)+1e-9),groupTimes=new Map<string,number>()
+ let last=physical[0].finishTimeSeconds,group=winner
+ for(const row of physical){if(round(row.finishTimeSeconds-last)>=policy.groupGapSeconds)group=Math.floor(row.finishTimeSeconds);groupTimes.set(row.riderId,group);last=row.finishTimeSeconds}
+ let incident:any=null
+ if(card){
+  const onset=(receipt.incidentEvents??[]).filter((x:any)=>x.kind==='incident_onset'&&x.incidentId===card.incidentId)
+  req(onset.length===1&&onset[0].riderId===card.riderId&&onset[0].raceSecond===card.onsetSecond&&
+   Number.isFinite(onset[0].kilometre),'audit requires the actual controlled incident onset')
+  const event=onset[0],eventTick=receipt.ticks.find((t:any)=>t.raceSecond===event.raceSecond&&
+   (t.incidentEvents??[]).some((x:any)=>carryoverDigest(x)===carryoverDigest(event)))
+  const priorTick=receipt.ticks.filter((t:any)=>Math.abs(t.raceSecond+t.elapsedSeconds-event.raceSecond)<=1e-8).at(-1)
+  const prior=priorTick?.groups?.find((g:any)=>g.groupId===event.sourceGroupId&&g.toSecond===event.raceSecond)
+  const source=eventTick?.groups?.find((g:any)=>g.groupId===event.sourceGroupId)
+  const affected=eventTick?.groups?.find((g:any)=>g.groupId===event.affectedGroupId)
+  const helper=event.helperRiderId?eventTick?.groups?.find((g:any)=>g.groupId===event.helperGroupId):null
+  req(prior&&prior.toKm===event.kilometre&&prior.riderIds.includes(card.riderId)&&
+   (!card.helperRiderId||prior.riderIds.includes(card.helperRiderId))&&affected?.riderIds?.length===1&&
+   affected.riderIds[0]===card.riderId&&(!card.helperRiderId||helper?.riderIds?.length===1&&helper.riderIds[0]===card.helperRiderId)&&
+   JSON.stringify(source?.riderIds?.slice().sort())===JSON.stringify(prior.riderIds.filter((id:string)=>id!==card.riderId&&id!==card.helperRiderId).sort()),
+   'independent sporting audit could not reconstruct pre-incident source-group membership')
+  incident={incidentId:card.incidentId,riderId:card.riderId,kind:'technical_incident',km:event.kilometre,
+   sourceGroupRiderIds:prior.riderIds.slice().sort(),affectedRiderIds:[card.riderId]}
+ }
+ let rank=0
+ return physical.map((r:any)=>{
+  let time=groupTimes.get(r.riderId)!,protectionIncidentId:string|null=null
+  if(incident&&r.riderId===card.riderId&&policy.flatFinish&&policy.sprintZoneKm>0&&
+   receipt.evidence.stage.distanceKm-incident.km<=policy.sprintZoneKm+1e-9&&incident.kind!=='exhaustion'){
+   const refs=incident.sourceGroupRiderIds.filter((id:string)=>!incident.affectedRiderIds.includes(id)&&groupTimes.has(id))
+   if(refs.length){const protectedTime=Math.min(...refs.map((id:string)=>groupTimes.get(id)!));if(protectedTime<time){time=protectedTime;protectionIncidentId=card.incidentId}}
+  }
+  const otl=time>limit
+  return {riderId:r.riderId,teamId:receipt.evidence.stage.riders.find((x:any)=>x.riderId===r.riderId)?.teamId,status:otl?'otl':'finished',
+   physicalRank:r.rank,physicalElapsedSeconds:r.finishTimeSeconds,sportingRank:otl?null:++rank,sportingElapsedSeconds:otl?null:time,
+   sportingGapSeconds:otl?null:time-winner,groupedElapsedSeconds:groupTimes.get(r.riderId),adjustedTimeBeforeLimit:time,protectionIncidentId,energy:r.energy}
+ })
 }
 function fatigueMultiplier(receipt:any){
  const slices=receipt.ticks.flatMap((t:any)=>Array.isArray(t.groups)?t.groups.flatMap((g:any)=>g.slices??[]):t.movement?.slices??[])
@@ -198,10 +261,13 @@ export function reviewCombinedAccountingTour({packet,expectedPacketSha256}:{pack
 export function auditCombinedAccountingTour({packet,expectedPacketSha256,receipt:tour}:{packet:any;expectedPacketSha256:string;receipt:any}){
  req(packet?.combinedAccounting===true&&carryoverDigest(packet)===expectedPacketSha256,'combined tour packet hash mismatch')
  req(tour?.version==='043BK5_combined_multistage_accounting_v1'&&tour.official===false&&tour.hostedWriteAllowed===false&&tour.accountingAllowed===false&&tour.authoritativeSourceVerified===false&&tour.finalClassificationVerified===false&&tour.stages.length===packet.stages.length,'tour authority or complete stage ledger mismatch')
- let previous:any=null,previousGc:any[]=[]
+ const expectedSchedule=packet.stages.map((s:any,i:number)=>({stageId:s.input.stageId,stageNumber:i+1,runId:s.runId,date:s.date,weatherCancelled:false}))
+ req(carryoverDigest(tour.schedule)===carryoverDigest(expectedSchedule)&&tour.scheduleSha256===carryoverDigest(expectedSchedule),'frozen stage schedule differs from the tour header')
+ let previous:any=null,previousGc:any[]=[],previousResources=packet.initialResources.map(resourceState),previousDate:string|null=null,previousStageId:string|null=null
  for(const [i,s] of tour.stages.entries()){
-  const stage=s.receipt,physical=s.physicalReceipt,mode=stage.mode
-  req(stage.stageNumber===i+1&&stage.stageId===packet.stages[i].input.stageId&&stage.runId===packet.stages[i].runId&&stage.date===packet.stages[i].date&&stage.priorSha256===(previous?carryoverDigest(previous):null)&&stage.runHistory.length===i+1,'stage order or chained prior receipt mismatch')
+  const descriptor=packet.stages[i],stage=s.receipt,physical=s.physicalReceipt,mode=stage.mode,input=descriptor.input
+  req(stage.stageNumber===i+1&&stage.stageId===input.stageId&&stage.runId===descriptor.runId&&stage.date===descriptor.date&&stage.priorSha256===(previous?carryoverDigest(previous):null)&&
+   carryoverDigest(stage.runHistory)===carryoverDigest([...(i?tour.stages[i-1].receipt.runHistory:[]),descriptor.runId]),'stage order or chained prior receipt mismatch')
   req(carryoverDigest(stage)===s.receiptSha256&&stage.physicalReceiptSha256===carryoverDigest(physical)&&stage.physicalClassificationSha256===carryoverDigest(physical.classification),'stage or physical receipt checksum mismatch')
   const e=physical.evidence
   if(mode==='043BK1_combined_surface_terrain_weather_v1')req(auditCombinedSurfaceReceipt(e,physical),'independent BK1 receipt audit failed')
@@ -210,25 +276,167 @@ export function auditCombinedAccountingTour({packet,expectedPacketSha256,receipt
   else if(mode==='043BK4_combined_incident_equipment_v1')req(auditCombinedIncidentEquipmentReceipt(e,physical)&&verifyCombinedIncidentEquipmentReplay(e,physical),'independent BK4 receipt audit or replay failed')
   else throw Error('043BK.5 unknown audited physical mode')
   if(mode!=='043BK4_combined_incident_equipment_v1')req(isDeepStrictEqual(physical,execute(e)),'audited physical receipt differs from deterministic mode replay')
-  req(physical.classification.length===s.sportingRows.filter((r:any)=>r.status!=='dns').length,'physical/sporting coverage mismatch')
-  for(const rider of stage.riders){
-   req(carryoverDigest(rider.effect)===carryoverDigest(originalPostStageFatigueReview(rider.workload)),'independent persistent fatigue calculation mismatch')
-   req(rider.workload.rawFinishEnergy===(physical.terminalEnergy[rider.riderId]??0)&&rider.workload.incidentEnergyLoss===0&&rider.energyAudit.additionalIncidentDeduction===0,'terminal reserve or duplicate incident deduction mismatch')
-   req(rider.persistedFatigue===(rider.workload.eligibleToStart?Math.round(rider.effect.fatigueAfterStage):rider.workload.effectiveFatigueBeforeStage),'persistent fatigue carryover mismatch')
+  req(mode===descriptor.combinedPhysical?.mode&&physical.classification?.length>0&&carryoverDigest(s.physicalClassification)===carryoverDigest(physical.classification),
+   'physical result identity or classification copy differs from its audited receipt')
+
+  // Rebuild dated recovery and readiness from the frozen source plus the
+  // independently accepted prior-stage ledger, then compare every ready row.
+  let source:any,expectedNights:any[]=[]
+  if(i===0){
+   req(carryoverDigest(descriptor.modifierRows)===carryoverDigest(packet.firstSource.modifierRows)&&
+    Array.isArray(descriptor.recovery)&&descriptor.recovery.length===0&&Array.isArray(s.recoveryReceipts)&&s.recoveryReceipts.length===0,
+    'first stage preparation or recovery differs from the frozen source')
+   source=packet.firstSource
+  }else{
+   const gap=day(descriptor.date)-day(previousDate!),priorRiders=previous.riders
+   req(Array.isArray(descriptor.recovery)&&uniq(descriptor.recovery,(x:any)=>x.riderId+'|'+x.date)&&descriptor.recovery.length===gap*priorRiders.length,
+    'frozen daily recovery inputs are incomplete or duplicated')
+   const riderRows=packet.firstSource.riderRows.map((r:any)=>{
+    const old=priorRiders.find((x:any)=>x.riderId===r.rider_id);req(old,'prior rider omitted from the audited carryover')
+    let fatigue=old.persistedFatigue
+    for(let d=1;d<=gap;d++){
+     const recDate=new Date(Date.parse(previousDate!+'T00:00:00Z')+d*86400000).toISOString().slice(0,10)
+     const cfg=descriptor.recovery.find((x:any)=>x.riderId===r.rider_id&&x.date===recDate);req(cfg,'missing dated recovery row')
+     const rec={...cfg,provenance:P,raceId:packet.firstSource.raceId,previousStageId:previousStageId,stageId:input.stageId,date:recDate,
+      previousStageFatigueApplied:true,dailyRecoveryReceiptVerified:true,fatigueAfterStage:fatigue,recovery:r.recovery,morale:r.morale}
+     expectedNights.push(rec);fatigue=reviewOfficialRaceNight(rec).fatigue
+    }
+    return {...r,race_id:packet.firstSource.raceId,stage_id:input.stageId,fatigue_before_stage:fatigue,fatigue,start_stamina:null,availability_status:old.availabilityStatus}
+   })
+   const prior={version:'043AH_tour_stage_receipt_v1',provenance:P,official:false,hostedWriteAllowed:false,accountingAllowed:false,raceId:packet.firstSource.raceId,
+    stageId:previousStageId,stageNumber:i,date:previousDate,runHistory:previous.runHistory,combinedReceiptSha256:carryoverDigest(previous),
+    riders:previous.riders.map((r:any)=>({riderId:r.riderId,teamId:r.teamId,status:r.status,persistedFatigue:r.persistedFatigue,availabilityStatus:r.availabilityStatus,
+     selectionBlocked:r.selectionBlocked,withdrawal:r.withdrawal,injuries:r.injuries})),resources:previousResources,gc:previousGc}
+   source={...packet.firstSource,stageId:input.stageId,runId:descriptor.runId,date:descriptor.date,stageNumber:i+1,difficultyCategory:descriptor.difficultyCategory,
+    prior,expectedPriorSha256:carryoverDigest(prior),recoveryReceipts:expectedNights,riderRows,
+    participants:packet.firstSource.participants.map((p:any)=>({...p,stage_id:input.stageId,
+     selection_blocked:priorRiders.find((r:any)=>r.riderId===p.rider_id).selectionBlocked})),modifierRows:descriptor.modifierRows}
+   req(carryoverDigest(s.recoveryReceipts)===carryoverDigest(expectedNights),'recovery receipt differs from independently calculated dated fatigue recovery')
   }
+  const bound=(i?bindTourStageReadiness:bindLegacyReadiness)({source,expectedSourceSha256:carryoverDigest(source),input})
+  req(s.readinessSha256===bound.readinessSha256&&carryoverDigest(s.ready)===carryoverDigest(bound.receipt),
+   'readiness or next-stage starting stamina differs from reconstructed prior status and recovery')
+  const ready=bound.receipt,starters=ready.rows.filter((r:any)=>r.startStatus==='starter'),starterIds=starters.map((r:any)=>r.riderId).sort()
+  req(starters.length>=24&&physical.classification.length===starters.length&&
+   carryoverDigest(physical.classification.map((r:any)=>r.riderId).sort())===carryoverDigest(starterIds),
+   'physical starter set differs from independently audited readiness or permanently eliminated riders re-entered')
+
+  // Independently recalculate the sporting projection from the physical
+  // classification, accepted time-limit policy, and onset/source-group ticks.
+  const incident=mode==='043BK4_combined_incident_equipment_v1'?physical.evidence.incident:null
+  const projected=auditSportingProjection(physical,descriptor.policy,incident)
+  const dnsRows=ready.rows.filter((r:any)=>r.startStatus!=='starter').map((r:any)=>({riderId:r.riderId,teamId:r.teamId,status:'dns',physicalRank:null,
+   physicalElapsedSeconds:null,sportingRank:null,sportingElapsedSeconds:null,sportingGapSeconds:null,protectionIncidentId:null,energy:null}))
+  const expectedSporting=[...projected,...dnsRows]
+  req(carryoverDigest(s.sportingRows)===carryoverDigest(expectedSporting),'sporting result, incident protection, source-group membership, or time-limit status differs from independent calculation')
+  const sportingById=new Map(expectedSporting.map((r:any)=>[r.riderId,r]))
+  req(sportingById.size===ready.rows.length&&new Set(s.sportingRows.map((r:any)=>r.riderId)).size===s.sportingRows.length,
+   'sporting classifications have missing or duplicate rider rows')
+
+  // Validate inventory identity and ownership before recomputing any allocation.
+  const teamIds=input.teams.map((t:any)=>t.teamId)
+  req(previousResources.every((r:any)=>teamIds.includes(r.teamId)),'initial/carried resource is owned by a team outside this race')
+  const requests=descriptor.resourceRequests
+  req(Array.isArray(requests)&&uniq(requests,resourceKey)&&requests.length===previousResources.length&&
+   previousResources.every((r:any)=>requests.some((q:any)=>resourceKey(q)===resourceKey(r)&&(!q.teamId||q.teamId===r.teamId))),
+   'resource request identities or ownership differ from the carried inventory')
   const ledger=stage.resources
-  req(Array.isArray(ledger)&&uniq(ledger,x=>resourceKey(x.before)),'duplicate resource ledger row')
-  if(previous)req(carryoverDigest(ledger.map((x:any)=>x.before))===carryoverDigest(previous.resources.map((x:any)=>x.after)),'resource inventory was not carried exactly from prior stage')
-  for(const r of ledger){
-   req(r.after.quantity===null||r.after.quantity>=0,'negative resource quantity')
-   if(r.before.resourceType==='equipment'&&r.before.condition!==null)req(r.after.condition!==null&&r.after.condition<=r.before.condition,'equipment condition increased or missing')
+  req(Array.isArray(ledger)&&uniq(ledger,(x:any)=>resourceKey(x.before))&&carryoverDigest(ledger.map((x:any)=>x.before))===carryoverDigest(previousResources)&&
+   carryoverDigest(s.resources)===carryoverDigest(ledger),'stage inventory opening state or resource ledger copy differs from audited prior stock')
+  const energyEvidence=descriptor.energyBinding?{provenance:P,stageId:input.stageId,resources:previousResources,requests,
+   supplies:descriptor.energyBinding.supplies,mode:descriptor.energyBinding.mode}:null
+  const supplyReview=energyEvidence?resolveResourceEnergyReview({evidence:energyEvidence,expectedEvidenceSha256:carryoverDigest(energyEvidence),ready}):null
+  const mechanicalEvidence=descriptor.mechanicalBinding?{provenance:P,stageId:input.stageId,date:descriptor.date,resources:previousResources,requests,
+   setups:descriptor.mechanicalBinding.setups,supports:descriptor.mechanicalBinding.supports}:null
+  const mechanical=mechanicalEvidence?resolveResourceMechanicalReview({evidence:mechanicalEvidence,expectedEvidenceSha256:carryoverDigest(mechanicalEvidence),ready}):null
+  const performanceEvidence=descriptor.equipmentPerformanceRows?{provenance:P,stageId:input.stageId,terrainProfile:descriptor.equipmentTerrainProfile,
+   rows:descriptor.equipmentPerformanceRows}:null
+  const performance=performanceEvidence?resolveEquipmentPerformanceReview({evidence:performanceEvidence,expectedEvidenceSha256:carryoverDigest(performanceEvidence),ready,input:bound.input,mechanical}):null
+  const active=new Set(bound.input.riders.map((r:any)=>r.riderId)),supply=Object.fromEntries((supplyReview?.rows??bound.input.riders.map((r:any)=>({riderId:r.riderId,roadEnergyMultiplier:1})))
+   .filter((r:any)=>active.has(r.riderId)).map((r:any)=>[r.riderId,r.roadEnergyMultiplier]))
+  let expectedEvidence:any=canonicalPhysical(mode,descriptor.combinedPhysical.evidence)
+  req(carryoverDigest(expectedEvidence.stage.teams)===carryoverDigest(input.teams)&&
+   carryoverDigest(expectedEvidence.stage.riders)===carryoverDigest(input.riders),'frozen stage identity differs from tour input')
+  expectedEvidence.stage=bound.input;expectedEvidence.supply=supply
+  if(Array.isArray(expectedEvidence.descendingCapabilities))expectedEvidence.descendingCapabilities=expectedEvidence.descendingCapabilities.filter((x:any)=>active.has(x.riderId))
+  if(mode==='043BK4_combined_incident_equipment_v1'){
+    if(!mechanical||!performance||!performanceEvidence)throw new Error('BK4 independent resource/equipment bindings are incomplete')
+   expectedEvidence.equipment={provenance:P,terrainProfile:performanceEvidence.terrainProfile,rows:bound.input.riders.map((r:any)=>{
+    const m=mechanical.rows.find((x:any)=>x.riderId===r.riderId),p=performance.rows.find((x:any)=>x.riderId===r.riderId)
+    req(m&&p,'equipment row missing for frozen rider')
+    return {riderId:r.riderId,teamId:r.teamId,equipmentStagePerformancePct:p.equipmentStagePerformancePct,
+     components:m.components.map((c:any)=>({category:c.category,resourceId:c.resourceId,conditionPercent:c.condition}))}
+   })}
   }
-  const expectedGc=s.sportingRows.filter((r:any)=>r.status==='finished'&&(!i||previousGc.some((g:any)=>g.riderId===r.riderId))).map((r:any)=>{
+  req(carryoverDigest(physical.evidence)===carryoverDigest(expectedEvidence),'physical engine evidence does not use audited readiness, supply, equipment, and carried resource state')
+
+  const slices=physical.ticks.flatMap((t:any)=>Array.isArray(t.groups)?t.groups.flatMap((g:any)=>g.slices??[]):t.movement?.slices??[])
+  const fatigueValues=slices.map((x:any)=>x.weather?.fatigueMultiplier).filter((x:any)=>typeof x==='number'&&Number.isFinite(x))
+  const weatherPolicy={multiplier:fatigueValues.length?Math.max(...fatigueValues):1,observedSliceCount:fatigueValues.length,
+   policy:'max_observed_canonical_slice_fatigue_gain_multiplier_v1'}
+  req(carryoverDigest(s.fatiguePolicy)===carryoverDigest(weatherPolicy)&&carryoverDigest(stage.fatiguePolicy)===carryoverDigest(weatherPolicy),
+   'persistent fatigue weather multiplier differs from audited chronological slices')
+  const repairedIds=new Set((physical.incidentEvents??[]).filter((x:any)=>x.kind==='incident_onset').map((x:any)=>x.riderId))
+  const expectedRiders=ready.rows.map((r:any)=>{
+   const result=sportingById.get(r.riderId),started=r.startStatus==='starter',terminal=started?physical.terminalEnergy[r.riderId]:0
+   const supplyRow=supplyReview?.rows.find((x:any)=>x.riderId===r.riderId)
+   const allocated=supplyReview?.allocations.some((a:any)=>a.teamId===r.teamId&&a.available)??false
+   const incidentEvidence=started&&repairedIds.has(r.riderId)?[{incidentId:incident.incidentId,incidentType:'technical_incident'}]:[]
+   const workload={provenance:P,completeWorkloadEvidence:true,riderId:r.riderId,teamId:r.teamId,status:result.status,eligibleToStart:started,
+    effectiveFatigueBeforeStage:r.condition.fatigueBeforeStage,startEnergy:started?r.condition.startingEnergy:0,rawFinishEnergy:terminal,incidentEnergyLoss:0,
+    additionalPointEnergyCost:0,distanceKm:input.distanceKm,difficultyCategory:descriptor.difficultyCategory,
+    postStageFatigueMultiplier:Math.max(.75,Math.min(1.35,(supplyRow?.postStageFatigueMultiplier??1)*weatherPolicy.multiplier)),
+    postStageRecoveryBonusPoints:allocated?supplyRow?.postStageRecoveryBonusPoints??0:r.preparation.modifiers?.postStageRecoveryBonusPoints??0,
+    recoverySkill:r.recoverySkill,morale:r.condition.morale,preparationIncidentRiskMultiplier:r.preparation.modifiers?.incidentRiskMultiplier??1,
+    incidents:incidentEvidence,breakawaySegments:[]}
+   const effect=originalPostStageFatigueReview(workload)
+   req(!started||Math.abs(effect.finishEnergy-terminal)<1e-6,'independent fatigue rule did not preserve the authoritative physical reserve')
+   return {riderId:r.riderId,teamId:r.teamId,status:result.status,persistedFatigue:started?Math.round(effect.fatigueAfterStage):r.condition.fatigueBeforeStage,
+    availabilityStatus:r.condition.availabilityStatus,selectionBlocked:r.priorStatus==='finished'?false:r.startStatus!=='starter',
+    withdrawal:result.status==='otl'?{stageId:input.stageId,status:'otl'}:null,injuries:[],workload,effect,
+    energyAudit:{startEnergy:workload.startEnergy,terminalEnergy:workload.rawFinishEnergy,
+     alreadyAppliedIncidentEnergyLoss:started&&repairedIds.has(r.riderId)?incident.energyLossPoints:0,additionalIncidentDeduction:0}}
+  })
+  req(carryoverDigest(stage.riders)===carryoverDigest(expectedRiders)&&stage.workloadSha256===carryoverDigest(expectedRiders.map((r:any)=>r.workload)),
+   'workload inputs, incident/fatigue factors, terminal energy, or persistent fatigue differ from independent evidence')
+
+  const expectedResources=previousResources.map((before:any)=>{
+   const q=requests.find((x:any)=>resourceKey(x)===resourceKey(before)),allocation=supplyReview?.allocations.find((x:any)=>x.resourceId===before.resourceId&&x.teamId===before.teamId)
+   let quantity=q.selectedQuantity,uses=q.selectedStageUses
+   if(before.resourceType==='supply'&&supplyReview){quantity=allocation?.usableQuantity??(allocation?.available?allocation.requestedQuantity:0);uses=0}
+   if(before.resourceType==='equipment'){
+    const assignment=mechanical?.rows.flatMap((x:any)=>x.components.map((c:any)=>({riderId:x.riderId,...c}))).find((x:any)=>x.resourceId===before.resourceId)
+    const owner=mechanical?.rows.find((x:any)=>x.riderId===assignment?.riderId)
+    req(assignment&&owner?.teamId===before.teamId,'equipment identity or ownership is not bound to a rider assignment')
+    const mileage=physical.classification.some((r:any)=>r.riderId===assignment.riderId)?input.distanceKm:0
+    const effect=mileage?originalPhase9ResourceReview({provenance:P,completeResourceEvidence:true,distanceKm:mileage,resources:[{resourceType:'equipment',resourceId:before.resourceId,
+     teamId:before.teamId,condition:before.condition,selectedQuantity:0,selectedStageUses:0,conditionLossPerRaceDay:q.conditionLossPerRaceDay}]}).rows[0]:null
+    return {before,after:{...before,condition:effect?.conditionAfter??before.condition},effect}
+   }
+   const engine={resourceType:before.resourceType,resourceId:before.resourceId,teamId:before.teamId,selectedQuantity:quantity,selectedStageUses:uses,
+    conditionLossPerRaceDay:q.conditionLossPerRaceDay,...(before.quantity===null?{}:{quantity:before.quantity}),
+    ...(before.stageUsesRemaining===null?{}:{stageUsesRemaining:before.stageUsesRemaining}),...(before.maxStageUses===null?{}:{maxStageUses:before.maxStageUses}),
+    ...(before.condition===null?{}:{condition:before.condition})}
+   const effect=originalPhase9ResourceReview({provenance:P,completeResourceEvidence:true,distanceKm:input.distanceKm,resources:[engine]}).rows[0]
+   return {before,after:{...before,quantity:effect.quantityAfter??before.quantity,stageUsesRemaining:effect.stageUsesAfter??before.stageUsesRemaining,
+    condition:effect.conditionAfter??before.condition,lastUsedDate:(effect.stageUsesUsed??0)>0?descriptor.date:before.lastUsedDate},effect}
+  })
+  req(carryoverDigest(ledger)===carryoverDigest(expectedResources),'resource allocation quantity, consumption, mileage wear, ownership, or condition continuity differs from frozen inputs')
+  req(expectedResources.every((r:any)=>r.after.quantity===null||r.after.quantity>=0),'negative resource quantity in independent ledger')
+  const expectedGc=expectedSporting.filter((r:any)=>r.status==='finished'&&(!i||previousGc.some((g:any)=>g.riderId===r.riderId))).map((r:any)=>{
    const old=previousGc.find((g:any)=>g.riderId===r.riderId);return {riderId:r.riderId,teamId:r.teamId,totalTimeSeconds:(old?.totalTimeSeconds??0)+r.sportingElapsedSeconds,rankSum:(old?.rankSum??0)+r.sportingRank}
-  }).sort((a:any,b:any)=>a.totalTimeSeconds-b.totalTimeSeconds||a.rankSum-b.rankSum||a.riderId.localeCompare(b.riderId)).map((r:any,j:number,a:any[])=>({...r,rank:j+1,gapSeconds:r.totalTimeSeconds-a[0].totalTimeSeconds}))
-  req(carryoverDigest(expectedGc)===carryoverDigest(stage.gc),'independent cumulative classification mismatch')
-  previousGc=expectedGc;previous=stage
+  }).sort((a:any,b:any)=>a.totalTimeSeconds-b.totalTimeSeconds||a.rankSum-b.rankSum||a.riderId.localeCompare(b.riderId))
+   .map((r:any,j:number,a:any[])=>({...r,rank:j+1,gapSeconds:r.totalTimeSeconds-a[0].totalTimeSeconds}))
+  req(carryoverDigest(expectedGc)===carryoverDigest(stage.gc)&&carryoverDigest(expectedGc)===carryoverDigest(s.gc),
+   'independent cumulative classification differs from audited sporting results')
+  previousGc=expectedGc;previousResources=expectedResources.map((r:any)=>r.after);previousDate=descriptor.date;previousStageId=input.stageId;previous=stage
  }
+ req(carryoverDigest(tour.gc)===carryoverDigest(previousGc)&&tour.gcSha256===carryoverDigest(previousGc),'final tour classification digest mismatch')
+ const last=tour.stages.at(-1).receipt,priorFinal={version:'043AH_tour_stage_receipt_v1',provenance:P,official:false,hostedWriteAllowed:false,accountingAllowed:false,
+  raceId:last.raceId,stageId:last.stageId,stageNumber:last.stageNumber,date:last.date,runHistory:last.runHistory,combinedReceiptSha256:carryoverDigest(last),
+  riders:last.riders.map((r:any)=>({riderId:r.riderId,teamId:r.teamId,status:r.status,persistedFatigue:r.persistedFatigue,availabilityStatus:r.availabilityStatus,
+   selectionBlocked:r.selectionBlocked,withdrawal:r.withdrawal,injuries:r.injuries})),resources:last.resources.map((r:any)=>r.after),gc:last.gc}
+ req(tour.finalReceiptSha256===carryoverDigest(priorFinal),'final chained tour receipt digest mismatch')
  const replay=reviewCombinedAccountingTour({packet,expectedPacketSha256})
  req(isDeepStrictEqual(replay,tour),'combined tour differs from deterministic replay')
  return true

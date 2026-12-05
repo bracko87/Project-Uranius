@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict'
 import {performance} from 'node:perf_hooks'
 import {reviewCombinedMultistagePhysicalTour,reviewMultistagePhysicalTour} from '../scripts/uranius-multistage-physical-tour-review'
-import {auditCombinedAccountingTour} from '../scripts/uranius-combined-multistage-accounting-review'
+import {auditCombinedAccountingTour,reviewCombinedSportingProjection} from '../scripts/uranius-combined-multistage-accounting-review'
 import {reviewOfficialRaceNight} from '../scripts/uranius-original-fatigue-review.mjs'
 import {createCanonicalHashedValue} from '../src/race-engine/simulation/canonicalSerialization'
 import {carryoverDigest} from '../scripts/uranius-multistage-carryover-review.mjs'
 import {DEFAULT_CROSSWIND_REVIEW_POLICY} from '../scripts/uranius-crosswind-separation-review'
 import {DEFAULT_ECHELON_REVIEW_POLICY} from '../src/race-engine/simulation/echelonFormation'
 assert.ok(process.argv.slice(2).includes('--offline-only'))
-assert.ok(process.argv.slice(2).every(x=>x==='--offline-only'||x==='--three-stage-only'||x==='--otl-floor-only'))
+assert.ok(process.argv.slice(2).every(x=>x==='--offline-only'||x==='--three-stage-only'||x==='--otl-floor-only'||x==='--audit-only'))
 const P='synthetic_review_fixture',id=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0'),raceId=id(1),teams=[id(11),id(12)]
 const riders=Array.from({length:25},(_,i)=>({riderId:id(100+i),teamId:teams[i<12?0:1],riderName:`Fictional rider ${i+1}`,teamName:`Fictional team ${i<12?1:2}`,role:i%12?'domestique':'captain',
  attributes:{flat:i===0?35:82,climbing:i===0?98:62,sprint:i===0?34:78,stamina:i===0?55:74,resistance:i===0?58:75,recovery:i===0?76:72,teamwork:i===0?62:78,acceleration:65,timeTrial:68,raceIq:i===0?45:82}}))
 const mkInput=(n:number)=>({raceId,stageId:id(200+n),stageName:`Synthetic combined stage ${n}`,stageFormat:'road_race',distanceKm:2,seed:`bk5-${n}`,settings:{tickSeconds:30,replaySnapshotIntervalSeconds:30,maximumBreakawaySize:8,minimumSpeedKmh:10,maximumSpeedKmh:60},
  teams:teams.map((teamId,i)=>({teamId,teamName:`Fictional team ${i+1}`,captainRiderId:riders[i*12].riderId,riderIds:riders.filter(x=>x.teamId===teamId).map(x=>x.riderId)})),riders,profilePoints:[{kilometre:0,elevationMetres:100},{kilometre:2,elevationMetres:100}],orders:[]})
+Object.assign(riders[1].attributes,{flat:35,climbing:98,sprint:34,stamina:55,resistance:58,recovery:76,teamwork:62,acceleration:40,timeTrial:45,raceIq:45})
 const firstInput=mkInput(1),scope=(r:any,stageId:string)=>({race_id:raceId,stage_id:stageId,rider_id:r.riderId,team_id:r.teamId})
 const prep=(stageId:string)=>riders.map(r=>({...scope(r,stageId),preparation_applied:false,equipment_selected:false,in_stage_energy_cost_multiplier:1,post_stage_fatigue_multiplier:1,equipment_fatigue_reduction_pct:0,post_stage_recovery_bonus_points:0,non_neutral_command_capability_bonus:0,equipment_engine_stage_bonus_pct:0,supply_stage_performance_pct:0,health_incident_risk_multiplier:1,mechanical_incident_risk_multiplier:1,mechanical_time_loss_multiplier:1,equipment_condition_factor:1}))
 const source={provenance:P,completeSyntheticEvidence:true,raceId,stageId:firstInput.stageId,runId:id(301),date:'2026-01-01',stageNumber:1,difficultyCategory:1,
@@ -45,6 +46,7 @@ function descriptor(n:number,priorDate?:string){
   wetnessIntervals:mixedStage?[{id:'bk5-dry-start',fromSecond:0,surface:'dry'},{id:'bk5-wet-rain',fromSecond:30,surface:'wet'},{id:'bk5-saturated',fromSecond:90,surface:'saturated'},{id:'bk5-drying',fromSecond:120,surface:'dry'}]:[{id:`dry-${n}`,fromSecond:0,surface:'dry'}],
   descendingCapabilities:riders.map((r,i)=>({riderId:r.riderId,score:i===0?45:92})),supply:Object.fromEntries(riders.map(r=>[r.riderId,1])),...(bk4||bk3?{crosswindPolicy:{...DEFAULT_CROSSWIND_REVIEW_POLICY,minimumLateralWindKmh:mixedStage?18:40,requiredExposureSeconds:mixedStage?60:300,minimumCapabilityGap:mixedStage?8:5,minimumPaceDeficitKmh:mixedStage?.05:0,splitCooldownSeconds:30,maximumActiveGroups:3},echelon:{roadWidthSegments:mixedStage?[{fromKm:0,toKm:.4,widthMeters:.75},{fromKm:.4,toKm:.9,widthMeters:6},{fromKm:.9,toKm:1.4,widthMeters:10},{fromKm:1.4,toKm:2,widthMeters:3}]:[{fromKm:0,toKm:2,widthMeters:2}],policy:{...DEFAULT_ECHELON_REVIEW_POLICY,rotationDurationSeconds:60}}}:{})}
  const physical={mode:bk3?'043BK3_combined_crosswind_echelon_v1':bk4?'043BK4_combined_incident_equipment_v1':'043BK1_combined_surface_terrain_weather_v1',evidence:base}
+ if(mixedStage)base.crosswindPolicy.requiredExposureSeconds=30
  const setupsCopy=setups.map(x=>structuredClone(x)), requestsCopy=requests.map(x=>structuredClone(x))
  const modifierRows=prep(stageId)
  const recovery=priorDate? riders.map(r=>({riderId:r.riderId,date,travelDelta:0,activityLoad:0,consecutiveHeavyDays:0,activityBonus:0,doctorBonus:0,clubType:'main',residentialCampusActive:false})):[]
@@ -58,6 +60,20 @@ function packet(count:number){
  return {provenance:P,combinedAccounting:true,firstSource:source,initialResources:resources.map(x=>structuredClone(x)),stages}
 }
 const run=(p:any)=>reviewCombinedMultistagePhysicalTour({packet:p,expectedPacketSha256:carryoverDigest(p)})
+function rehashTour(tour:any){
+ for(let i=0;i<tour.stages.length;i++){
+  const stage=tour.stages[i].receipt
+  if(i)stage.priorSha256=carryoverDigest(tour.stages[i-1].receipt)
+  stage.workloadSha256=carryoverDigest(stage.riders.map((r:any)=>r.workload))
+  tour.stages[i].receiptSha256=carryoverDigest(stage)
+ }
+ const last=tour.stages.at(-1).receipt
+ const prior={version:'043AH_tour_stage_receipt_v1',provenance:P,official:false,hostedWriteAllowed:false,accountingAllowed:false,
+  raceId:last.raceId,stageId:last.stageId,stageNumber:last.stageNumber,date:last.date,runHistory:last.runHistory,combinedReceiptSha256:carryoverDigest(last),
+  riders:last.riders.map((r:any)=>({riderId:r.riderId,teamId:r.teamId,status:r.status,persistedFatigue:r.persistedFatigue,availabilityStatus:r.availabilityStatus,
+   selectionBlocked:r.selectionBlocked,withdrawal:r.withdrawal,injuries:r.injuries})),resources:last.resources.map((r:any)=>r.after),gc:last.gc}
+ tour.finalReceiptSha256=carryoverDigest(prior);return tour
+}
 function verifyMinimumFieldRefusal(){
  const belowEngineFloor=packet(3)
  belowEngineFloor.stages[0].input.riders=belowEngineFloor.stages[0].input.riders.slice(0,23)
@@ -78,6 +94,16 @@ assert.ok(mixedSlices.some((s:any)=>Object.values(s.echelonShelterMultiplierByRi
  'variable-width middle stage must apply individually witnessed echelon shelter')
 assert.ok(mixedReceipt.ticks.flatMap((t:any)=>t.groups).some((g:any)=>Object.values(g.crosswindExposureAfterByRider??{}).some((v:any)=>v>0)),
  'mixed middle stage must independently record actual crosswind exposure')
+const mixedCrosswindSplits=mixedReceipt.ticks.flatMap((t:any)=>t.separations??[]).filter((e:any)=>e.trigger==='crosswind')
+assert.ok(mixedCrosswindSplits.some((e:any)=>e.riderIds.includes(riders[1].riderId)),
+ 'mixed BK3 stage must naturally separate the weak rider under measured crosswind exposure and positive constrained pace deficit')
+const splitRider=mixedCrosswindSplits.find((e:any)=>e.riderIds.includes(riders[1].riderId)).riderIds[0]
+const splitSporting=threeOut.stages[1].sportingRows.find((r:any)=>r.riderId===splitRider)
+assert.equal(splitSporting.physicalElapsedSeconds,mixedReceipt.classification.find((r:any)=>r.riderId===splitRider).finishTimeSeconds,
+ 'sporting projection preserves the actual crosswind-separated rider finish time')
+const splitNextReady=threeOut.stages[2].ready.rows.find((r:any)=>r.riderId===splitRider)
+assert.equal(splitNextReady.condition.fatigueBeforeStage,reviewOfficialRaceNight(threeOut.stages[2].recoveryReceipts.find((r:any)=>r.riderId===splitRider)).fatigue,
+ 'next-stage preparation uses the crosswind-affected prior result and dated recovery')
 assert.ok(threeOut.stages[1].recoveryReceipts.length===25)
 assert.ok(threeOut.stages[0].receipt.riders.some((r:any)=>r.persistedFatigue>0))
 const carryRider=threeOut.stages[0].receipt.riders.find((r:any)=>r.riderId===riders[1].riderId),nextReady=threeOut.stages[1].ready.rows.find((r:any)=>r.riderId===riders[1].riderId)
@@ -95,10 +121,24 @@ assert.ok(stageOneOtl.every((riderId:string)=>!threeOut.stages[1].physicalClassi
  !threeOut.stages[2].physicalClassification.some((r:any)=>r.riderId===riderId)),'OTL rider remains permanently excluded without re-entry')
 assert.ok(threeOut.gc.length>0&&threeOut.stages[2].receipt.runHistory.length===3)
 assert.equal(auditCombinedAccountingTour({packet:three,expectedPacketSha256:carryoverDigest(three),receipt:threeOut}),true)
+const actualIncidentReceipt=threeOut.stages[0].physicalReceipt,incidentCard=actualIncidentReceipt.evidence.incident
+const onset=actualIncidentReceipt.incidentEvents.find((e:any)=>e.kind==='incident_onset'),distanceToFinish=actualIncidentReceipt.evidence.stage.distanceKm-onset.kilometre
+const unchangedPhysical=actualIncidentReceipt.classification.find((r:any)=>r.riderId===incidentCard.riderId)
+const projected=(sprintZoneKm:number)=>reviewCombinedSportingProjection({receipt:actualIncidentReceipt,incident:incidentCard,
+ policy:{...three.stages[0].policy,flatFinish:true,sprintZoneKm}}).rows.find((r:any)=>r.riderId===incidentCard.riderId)
+const outsideProtection=projected(Math.max(0,distanceToFinish-.001)),insideProtection=projected(Math.min(5,distanceToFinish+.001)),boundaryProtection=projected(distanceToFinish)
+ if(!outsideProtection||!insideProtection||!boundaryProtection||!unchangedPhysical)throw new Error('incident sporting projection omitted an expected rider')
+assert.equal(outsideProtection.protectionIncidentId,null);assert.equal(outsideProtection.status,'otl')
+assert.equal(insideProtection.protectionIncidentId,incidentCard.incidentId);assert.equal(insideProtection.status,'finished')
+assert.equal(boundaryProtection.protectionIncidentId,incidentCard.incidentId,'the exact sprint-zone boundary is eligible under the accepted inclusive rule')
+ for(const row of [outsideProtection,insideProtection,boundaryProtection])assert.equal(row.physicalElapsedSeconds,unchangedPhysical.finishTimeSeconds,
+ 'sporting time protection never changes physical finish time or rank')
+console.log('PASS actual BK4 sprint-zone incident protection: inside, outside and inclusive boundary preserve physical result and affect OTL')
 console.log(`PASS 1/4 combined physical mode, BK4 incident-to-sporting/fatigue projection, reserve once, equipment wear, supply, permanent OTL and 3-stage GC (${threeMs.toFixed(1)} ms)`)
 if(process.argv.includes('--three-stage-only')){console.log('PASS targeted 25-rider initial / 24-rider continuing mixed three-stage integration');process.exit(0)}
 if(process.argv.includes('--otl-floor-only')){verifyMinimumFieldRefusal();console.log('PASS sub-floor roster fails closed');process.exit(0)}
 
+if(!process.argv.includes('--audit-only')){
 const grand=packet(21),g0=performance.now(),grandOut=run(grand),grandMs=performance.now()-g0
 assert.equal(grandOut.stages.length,21);assert.equal(grandOut.stages[0].physicalReceipt.classification.length,25)
 assert.ok(grandOut.stages.every((s:any,i:number)=>s.receipt.runHistory.length===i+1&&
@@ -125,12 +165,11 @@ const badRecovery=structuredClone(three);badRecovery.stages[1].recovery.pop()
 assert.throws(()=>run(badRecovery),/frozen tour packet|complete daily recovery/)
 verifyMinimumFieldRefusal()
 console.log('PASS 3/4 explicit admission, mode, stage-order and complete recovery rejection')
+}
 
 const forgedLedger=structuredClone(threeOut)
 forgedLedger.stages[0].receipt.riders[0].workload.rawFinishEnergy+=1
-forgedLedger.stages[0].receipt.workloadSha256=carryoverDigest(forgedLedger.stages[0].receipt.riders.map((r:any)=>r.workload))
-forgedLedger.stages[0].receiptSha256=carryoverDigest(forgedLedger.stages[0].receipt)
-assert.throws(()=>auditCombinedAccountingTour({packet:three,expectedPacketSha256:carryoverDigest(three),receipt:forgedLedger}),/persistent fatigue calculation|terminal reserve/,
+assert.throws(()=>auditCombinedAccountingTour({packet:three,expectedPacketSha256:carryoverDigest(three),receipt:rehashTour(forgedLedger)}),/persistent fatigue calculation|terminal reserve|workload inputs/,
  'rehashed mutually consistent ledger hash cannot conceal forged workload')
 const forgedTour=structuredClone(threeOut),fr=forgedTour.stages[0].physicalReceipt
 fr.terminalEnergy[fr.classification[0].riderId]+=.25
@@ -147,4 +186,30 @@ const legacy=structuredClone(three);delete (legacy as any).combinedAccounting
 assert.throws(()=>run(legacy),/frozen tour packet|combined accounting opt-in/)
 assert.throws(()=>reviewMultistagePhysicalTour({packet:three,expectedPacketSha256:carryoverDigest(three)}),/frozen tour packet required/,
  'the legacy tour adapter does not silently admit BK5 evidence')
-console.log('PASS 4/4 receipt-chain tamper and authority escalation refusal; no legacy/default admission')
+const forgedSport=structuredClone(threeOut),sportRow=forgedSport.stages[0].sportingRows.find((r:any)=>r.riderId===riders[0].riderId)
+sportRow.protectionIncidentId=incidentCard.incidentId;sportRow.adjustedTimeBeforeLimit=sportRow.groupedElapsedSeconds
+assert.throws(()=>auditCombinedAccountingTour({packet:three,expectedPacketSha256:carryoverDigest(three),receipt:rehashTour(forgedSport)}),/sporting result|source-group membership/,
+ 'rehashed sporting projection cannot forge sprint protection or time-limit status')
+const forgedRecovery=structuredClone(threeOut);forgedRecovery.stages[1].recoveryReceipts[0].fatigueAfterStage+=.25
+assert.throws(()=>auditCombinedAccountingTour({packet:three,expectedPacketSha256:carryoverDigest(three),receipt:rehashTour(forgedRecovery)}),/recovery receipt differs/,
+ 'forged dated recovery evidence is rejected before readiness replay')
+const forgedStartingStamina=structuredClone(threeOut);forgedStartingStamina.stages[1].ready=structuredClone(forgedStartingStamina.stages[1].ready)
+const startRow=forgedStartingStamina.stages[1].ready.rows.find((r:any)=>r.riderId===riders[1].riderId)
+startRow.condition.startingEnergy=Math.max(0,startRow.condition.startingEnergy-.25)
+assert.throws(()=>auditCombinedAccountingTour({packet:three,expectedPacketSha256:carryoverDigest(three),receipt:rehashTour(forgedStartingStamina)}),/next-stage starting stamina/)
+const forgedSupply=structuredClone(threeOut),supplyLedger=forgedSupply.stages[0].receipt.resources.find((r:any)=>r.before.resourceType==='supply')
+supplyLedger.after.quantity+=1;supplyLedger.effect.quantityAfter+=1;supplyLedger.effect.quantityUsed=supplyLedger.before.quantity-supplyLedger.after.quantity
+forgedSupply.stages[0].resources=forgedSupply.stages[0].receipt.resources
+assert.throws(()=>auditCombinedAccountingTour({packet:three,expectedPacketSha256:carryoverDigest(three),receipt:rehashTour(forgedSupply)}),/resource allocation quantity/,
+ 'rehashed, internally consistent resource arithmetic cannot change the approved allocation')
+const forgedWear=structuredClone(threeOut),wearLedger=forgedWear.stages[2].receipt.resources.find((r:any)=>r.before.resourceType==='equipment'&&r.effect!==null)
+wearLedger.after.condition+=.1;wearLedger.effect.conditionAfter+=.1;wearLedger.effect.conditionUsed=wearLedger.before.condition-wearLedger.after.condition
+forgedWear.stages[2].resources=forgedWear.stages[2].receipt.resources
+assert.throws(()=>auditCombinedAccountingTour({packet:three,expectedPacketSha256:carryoverDigest(three),receipt:rehashTour(forgedWear)}),/resource allocation quantity/,
+ 'rehashed equipment condition and wear totals must match actual finisher mileage')
+const forgedOwner=structuredClone(threeOut),ownerLedger=forgedOwner.stages[2].receipt.resources.find((r:any)=>r.before.resourceType==='equipment')
+ownerLedger.before.teamId=teams[ownerLedger.before.teamId===teams[0]?1:0];ownerLedger.after.teamId=ownerLedger.before.teamId
+forgedOwner.stages[2].resources=forgedOwner.stages[2].receipt.resources
+assert.throws(()=>auditCombinedAccountingTour({packet:three,expectedPacketSha256:carryoverDigest(three),receipt:rehashTour(forgedOwner)}),/inventory opening state|ownership|resource identity/,
+ 'rehashed foreign equipment ownership is rejected against carried inventory and rider assignment')
+console.log('PASS 4/4 independent sporting, recovery/readiness, resource allocation/wear, hash-chain and authority forgery rejection')

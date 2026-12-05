@@ -17,7 +17,7 @@ Progress: 49/60 verified.
 
 043BK.4 combined incident/equipment was owner-verified at 4/4 native groups, bringing the cumulative owner-verified acceptance baseline to 326/326. Its targeted source-review refinement is limited to BK3 chronology audit composition with the BK4 incident lifecycle; evidence is maintained in `database/reconstruction/worker/043BK4_COMBINED_INCIDENT_EQUIPMENT_IMPLEMENTATION_REVIEW.md` and `TEST_REPORT.md`. The refinement does not add a master-plan task or alter formal progress (49/60).
 
-043BK.5 combined sporting and multistage accounting is implemented on isolated branch `review/043bk5-combined-multistage-accounting` from `origin/main` `64295547f2cb6de5af54c6f81bf3fbb5121bb4be`. Local review evidence is in `database/reconstruction/worker/043BK5_COMBINED_MULTISTAGE_ACCOUNTING_IMPLEMENTATION_REVIEW.md`. This is not owner-native acceptance: keep the cumulative owner baseline at 326/326 and formal checklist progress at 49/60. This branch does not advance a master-plan task or milestone gate.
+043BK.5 combined sporting and multistage accounting is implemented on isolated branch `review/043bk5-combined-multistage-accounting` from `origin/main` `64295547f2cb6de5af54c6f81bf3fbb5121bb4be`. The owner verified the original four BK5 native groups and legacy AH/BH compatibility scenarios, bringing the cumulative owner baseline to 330/330. Final targeted review refinements have local evidence in `database/reconstruction/worker/043BK5_COMBINED_MULTISTAGE_ACCOUNTING_IMPLEMENTATION_REVIEW.md` but are not owner-native verified. Formal checklist progress remains 49/60; this branch does not advance a master-plan task or milestone gate.
 
 ## Milestone 1 — Source clone, Codex connection and safety (12 tasks)
 
