@@ -307,7 +307,10 @@ export function auditCombinedSurfaceReceipt(e:CombinedSurfaceEvidence,receipt:Co
    nextEnergy[work.riderId]=independentNextEnergy;nextFatigue[work.riderId]=fatigueExpected.nextRuntimeFatigue
   }
   Object.assign(energy,nextEnergy);Object.assign(fatigue,nextFatigue)
-  position=cursor;raceSecond+=elapsed;finished=tick.finished
+  // Match the movement integrator's canonical elapsedSeconds accumulation
+  // exactly; summing the already validated slice durations can differ by an
+  // ulp and then change the frozen terminal classification timestamp.
+  position=cursor;raceSecond+=tick.movement.elapsedSeconds;finished=tick.finished
   fail(finished===(position===e.stage.distanceKm),'finish flags do not match the physical line')
   fail(finished||tickIndex<receipt.ticks.length-1,'receipt contains empty or extra post-finish ticks')
  }

@@ -33,7 +33,7 @@ const resourceState=(x:any)=>{
  return {resourceType:x.resourceType,resourceId:x.resourceId,teamId:x.teamId,quantity:x.quantity,stageUsesRemaining:x.stageUsesRemaining,maxStageUses:x.maxStageUses,condition:x.condition,lastUsedDate:x.lastUsedDate}
 }
 export function reviewMultistagePhysicalTour({packet,expectedPacketSha256}:any){
- req(packet?.provenance===P&&carryoverDigest(packet)===expectedPacketSha256,'frozen tour packet required')
+ req(packet?.provenance===P&&carryoverDigest(packet)===expectedPacketSha256&&packet?.combinedAccounting===undefined&&!packet?.stages?.some((s:any)=>s?.combinedPhysical!==undefined),'frozen tour packet required')
  const {firstSource,stages,initialResources}=packet
  const integrated=packet.integratedWeather===true
  req(packet.integratedWeather===undefined||integrated,'explicit integrated weather mode required')
@@ -277,4 +277,10 @@ export function reviewMultistagePhysicalTour({packet,expectedPacketSha256}:any){
   prior=receipt
  }
  return {version:'043AH_multistage_physical_tour_v1',...(mixed?{mixedTerrain:true}:{}),schedule,scheduleSha256,packetSha256:expectedPacketSha256,stages:reports,gc,gcSha256:carryoverDigest(gc),finalReceiptSha256:carryoverDigest(prior),...flags()}
+}
+
+import {reviewCombinedAccountingTour} from './uranius-combined-multistage-accounting-review'
+
+export function reviewCombinedMultistagePhysicalTour({packet,expectedPacketSha256}:any):ReturnType<typeof reviewCombinedAccountingTour>{
+ return reviewCombinedAccountingTour({packet,expectedPacketSha256})
 }
