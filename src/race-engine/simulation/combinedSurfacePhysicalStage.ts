@@ -101,14 +101,14 @@ function combineTimelines(e:CombinedSurfaceEvidence,weather:DynamicRaceWeather,r
  })
  return new DynamicRaceWeather(e.openingWeather,e.stage.distanceKm,entries)
 }
-function validateEvidence(e:CombinedSurfaceEvidence){
+function validateEvidence(e:CombinedSurfaceEvidence,minimumRiders=24){
  fail(e&&e.provenance==='synthetic_review_fixture'&&e.mode==='043BK1_combined_surface_terrain_weather_v1','explicit combined synthetic mode is required')
  fail(Object.keys(e).sort().join(',')==='descendingCapabilities,materialSegments,mode,openingWeather,policy,provenance,roadGeometry,stage,supply,weatherIntervals,wetnessIntervals','unknown or missing combined evidence fields')
  fail(eq(e.policy,COMBINED_SURFACE_POLICY),'unsupported combined policy')
  const input=e.stage
- fail(input.stageFormat==='road_race'&&input.orders.length===0&&input.riders.length>=24&&input.riders.length<=200&&input.riders.every(r=>r.equipment===undefined),
-  'combined mode requires a 24..200 rider road stage with no orders or equipment')
- const initial=createInitialState({...input,weather:e.openingWeather})
+  fail(input.stageFormat==='road_race'&&input.orders.length===0&&input.riders.length>=minimumRiders&&input.riders.length<=200&&input.riders.every(r=>r.equipment===undefined),
+   `combined mode requires a ${minimumRiders}..200 rider road stage with no orders or equipment`)
+  const initial=createInitialState({...input,weather:e.openingWeather},{allowSingletonField:minimumRiders===1})
  fail(Object.values(initial.groups).filter(g=>g.active).length===1,'combined 043BK.1 mode accepts one opening group only')
  fail(e.openingWeather.source==='synthetic_review_fixture'&&Array.isArray(e.openingWeather.courseBearingSegments),'synthetic weather and full course bearings are required')
  const weather=new DynamicRaceWeather(e.openingWeather,input.distanceKm,e.weatherIntervals)
@@ -119,6 +119,7 @@ function validateEvidence(e:CombinedSurfaceEvidence){
  fail(input.profilePoints.length>=2&&input.profilePoints[0].kilometre===0&&input.profilePoints.at(-1)!.kilometre===input.distanceKm,'complete terrain profile is required')
  for(let i=1;i<input.profilePoints.length;i++)fail(input.profilePoints[i].kilometre>input.profilePoints[i-1].kilometre,'terrain profile points must be strictly ordered')
  const caps=new Map<string,number>()
+  preparedRidersByCaps.set(caps,new Map(Object.values(initial.riders).map(r=>[r.riderId,r])))
  fail(Array.isArray(e.descendingCapabilities)&&e.descendingCapabilities.length===input.riders.length,'one descending capability per stage rider is required')
  for(const c of e.descendingCapabilities){fail(c&&Object.keys(c).sort().join(',')==='riderId,score'&&typeof c.riderId==='string'&&Number.isFinite(c.score)&&c.score>=0&&c.score<=100&&!caps.has(c.riderId)&&input.riders.some(r=>r.riderId===c.riderId),
   'invalid or duplicate descending capability');caps.set(c.riderId,c.score)}
@@ -133,6 +134,12 @@ function allSpatialBoundaries(e:CombinedSurfaceEvidence,roadWidthSegments?:reado
   ...e.roadGeometry.slice(0,-1).map(s=>s.toKm),...(e.openingWeather.courseBearingSegments??[]).slice(0,-1).map(s=>s.toKm),
   ...(roadWidthSegments??[]).slice(0,-1).map(s=>s.toKm),
  ])].sort((a,b)=>a-b)}
+// Invocation-scoped prepared roster index. The WeakMap key is the freshly
+// validated capability map, so values cannot leak between evidence runs.
+const preparedRidersByCaps=new WeakMap<object,ReadonlyMap<string,RiderState>>()
+function bk2Rider(e:CombinedSurfaceEvidence,caps:ReadonlyMap<string,number>,id:string){
+ return preparedRidersByCaps.get(caps as object)?.get(id)??e.stage.riders.find(r=>r.riderId===id)! as RiderState
+}
 function roadWitness(e:CombinedSurfaceEvidence,caps:ReadonlyMap<string,number>,riderIds:readonly string[],km:number,second:number):RoadWitness{
  const geometry=roadAt(e.roadGeometry,km),wet=wetAt(e.wetnessIntervals,second),gradient=getStageTerrainSample(e.stage,km).gradientPercent
  const profileBoundaryKm=e.stage.profilePoints.find(p=>p.kilometre>km)?.kilometre??e.stage.distanceKm
@@ -345,6 +352,32 @@ export const COMBINED_GROUP_PURSUIT_POLICY=Object.freeze({
  maximumContactsPerTick:1,
  authority:'offline_only_no_sporting_tour_or_hosted_write',
 })
+export const COMBINED_FULL_SCALE_POLICY=Object.freeze({
+ id:'043BK6_full_scale_combined_physics_v1',minimumRiders:1,maximumRiders:200,maximumActiveGroups:8,
+ maximumContactsPerTick:4,contactOrder:'earliest_absolute_second_then_sorted_group_ids',
+ ambiguousConnectedContacts:'fail_closed',fullTickEnergyCap:'one_authoritative_tick_terminal_cap',
+ authority:'offline_only_no_sporting_tour_or_hosted_write',
+})
+export type CombinedFullScaleEvidence=Readonly<{
+ provenance:'synthetic_review_fixture';mode:'043BK6_full_scale_combined_physics_v1';physicalMode:'bk3'|'bk4'
+ topologyPolicy:typeof COMBINED_FULL_SCALE_POLICY
+ stage:StageInput;openingWeather:StageWeatherInput;weatherIntervals:readonly WeatherInterval[]
+ materialSegments:readonly CobbledSegment[];roadGeometry:readonly CombinedRoadGeometry[]
+ wetnessIntervals:readonly CombinedWetnessInterval[];descendingCapabilities:readonly CombinedDescendingCapability[]
+ supply:Readonly<Record<string,number>>;policy:typeof COMBINED_CROSSWIND_ECHELON_POLICY
+ crosswindPolicy:CrosswindReviewPolicy;echelon:Readonly<{roadWidthSegments:readonly RoadWidthSegment[];policy:EchelonReviewPolicy}>
+ equipment?:CombinedIncidentEquipmentEvidence['equipment'];incident?:CombinedIncidentEquipmentEvidence['incident']
+}>
+export type CombinedFullScaleReceipt=Readonly<{
+ evidence:CombinedFullScaleEvidence;evidenceSha256:string;ticks:readonly any[];classification:readonly any[]
+ classificationSha256:string;terminalEnergy:Readonly<Record<string,number>>;echelonTicks:readonly any[];incidentEvents?:readonly any[]
+ equipmentAdjustments?:Readonly<Record<string,number>>;physicalMode:'bk3'|'bk4'
+ hash:string;official:false;hostedWriteAllowed:false;sportingAllowed:false;accountingAllowed:false
+}>
+export type BK2Topology=Readonly<{minimumRiders:number;maximumGroups:number;maximumContactsPerTick:number}>
+const BK2_LEGACY_TOPOLOGY:BK2Topology={minimumRiders:24,maximumGroups:3,maximumContactsPerTick:1}
+const BK6_TOPOLOGY:BK2Topology={minimumRiders:1,maximumGroups:COMBINED_FULL_SCALE_POLICY.maximumActiveGroups,
+ maximumContactsPerTick:COMBINED_FULL_SCALE_POLICY.maximumContactsPerTick}
 export interface CombinedGroupPursuitEvidence extends Omit<CombinedSurfaceEvidence,'mode'|'policy'>{
  readonly mode:'043BK2_combined_group_pursuit_v1'
  readonly policy:typeof COMBINED_GROUP_PURSUIT_POLICY
@@ -410,20 +443,21 @@ const bk2Fail:(ok:unknown,message:string)=>asserts ok=(ok,message)=>{if(!ok)thro
 function bk2AsBK1(e:CombinedGroupPursuitEvidence):CombinedSurfaceEvidence{
  return {...e,mode:'043BK1_combined_surface_terrain_weather_v1',policy:COMBINED_SURFACE_POLICY}
 }
-function validateBK2(e:CombinedGroupPursuitEvidence){
+function validateBK2(e:CombinedGroupPursuitEvidence,topology:BK2Topology=BK2_LEGACY_TOPOLOGY){
  bk2Fail(e&&e.provenance==='synthetic_review_fixture'&&e.mode==='043BK2_combined_group_pursuit_v1','explicit 043BK.2 mode is required')
  bk2Fail(eq(e.policy,COMBINED_GROUP_PURSUIT_POLICY),'unsupported group pursuit policy')
- const base=bk2AsBK1(e),validated=validateEvidence(base)
+  const base=bk2AsBK1(e),validated=validateEvidence(base,topology.minimumRiders)
  bk2Fail(Object.keys(e).sort().join(',')==='descendingCapabilities,materialSegments,mode,openingWeather,policy,provenance,roadGeometry,stage,supply,weatherIntervals,wetnessIntervals',
   'unknown or missing group pursuit evidence fields')
- bk2Fail(validated.initial.groups[Object.keys(validated.initial.groups)[0]].riderIds.length>=24,'at least 24 stage riders are required')
+  bk2Fail(validated.initial.groups[Object.keys(validated.initial.groups)[0]].riderIds.length>=topology.minimumRiders,
+   `at least ${topology.minimumRiders} stage riders are required`)
  return {...validated,base}
 }
 function bk3AsBK2(e:CombinedCrosswindEchelonEvidence):CombinedGroupPursuitEvidence{
  const {crosswindPolicy:_,echelon:__,...base}=e
  return {...base,mode:'043BK2_combined_group_pursuit_v1',policy:COMBINED_GROUP_PURSUIT_POLICY}
 }
-function validateBK3(e:CombinedCrosswindEchelonEvidence){
+function validateBK3(e:CombinedCrosswindEchelonEvidence,topology:BK2Topology=BK2_LEGACY_TOPOLOGY){
  bk2Fail(e&&e.provenance==='synthetic_review_fixture'&&e.mode==='043BK3_combined_crosswind_echelon_v1','explicit 043BK.3 mode is required')
  bk2Fail(Object.keys(e).sort().join(',')==='crosswindPolicy,descendingCapabilities,echelon,materialSegments,mode,openingWeather,policy,provenance,roadGeometry,stage,supply,weatherIntervals,wetnessIntervals',
   'unknown or missing combined crosswind/echelon evidence fields')
@@ -438,22 +472,24 @@ function validateBK3(e:CombinedCrosswindEchelonEvidence){
   Number.isFinite(p.minimumCapabilityGap)&&p.minimumCapabilityGap>=1&&p.minimumCapabilityGap<=30&&
   Number.isFinite(p.minimumPaceDeficitKmh)&&p.minimumPaceDeficitKmh>=0&&p.minimumPaceDeficitKmh<=5&&
   Number.isFinite(p.splitCooldownSeconds)&&p.splitCooldownSeconds>=30&&p.splitCooldownSeconds<=900&&
-  Number.isFinite(p.pursuitWindKmh)&&p.pursuitWindKmh>=0&&p.pursuitWindKmh<p.minimumLateralWindKmh&&p.maximumActiveGroups===3,
-  'crosswind policy must be bounded and obey the BK2 three-group topology')
- const base=validateBK2(bk3AsBK2(e))
+   Number.isFinite(p.pursuitWindKmh)&&p.pursuitWindKmh>=0&&p.pursuitWindKmh<p.minimumLateralWindKmh&&p.maximumActiveGroups===topology.maximumGroups,
+   topology.maximumGroups===BK2_LEGACY_TOPOLOGY.maximumGroups
+    ?'crosswind policy must be bounded and obey the BK2 three-group topology'
+    :'crosswind policy must match its explicitly admitted group topology')
+  const base=validateBK2(bk3AsBK2(e),topology)
  return {...base,context:{roadWidths:e.echelon.roadWidthSegments,echelonPolicy:e.echelon.policy,crosswindPolicy:e.crosswindPolicy}}
 }
 function bk4AsBK3(e:CombinedIncidentEquipmentEvidence):CombinedCrosswindEchelonEvidence{
  const {mode:_,policy:__,equipment:___,incident:____,...base}=e
  return {...base,mode:'043BK3_combined_crosswind_echelon_v1',policy:COMBINED_CROSSWIND_ECHELON_POLICY}
 }
-function validateBK4(e:CombinedIncidentEquipmentEvidence){
+function validateBK4(e:CombinedIncidentEquipmentEvidence,topology:BK2Topology=BK2_LEGACY_TOPOLOGY){
  bk2Fail(e&&e.provenance==='synthetic_review_fixture'&&e.mode==='043BK4_combined_incident_equipment_v1',
   'explicit 043BK.4 mode is required')
  bk2Fail(Object.keys(e).sort().join(',')==='crosswindPolicy,descendingCapabilities,echelon,equipment,incident,materialSegments,mode,openingWeather,policy,provenance,roadGeometry,stage,supply,weatherIntervals,wetnessIntervals',
   'unknown or missing incident/equipment evidence fields')
  bk2Fail(eq(e.policy,COMBINED_INCIDENT_EQUIPMENT_POLICY),'unsupported incident/equipment policy')
- const base=bk4AsBK3(e),validated=validateBK3(base),input=e.stage,card=e.incident
+  const base=bk4AsBK3(e),validated=validateBK3(base,topology),input=e.stage,card=e.incident
  bk2Fail(e.equipment&&Object.keys(e.equipment).sort().join(',')==='provenance,rows,terrainProfile'&&e.equipment.provenance==='synthetic_review_fixture'&&
   ['flat','hilly','mountain','cobbled'].includes(e.equipment.terrainProfile)&&Array.isArray(e.equipment.rows)&&
   e.equipment.rows.length===input.riders.length,'complete frozen equipment setup and performance rows are required')
@@ -499,9 +535,9 @@ function validateBK4(e:CombinedIncidentEquipmentEvidence){
  return {...validated,base,context:{...validated.context,equipmentAdjustments:adjustments},runtime:{card,teams,adjustments,started:false,phase:'pending' as const,events:[] as any[]}}
 }
 function bk2Physics(e:CombinedSurfaceEvidence,caps:ReadonlyMap<string,number>,ids:readonly string[],energies:Readonly<Record<string,number>>,km:number,second:number,weatherFactor:number,adjustments?:Readonly<Record<string,number>>){
- const riders=ids.map(id=>({...e.stage.riders.find(r=>r.riderId===id)! as RiderState,stageStatus:'racing',energy:energies[id]})) as RiderState[]
+ const riders=ids.map(id=>({...bk2Rider(e,caps,id),stageStatus:'racing',energy:energies[id]})) as RiderState[]
  const terrain=terrainAt(e,riders,km,adjustments),material=surfaceAt(e.materialSegments,km),road=roadWitness(e,caps,ids,km,second)
- const factors=ids.map(id=>cobbledSurfaceEffects(material.surface,cobbledSuitabilityScore(attrForCobble(e.stage.riders.find(r=>r.riderId===id) as RiderState)),COBBLED_POLICY))
+ const factors=ids.map(id=>cobbledSurfaceEffects(material.surface,cobbledSuitabilityScore(attrForCobble(bk2Rider(e,caps,id))),COBBLED_POLICY))
  const cobbleSpeed=factors.reduce((a,f)=>a+f.speedFactor,0)/factors.length
  const speed=calculateCombinedSurfaceSpeedKmh({terrainSpeedKmh:terrain.appliedSpeedKmh,cobbledSpeedFactor:cobbleSpeed,
   weatherSpeedFactor:weatherFactor,maximumSpeedKmh:e.stage.settings.maximumSpeedKmh,tractionCapKmh:road.groupSpeedCapKmh})
@@ -517,19 +553,19 @@ slices:ReturnType<typeof integrateDynamicCourseWindTick>['slices'],weather:Dynam
    roadConstraint:physics.road,sourceWeatherSnapshotId:source.id,wetnessIntervalId:wetAt(e.wetnessIntervals,second).id,
    terrainAppliedSpeedKmh:physics.terrain.appliedSpeedKmh,terrainReferenceSpeedKmh:physics.terrain.adjustedBaseSpeedKmh,
    cobbledGroupSpeedFactor:physics.cobbleSpeed,surfaceEnergyMultiplierByRider:Object.fromEntries(ids.map(id=>[id,
-    cobbledSurfaceEffects(material.surface,cobbledSuitabilityScore(attrForCobble(e.stage.riders.find(r=>r.riderId===id) as RiderState)),COBBLED_POLICY).energyMultiplier]))}
+    cobbledSurfaceEffects(material.surface,cobbledSuitabilityScore(attrForCobble(bk2Rider(e,caps,id))),COBBLED_POLICY).energyMultiplier]))}
   if(context){
    const localWeather=weatherAtCourseKm(source.weather,s.fromKm),wind=calculateDirectionalWindEffects(localWeather)
    const built=buildEchelonFormation({groupId,roadWidthMeters:roadWidthAtCourseKm(context.roadWidths,s.fromKm),
     lateralFromRightKmh:wind.lateralFromRightKmh,headwindKmh:wind.headwindKmh,tailwindKmh:wind.tailwindKmh,
     rotationOrdinal:Math.floor(second/context.echelonPolicy.rotationDurationSeconds),policy:context.echelonPolicy,
-    riders:ids.map(id=>({riderId:id,energy:Math.max(0,energies[id]-accumulatedCost[id]),flat:(e.stage.riders.find(r=>r.riderId===id)! as RiderState).attributes.flat,
-     teamwork:(e.stage.riders.find(r=>r.riderId===id)! as RiderState).attributes.teamwork}))})
+    riders:ids.map(id=>({riderId:id,energy:Math.max(0,energies[id]-accumulatedCost[id]),flat:bk2Rider(e,caps,id).attributes.flat,
+     teamwork:bk2Rider(e,caps,id).attributes.teamwork}))})
    const formation=disableShelter?{...built,positions:built.positions.map(p=>({...p,shelterEnergyMultiplier:1}))}:built
    const shelter=Object.fromEntries(formation.positions.map(p=>[p.riderId,p.shelterEnergyMultiplier]))
    enriched.echelonFormation=formation;enriched.echelonShelterMultiplierByRider=shelter
    for(const id of ids){
-    const rider=e.stage.riders.find(r=>r.riderId===id)! as RiderState
+    const rider=bk2Rider(e,caps,id)
      const currentEnergy=Math.max(0,energies[id]-accumulatedCost[id])
      const canonical=calculateRiderEnergyCost({currentEnergy,baseSpeedKmh:physics.terrain.adjustedBaseSpeedKmh,
      gradientPercent:physics.road.gradientPercent,stamina:rider.attributes.stamina,resistance:rider.attributes.resistance,
@@ -542,10 +578,10 @@ slices:ReturnType<typeof integrateDynamicCourseWindTick>['slices'],weather:Dynam
   return enriched
  })
 }
-function bk2Work(e:CombinedSurfaceEvidence,ids:readonly string[],opening:Readonly<Record<string,number>>,slices:readonly BK2Slice[]){
+function bk2Work(e:CombinedSurfaceEvidence,caps:ReadonlyMap<string,number>,ids:readonly string[],opening:Readonly<Record<string,number>>,slices:readonly BK2Slice[]){
  const rows:any[]=[];const after:Record<string,number>={}
  for(const id of ids){
-  const rider=e.stage.riders.find(r=>r.riderId===id)! as RiderState
+   const rider=bk2Rider(e,caps,id)
   if(!slices.length)continue
   if(slices.some(s=>s.echelonShelterMultiplierByRider!==undefined)){
    let uncappedCost=0
@@ -619,7 +655,7 @@ second:number,duration:number,boundaries:readonly number[],context?:BK3Context,e
   movement={slices:parked as any,nextDistanceKm:group.position,elapsedSeconds:duration,finished:false,averageSpeedKmh:0}
  }
  const slices=bk2Enrich(e,caps,roster,opening,movement.slices,weather,context,group.groupId,!!role&&group.riderIds.length===1)
- const work=bk2Work(e,roster,opening,slices)
+ const work=bk2Work(e,caps,roster,opening,slices)
  return {movement:{...movement,slices},work,opening}
 }
 function bk2PositionAt(slices:readonly BK2Slice[],startKm:number,atOffset:number){
@@ -674,8 +710,8 @@ function bk2Truncate(slices:readonly BK2Slice[],seconds:number){
  * one physical contact is admitted per tick. Contact terminates both old
  * paths; merged membership receives a fresh remainder, or starts at the next
  * tick opening when contact is exactly on the world-tick boundary. */
-function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3Context,extension?:BK4Runtime):CombinedGroupPursuitReceipt{
- const {initial,weather,caps,base}=validateBK2(e),combined=combineTimelines(base,weather,context?.echelonPolicy.rotationDurationSeconds),ids=initial.groups[Object.keys(initial.groups)[0]].riderIds.slice().sort(),boundaries=allSpatialBoundaries(base,context?.roadWidths)
+function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3Context,extension?:BK4Runtime,topology:BK2Topology=BK2_LEGACY_TOPOLOGY):CombinedGroupPursuitReceipt{
+ const {initial,weather,caps,base}=validateBK2(e,topology),combined=combineTimelines(base,weather,context?.echelonPolicy.rotationDurationSeconds),ids=initial.groups[Object.keys(initial.groups)[0]].riderIds.slice().sort(),boundaries=allSpatialBoundaries(base,context?.roadWidths)
  let groups:BK2Group[]=[{groupId:'g0',riderIds:ids,position:0,energy:Object.fromEntries(ids.map(id=>[id,initial.riders[id].energy])),
   exposure:Object.fromEntries(ids.map(id=>[id,0])),crosswindExposure:context?Object.fromEntries(ids.map(id=>[id,0])):undefined,targetGroupId:null,finished:false}]
  const crosswindCooldown=new Map<string,number>()
@@ -688,7 +724,9 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
   if(extension?.phase==='pending'&&second===extension.card.onsetSecond){
    const activeNow=groups.filter(g=>!g.finished),source=activeNow.find(g=>g.riderIds.includes(extension.card.riderId)&&
     (!extension.card.helperRiderId||g.riderIds.includes(extension.card.helperRiderId)))
-   bk2Fail(activeNow.length===1&&source&&source.riderIds.length>2,'incident onset must detach from one eligible live source group within the three-group bound')
+    const minimumSourceSize=topology===BK2_LEGACY_TOPOLOGY?3:(extension.card.helperRiderId?3:2)
+    bk2Fail((topology===BK2_LEGACY_TOPOLOGY?activeNow.length===1:activeNow.length<=topology.maximumGroups)&&
+     source&&source.riderIds.length>=minimumSourceSize,'incident onset must detach from an eligible live source group within the admitted group bound')
    const affected=extension.card.riderId,helper=extension.card.helperRiderId,parentId=source!.groupId
    extension.affectedGroupId=`incident:${extension.card.incidentId}:rider`;extension.helperGroupId=helper?`incident:${extension.card.incidentId}:helper`:null
    extension.parentGroupId=parentId;extension.repairUntil=second+extension.card.repairSeconds
@@ -710,7 +748,7 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
    if(helper)groups.push({...source!,groupId:extension.helperGroupId!,riderIds:[helper],energy:{[helper]:source!.energy[helper]},
     exposure:{[helper]:subset('exposure',helper)},crosswindExposure:context?{[helper]:subset('crosswindExposure',helper)}:undefined,
     targetGroupId:null,finished:false})
-   bk2Fail(groups.filter(g=>!g.finished).length<=COMBINED_GROUP_PURSUIT_POLICY.maximumGroups,'incident onset exceeds three active groups')
+    bk2Fail(groups.filter(g=>!g.finished).length<=topology.maximumGroups,'incident onset exceeds the selected active-group bound')
    extension.started=true;extension.phase='repair'
    tickIncidentEvents.push({kind:'incident_onset',incidentId:extension.card.incidentId,raceSecond:second,kilometre:source!.position,
     sourceGroupId:parentId,affectedGroupId:extension.affectedGroupId,helperGroupId:extension.helperGroupId,
@@ -745,13 +783,22 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
     contacts.push({follower,target,at,position})
    }
   }
-  bk2Fail(contacts.length<=1,'multiple simultaneous contacts in one tick are outside the admitted topology')
-  const rows:any[]=[];const next:BK2Group[]=[];const tickElapsed=e.stage.settings.tickSeconds,contact=contacts[0]
+  contacts.sort((a:any,b:any)=>a.at-b.at||a.follower.group.groupId.localeCompare(b.follower.group.groupId)||
+   a.target.group.groupId.localeCompare(b.target.group.groupId))
+   bk2Fail(contacts.length<=topology.maximumContactsPerTick,'contact count exceeds the explicitly admitted per-tick topology')
+  const contactParticipants=new Set<string>()
+  for(const candidate of contacts){
+   const pair=[candidate.follower.group.groupId,candidate.target.group.groupId]
+   bk2Fail(pair.every(id=>!contactParticipants.has(id)),
+    'overlapping connected contacts require a sequentially recomputed trajectory and are refused by this topology')
+   pair.forEach(id=>contactParticipants.add(id))
+  }
+  const rows:any[]=[];const next:BK2Group[]=[];const tickElapsed=e.stage.settings.tickSeconds
   const consumedByContact=new Set<string>(),targetAliases=new Map<string,string>()
-  if(contact){
+  for(const contact of contacts){
    const {follower,target,at,position}=contact
    const fPrefix=bk2Truncate(follower.movement.slices,at),tPrefix=bk2Truncate(target.movement.slices,at)
-   const fWork=bk2Work(base,follower.group.riderIds,follower.group.energy,fPrefix),tWork=bk2Work(base,target.group.riderIds,target.group.energy,tPrefix)
+   const fWork=bk2Work(base,caps,follower.group.riderIds,follower.group.energy,fPrefix),tWork=bk2Work(base,caps,target.group.riderIds,target.group.energy,tPrefix)
    Object.assign(terminalEnergy,fWork.after,tWork.after)
    const joinedIds=[...follower.group.riderIds,...target.group.riderIds].sort(),joinedEnergy={...fWork.after,...tWork.after}
    const mergeId=`merge:${second+at}:${[follower.group.groupId,target.group.groupId].sort().join(':')}`
@@ -829,7 +876,7 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
    const memberScores=g.riderIds.map(id=>({id,score:cobbledSuitabilityScore(attrForCobble(initial.riders[id])),exposure:exposure[id]??0}))
    const avg=memberScores.reduce((n,r)=>n+r.score,0)/memberScores.length
    const activeCount=groups.filter(group=>!group.finished).length
-   const eventEligible=!m.finished&&memberScores.length>1&&activeCount+rows.filter(row=>row.splitAfter).length<COMBINED_GROUP_PURSUIT_POLICY.maximumGroups
+    const eventEligible=!m.finished&&memberScores.length>1&&activeCount+rows.filter(row=>row.splitAfter).length<topology.maximumGroups
    let split:any=null
    if(eventEligible){
     const candidates=memberScores.filter(r=>current!=='asphalt'&&avg-r.score>=COBBLED_POLICY.separationMinimumSkillGap&&r.exposure>=COBBLED_POLICY.separationExposureSeconds)
@@ -902,9 +949,10 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
    while(parent&&targetAliases.has(parent))parent=targetAliases.get(parent)??null
    if(parent)extension.parentGroupId=parent
   }
-  groups=next.sort((a,b)=>a.groupId.localeCompare(b.groupId));bk2Fail(groups.filter(g=>!g.finished).length<=COMBINED_GROUP_PURSUIT_POLICY.maximumGroups,'active group bound exceeded')
+   groups=next.sort((a,b)=>a.groupId.localeCompare(b.groupId));bk2Fail(groups.filter(g=>!g.finished).length<=topology.maximumGroups,'active group bound exceeded')
   const elapsed=Math.max(...rows.map(r=>r.toSecond-second));bk2Fail(elapsed>0,'world tick did not advance')
-  ticks.push({raceSecond:second,elapsedSeconds:elapsed,groups:rows,separations:rows.flatMap(r=>r.splitAfter?[r.splitAfter]:[]),contacts:contact?.event?[contact.event]:[],
+  ticks.push({raceSecond:second,elapsedSeconds:elapsed,groups:rows,separations:rows.flatMap(r=>r.splitAfter?[r.splitAfter]:[]),
+   contacts:contacts.filter((item:any)=>item.event).map((item:any)=>item.event),
    ...(extension?{incidentEvents:tickIncidentEvents}:{})})
   second+=elapsed
  }
@@ -918,8 +966,8 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
 export function runCombinedGroupPursuitPhysicalStage(e:CombinedGroupPursuitEvidence):CombinedGroupPursuitReceipt{
  return runCombinedGroupPursuitCore(e)
 }
-export function runCombinedCrosswindEchelonPhysicalStage(e:CombinedCrosswindEchelonEvidence):CombinedCrosswindEchelonReceipt{
- const {context}=validateBK3(e),baseReceipt=runCombinedGroupPursuitCore(bk3AsBK2(e),context)
+export function runCombinedCrosswindEchelonPhysicalStage(e:CombinedCrosswindEchelonEvidence,topology:BK2Topology=BK2_LEGACY_TOPOLOGY):CombinedCrosswindEchelonReceipt{
+  const {context}=validateBK3(e,topology),baseReceipt=runCombinedGroupPursuitCore(bk3AsBK2(e),context,undefined,topology)
  const ticks=baseReceipt.ticks.map((tick:any)=>tick)
  const rotationHistory=new Map<string,{ordinal:number;members:string;eligible:string;front:string}>()
  const echelonTicks=baseReceipt.ticks.map((tick:any)=>{
@@ -977,8 +1025,8 @@ function bk4EchelonChronology(ticks:readonly any[]){
     riderIds:event.riderIds,exposureByRider:event.crosswindExposureByRider??{},overlapResolution:event.overlapResolution??null}))}
  })
 }
-export function runCombinedIncidentEquipmentPhysicalStage(e:CombinedIncidentEquipmentEvidence):CombinedIncidentEquipmentReceipt{
- const {base,context,runtime}=validateBK4(e),core=runCombinedGroupPursuitCore(bk3AsBK2(base),context,runtime)
+export function runCombinedIncidentEquipmentPhysicalStage(e:CombinedIncidentEquipmentEvidence,topology:BK2Topology=BK2_LEGACY_TOPOLOGY):CombinedIncidentEquipmentReceipt{
+  const {base,context,runtime}=validateBK4(e,topology),core=runCombinedGroupPursuitCore(bk3AsBK2(base),context,runtime,topology)
  const incidentEvents=core.ticks.flatMap((tick:any)=>tick.incidentEvents??[]),echelonTicks=bk4EchelonChronology(core.ticks)
  bk2Fail(incidentEvents.filter((x:any)=>x.kind==='incident_onset').length===1&&incidentEvents.some((x:any)=>x.kind==='repair_complete'),
   'frozen incident did not reach its onset and scheduled repair completion')
@@ -988,8 +1036,47 @@ export function runCombinedIncidentEquipmentPhysicalStage(e:CombinedIncidentEqui
   sportingAllowed:false as const,accountingAllowed:false as const}
  return {...value,evidence:e,hash:createCanonicalHashedValue(value).hash}
 }
-function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:CombinedGroupPursuitReceipt,context?:BK3Context,extension?:BK4Runtime):true{
- const {initial,weather,caps,base}=validateBK2(e);bk2Fail(receipt&&receipt.official===false&&receipt.hostedWriteAllowed===false&&receipt.sportingAllowed===false&&receipt.accountingAllowed===false,'authority flags are invalid')
+function fullScaleAsBK3(e:CombinedFullScaleEvidence):CombinedCrosswindEchelonEvidence{
+ const {mode:_,physicalMode:__,topologyPolicy:___,equipment:____,incident:_____,...base}=e
+ return {...base,mode:'043BK3_combined_crosswind_echelon_v1',policy:COMBINED_CROSSWIND_ECHELON_POLICY}
+}
+function fullScaleAsBK4(e:CombinedFullScaleEvidence):CombinedIncidentEquipmentEvidence{
+ const {mode:_,physicalMode:__,topologyPolicy:___,...base}=e
+ return {...base,mode:'043BK4_combined_incident_equipment_v1',policy:COMBINED_INCIDENT_EQUIPMENT_POLICY,
+  equipment:e.equipment!,incident:e.incident!}
+}
+function validateFullScale(e:CombinedFullScaleEvidence){
+ bk2Fail(e&&e.provenance==='synthetic_review_fixture'&&e.mode===COMBINED_FULL_SCALE_POLICY.id&&
+  eq(e.topologyPolicy,COMBINED_FULL_SCALE_POLICY)&&['bk3','bk4'].includes(e.physicalMode),
+  'explicit frozen 043BK.6 full-scale mode and topology policy are required')
+ if(e.physicalMode==='bk3')bk2Fail(e.equipment===undefined&&e.incident===undefined,
+  'BK3 full-scale mode cannot carry incident or equipment evidence')
+ if(e.physicalMode==='bk4')bk2Fail(e.equipment!==undefined&&e.incident!==undefined,
+  'BK4 full-scale mode requires complete equipment and incident evidence')
+ if(e.physicalMode==='bk3')validateBK3(fullScaleAsBK3(e),BK6_TOPOLOGY)
+ else validateBK4(fullScaleAsBK4(e),BK6_TOPOLOGY)
+ return e.physicalMode==='bk3'?{base:fullScaleAsBK3(e),runtime:undefined as BK4Runtime|undefined}:
+  (()=>{const v=validateBK4(fullScaleAsBK4(e),BK6_TOPOLOGY);return {base:v.base,runtime:v.runtime}})()
+}
+/** Full-scale mode is explicit and opt-in. The same canonical BK3/BK4 movement,
+ * workload and audit primitives are used with bounded eight-group topology. */
+export function runCombinedFullScalePhysicalStage(e:CombinedFullScaleEvidence):CombinedFullScaleReceipt{
+ const validated=validateFullScale(e),base=validated.base
+ let core:CombinedGroupPursuitReceipt
+ if(validated.runtime){const {context,runtime}=validateBK4(fullScaleAsBK4(e),BK6_TOPOLOGY)
+  core=runCombinedGroupPursuitCore(bk3AsBK2(base),context,runtime,BK6_TOPOLOGY)
+ }else{const {context}=validateBK3(base,BK6_TOPOLOGY);core=runCombinedGroupPursuitCore(bk3AsBK2(base),context,undefined,BK6_TOPOLOGY)}
+ const incidentEvents=core.ticks.flatMap((tick:any)=>tick.incidentEvents??[])
+ const echelonTicks=bk4EchelonChronology(core.ticks)
+ const equipmentAdjustments=validated.runtime?.adjustments
+ const value={evidenceSha256:createCanonicalHashedValue(e).hash,physicalMode:e.physicalMode,ticks:core.ticks,
+  classification:core.classification,classificationSha256:core.classificationSha256,terminalEnergy:core.terminalEnergy,
+  echelonTicks,...(validated.runtime?{incidentEvents,equipmentAdjustments}:{}),official:false as const,
+  hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const}
+ return {...value,evidence:e,hash:createCanonicalHashedValue(value).hash}
+}
+function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:CombinedGroupPursuitReceipt,context?:BK3Context,extension?:BK4Runtime,topology:BK2Topology=BK2_LEGACY_TOPOLOGY):true{
+ const {initial,weather,caps,base}=validateBK2(e,topology);bk2Fail(receipt&&receipt.official===false&&receipt.hostedWriteAllowed===false&&receipt.sportingAllowed===false&&receipt.accountingAllowed===false,'authority flags are invalid')
  bk2Fail(eq(receipt.evidence,e)&&receipt.evidenceSha256===createCanonicalHashedValue(e).hash,'receipt is not bound to exact frozen evidence')
  bk2Fail(Array.isArray(receipt.ticks)&&receipt.ticks.length>0,'empty or malformed race receipt')
  const digest={evidenceSha256:receipt.evidenceSha256,ticks:receipt.ticks,classification:receipt.classification,classificationSha256:receipt.classificationSha256,
@@ -1009,9 +1096,11 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
   if(auditExtension?.phase==='pending'&&tick.raceSecond===auditExtension.card.onsetSecond){
    const card=auditExtension.card,parents=[...activeState.entries()].filter(([,state])=>state.riderIds.includes(card.riderId)&&
     (!card.helperRiderId||state.riderIds.includes(card.helperRiderId)))
-   bk2Fail(activeState.size===1&&parents.length===1,'incident source does not independently resolve to one active physical group')
+    bk2Fail((topology===BK2_LEGACY_TOPOLOGY?activeState.size===1:activeState.size<=topology.maximumGroups)&&parents.length===1,
+     'incident source does not independently resolve to one active physical group')
    const [parentId,parent]=parents[0],helper=card.helperRiderId,affectedGroupId=`incident:${card.incidentId}:rider`,helperGroupId=helper?`incident:${card.incidentId}:helper`:null
-   bk2Fail(!usedGroupIds.has(affectedGroupId)&&(!helperGroupId||!usedGroupIds.has(helperGroupId))&&parent.riderIds.length>2,
+    const minimumSourceSize=topology===BK2_LEGACY_TOPOLOGY?3:(helper?3:2)
+    bk2Fail(!usedGroupIds.has(affectedGroupId)&&(!helperGroupId||!usedGroupIds.has(helperGroupId))&&parent.riderIds.length>=minimumSourceSize,
     'incident group identities collide or would empty the parent')
    const parentEnergy={...parent.energy},energyBefore=parentEnergy[card.riderId],energyAfter=Math.max(0,energyBefore-card.energyLossPoints)
    parent.riderIds=parent.riderIds.filter(id=>id!==card.riderId&&id!==helper)
@@ -1037,13 +1126,13 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
    bk2Fail(eq(tick.incidentEvents?.filter((x:any)=>x.kind==='repair_complete'),[expected]),'independent audit found early, late or omitted repair release')
   }
   if(auditExtension?.phase==='pickup'&&finishTimes[auditExtension.parentGroupId!])auditExtension.helperReleased=true
-  bk2Fail(Array.isArray(tick.contacts)&&Array.isArray(tick.separations)&&tick.contacts.length<=COMBINED_GROUP_PURSUIT_POLICY.maximumContactsPerTick,
+   bk2Fail(Array.isArray(tick.contacts)&&Array.isArray(tick.separations)&&tick.contacts.length<=topology.maximumContactsPerTick,
    'contact or separation event list is malformed or exceeds the supported per-tick topology')
   const intervals=new Map<string,Array<[number,number]>>(),rowByGroup=new Map<string,any>()
   for(const row of tick.groups){bk2Fail(!rowByGroup.has(row.groupId),'a group was processed more than once in one world tick');rowByGroup.set(row.groupId,row)}
   const openingRows=tick.groups.filter((row:any)=>close(row.fromSecond,tick.raceSecond))
   const inTickMergedIds=new Set(tick.contacts.map((event:any)=>event.mergedGroupId))
-  bk2Fail(openingRows.length===activeState.size&&activeState.size<=COMBINED_GROUP_PURSUIT_POLICY.maximumGroups,
+   bk2Fail(openingRows.length===activeState.size&&activeState.size<=topology.maximumGroups,
    'world tick does not process every active opening group exactly once within the supported group limit')
   for(const [groupId,state] of activeState){
    const row=rowByGroup.get(groupId)
@@ -1311,7 +1400,7 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
   const nextMembers=[...nextState.values()].flatMap(state=>state.riderIds)
   bk2Fail(new Set(nextMembers).size===nextMembers.length&&new Set([...nextMembers,...Object.keys(finishTimes)]).size===allRiders.size&&
    new Set([...nextMembers,...Object.keys(finishTimes)]).size===nextMembers.length+Object.keys(finishTimes).length&&
-   nextState.size<=COMBINED_GROUP_PURSUIT_POLICY.maximumGroups,'post-event active topology does not conserve each unfinished rider exactly once within the supported group limit')
+    nextState.size<=topology.maximumGroups,'post-event active topology does not conserve each unfinished rider exactly once within the supported group limit')
   const observedTickEnd=Math.max(...tick.groups.map((row:any)=>row.toSecond))
   bk2Fail(close(tick.elapsedSeconds,observedTickEnd-tick.raceSecond),'world tick duration does not match the latest actual movement boundary')
   if(nextState.size>0)bk2Fail(close(tick.elapsedSeconds,e.stage.settings.tickSeconds),
@@ -1324,7 +1413,7 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
    }
   }
   activeState=nextState
-  bk2Fail(tick.contacts.length<=COMBINED_GROUP_PURSUIT_POLICY.maximumContactsPerTick,'multiple merged topologies in one tick are unsupported')
+  bk2Fail(tick.contacts.length<=topology.maximumContactsPerTick,'contact chronology exceeds the supported per-tick topology')
   for(const id of tick.separations.flatMap((s:any)=>s.riderIds))bk2Fail(allRiders.has(id),'split contains unknown rider')
   priorSecond+=tick.elapsedSeconds
  }
@@ -1344,12 +1433,12 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
  bk2Fail(classificationMatches&&classificationHashMatches&&terminalMatches,
   `final classification or terminal reserve does not follow audited rider paths (rows=${classificationMatches}; hash=${classificationHashMatches}; terminal=${terminalMatches}; mismatch=${classificationMismatch}; actual=${JSON.stringify(receipt.classification[classificationMismatch])}; expected=${JSON.stringify(auditedClassification[classificationMismatch])})`)
  const replay=runCombinedGroupPursuitCore(e,context,extension?{...extension,started:false,phase:'pending',affectedGroupId:undefined,
-  helperGroupId:undefined,parentGroupId:undefined,repairUntil:undefined,helperReleased:false,events:[]}:undefined)
+   helperGroupId:undefined,parentGroupId:undefined,repairUntil:undefined,helperReleased:false,events:[]}:undefined,topology)
  bk2Fail(eq(receipt,replay),'independent topology, movement, contact, workload or classification replay differs')
  return true
 }
-function auditCombinedCrosswindChronology(e:CombinedCrosswindEchelonEvidence,r:CombinedCrosswindEchelonReceipt,context:BK3Context,extension?:BK4Runtime){
- const {initial,weather,caps,base}=validateBK2(bk3AsBK2(e)),ids=initial.groups[Object.keys(initial.groups)[0]].riderIds.slice().sort()
+function auditCombinedCrosswindChronology(e:CombinedCrosswindEchelonEvidence,r:CombinedCrosswindEchelonReceipt,context:BK3Context,extension?:BK4Runtime,topology:BK2Topology=BK2_LEGACY_TOPOLOGY){
+ const {initial,weather,caps,base}=validateBK2(bk3AsBK2(e),topology),ids=initial.groups[Object.keys(initial.groups)[0]].riderIds.slice().sort()
  type State={riderIds:string[];position:number;energy:Record<string,number>;targetGroupId:string|null;
   crosswindExposure:Record<string,number>;cobbleExposure:Record<string,number>}
  let states=new Map<string,State>([['g0',{riderIds:ids,position:0,energy:Object.fromEntries(ids.map(id=>[id,initial.riders[id].energy])),
@@ -1379,7 +1468,8 @@ function auditCombinedCrosswindChronology(e:CombinedCrosswindEchelonEvidence,r:C
   if(extension?.phase==='pending'&&tick.raceSecond===extension.card.onsetSecond){
    bk2Fail(states.size===1,'incident onset must split the independently reconstructed common-start group')
    const [sourceId,source]=[...states.entries()][0],card=extension.card,helper=card.helperRiderId
-   bk2Fail(source.riderIds.includes(card.riderId)&&(!helper||source.riderIds.includes(helper))&&source.riderIds.length>2,
+   const minimumSourceSize=topology===BK2_LEGACY_TOPOLOGY?3:(helper?3:2)
+   bk2Fail(source.riderIds.includes(card.riderId)&&(!helper||source.riderIds.includes(helper))&&source.riderIds.length>=minimumSourceSize,
     'incident source or helper is absent from the independently reconstructed active group')
    const affectedGroupId=`incident:${card.incidentId}:rider`,helperGroupId=helper?`incident:${card.incidentId}:helper`:null
    const energyBefore=source.energy[card.riderId],energyAfter=Math.max(0,energyBefore-card.energyLossPoints)
@@ -1411,7 +1501,7 @@ function auditCombinedCrosswindChronology(e:CombinedCrosswindEchelonEvidence,r:C
     kilometre:affected.position,affectedGroupId:extension.affectedGroupId,helperGroupId:extension.helperGroupId??null,
     targetGroupId:affected.targetGroupId})
   }
-  bk2Fail(states.size<=3,'crosswind audit state exceeds the three-group bound')
+   bk2Fail(states.size<=topology.maximumGroups,'crosswind audit state exceeds the admitted group bound')
   bk2Fail(same(tick.separations,tick.groups.flatMap((row:any)=>row.splitAfter?[row.splitAfter]:[])),
    'independent crosswind chronology detected an omitted or duplicated split event')
   const openingRows=tick.groups.filter((row:any)=>close(row.fromSecond,tick.raceSecond))
@@ -1494,7 +1584,7 @@ function auditCombinedCrosswindChronology(e:CombinedCrosswindEchelonEvidence,r:C
     const droppedSpeed=bk2Physics(base,caps,weak,energy,atKm,atSecond,weatherFactor,context?.equipmentAdjustments).speed
     decisionCanSplit=frontSpeed>droppedSpeed+1e-10
    }
-   const capAllows=states.size+acceptedSplits<3
+    const capAllows=states.size+acceptedSplits<topology.maximumGroups
    const expected=capAllows&&decisionCanSplit?trigger:null
    bk2Fail((event?.trigger??null)===expected,
     expected?'independent eligible crosswind/cobble split event was omitted':event?'split event was emitted without independently eligible exposure, cooldown, precedence or topology':'')
@@ -1599,8 +1689,8 @@ function bk4ReceiptAsBK3(e:CombinedCrosswindEchelonEvidence,r:CombinedIncidentEq
   official:false as const,hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const}
  return {...baseValue,evidence,hash:createCanonicalHashedValue(baseValue).hash}
 }
-export function auditCombinedCrosswindEchelonReceipt(e:CombinedCrosswindEchelonEvidence,r:CombinedCrosswindEchelonReceipt):true{
- const {context}=validateBK3(e)
+export function auditCombinedCrosswindEchelonReceipt(e:CombinedCrosswindEchelonEvidence,r:CombinedCrosswindEchelonReceipt,topology:BK2Topology=BK2_LEGACY_TOPOLOGY):true{
+  const {context}=validateBK3(e,topology)
  bk2Fail(r&&r.official===false&&r.hostedWriteAllowed===false&&r.sportingAllowed===false&&r.accountingAllowed===false,
   '043BK.3 remains non-authoritative and offline-only')
  bk2Fail(eq(r.evidence,e)&&r.evidenceSha256===createCanonicalHashedValue(e).hash&&Array.isArray(r.echelonTicks)&&r.echelonTicks.length===r.ticks.length,
@@ -1609,8 +1699,8 @@ export function auditCombinedCrosswindEchelonReceipt(e:CombinedCrosswindEchelonE
   terminalEnergy:r.terminalEnergy,echelonTicks:r.echelonTicks,official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
  bk2Fail(r.hash===createCanonicalHashedValue(wrapperValue).hash,'043BK.3 canonical receipt digest mismatch')
  const baseReceipt=bk3ReceiptAsBK2(e,r)
- auditCombinedCrosswindChronology(e,r,context)
- auditCombinedGroupPursuitCore(baseReceipt.evidence,baseReceipt,context)
+  auditCombinedCrosswindChronology(e,r,context,undefined,topology)
+  auditCombinedGroupPursuitCore(baseReceipt.evidence,baseReceipt,context,undefined,topology)
  const rotationHistory=new Map<string,{ordinal:number;members:string;eligible:string}>()
  for(let i=0;i<r.ticks.length;i++){
   const tick=r.ticks[i],audit=r.echelonTicks[i]
@@ -1638,15 +1728,15 @@ export function auditCombinedCrosswindEchelonReceipt(e:CombinedCrosswindEchelonE
     atKm:event.kilometre,riderIds:event.riderIds,exposureByRider:event.crosswindExposureByRider??{},overlapResolution:event.overlapResolution??null}))),
    'independent echelon formation/timeline audit differs from chronological physical slices')
  }
- const replay=runCombinedCrosswindEchelonPhysicalStage(e)
+  const replay=runCombinedCrosswindEchelonPhysicalStage(e,topology)
  bk2Fail(eq(r,replay),'independent BK3 replay differs from the frozen physical simulation')
  return true
 }
 export function verifyCombinedCrosswindEchelonReplay(e:CombinedCrosswindEchelonEvidence,r:CombinedCrosswindEchelonReceipt){
  try{auditCombinedCrosswindEchelonReceipt(e,r);return eq(r,runCombinedCrosswindEchelonPhysicalStage(e))}catch{return false}
 }
-export function auditCombinedIncidentEquipmentReceipt(e:CombinedIncidentEquipmentEvidence,r:CombinedIncidentEquipmentReceipt):true{
- const {base,context,runtime,caps,weather}=validateBK4(e),ids=e.stage.riders.map(x=>x.riderId).sort()
+export function auditCombinedIncidentEquipmentReceipt(e:CombinedIncidentEquipmentEvidence,r:CombinedIncidentEquipmentReceipt,topology:BK2Topology=BK2_LEGACY_TOPOLOGY):true{
+  const {base,context,runtime,caps,weather}=validateBK4(e,topology),ids=e.stage.riders.map(x=>x.riderId).sort()
  bk2Fail(r&&r.official===false&&r.hostedWriteAllowed===false&&r.sportingAllowed===false&&r.accountingAllowed===false,
   '043BK.4 remains offline and non-authoritative')
  bk2Fail(eq(r.evidence,e)&&r.evidenceSha256===createCanonicalHashedValue(e).hash&&
@@ -1660,10 +1750,10 @@ export function auditCombinedIncidentEquipmentReceipt(e:CombinedIncidentEquipmen
   official:false as const,hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const}
  const baseReceipt:CombinedGroupPursuitReceipt={...baseValue,evidence:baseEvidence,hash:createCanonicalHashedValue(baseValue).hash}
  const crosswindReceipt=bk4ReceiptAsBK3(base,r)
- auditCombinedCrosswindChronology(base,crosswindReceipt,context,{...runtime,started:false,phase:'pending',affectedGroupId:undefined,
-  helperGroupId:undefined,parentGroupId:undefined,repairUntil:undefined,helperReleased:false,events:[]})
- auditCombinedGroupPursuitCore(baseEvidence,baseReceipt,context,{...runtime,started:false,phase:'pending',affectedGroupId:undefined,
-  helperGroupId:undefined,parentGroupId:undefined,repairUntil:undefined,helperReleased:false,events:[]})
+  auditCombinedCrosswindChronology(base,crosswindReceipt,context,{...runtime,started:false,phase:'pending',affectedGroupId:undefined,
+   helperGroupId:undefined,parentGroupId:undefined,repairUntil:undefined,helperReleased:false,events:[]},topology)
+  auditCombinedGroupPursuitCore(baseEvidence,baseReceipt,context,{...runtime,started:false,phase:'pending',affectedGroupId:undefined,
+   helperGroupId:undefined,parentGroupId:undefined,repairUntil:undefined,helperReleased:false,events:[]},topology)
  bk2Fail(Array.isArray(r.ticks)&&r.ticks.length>0&&Array.isArray(r.incidentEvents)&&Array.isArray(r.echelonTicks)&&
   r.echelonTicks.length===r.ticks.length,'incomplete incident, race or formation chronology')
  const emitted=r.ticks.flatMap((tick:any)=>tick.incidentEvents??[])
@@ -1744,7 +1834,7 @@ export function auditCombinedIncidentEquipmentReceipt(e:CombinedIncidentEquipmen
  }
  const expectedEchelon=bk4EchelonChronology(r.ticks)
  bk2Fail(eq(r.echelonTicks,expectedEchelon),'echelon chronology does not bind to recorded physical movement')
- const replay=runCombinedGroupPursuitCore(bk3AsBK2(base),context,{...runtime,started:false,phase:'pending',events:[]})
+  const replay=runCombinedGroupPursuitCore(bk3AsBK2(base),context,{...runtime,started:false,phase:'pending',events:[]},topology)
  const incidentEvents=replay.ticks.flatMap((tick:any)=>tick.incidentEvents??[])
  const value={evidenceSha256:createCanonicalHashedValue(e).hash,ticks:replay.ticks,classification:replay.classification,
   classificationSha256:replay.classificationSha256,terminalEnergy:replay.terminalEnergy,echelonTicks:bk4EchelonChronology(replay.ticks),
@@ -1755,7 +1845,39 @@ export function auditCombinedIncidentEquipmentReceipt(e:CombinedIncidentEquipmen
  return true
 }
 export function verifyCombinedIncidentEquipmentReplay(e:CombinedIncidentEquipmentEvidence,r:CombinedIncidentEquipmentReceipt){
- try{auditCombinedIncidentEquipmentReceipt(e,r);return eq(r,runCombinedIncidentEquipmentPhysicalStage(e))}catch{return false}
+  try{auditCombinedIncidentEquipmentReceipt(e,r);return eq(r,runCombinedIncidentEquipmentPhysicalStage(e))}catch{return false}
+}
+export function auditCombinedFullScaleReceipt(e:CombinedFullScaleEvidence,r:CombinedFullScaleReceipt):true{
+ const validated=validateFullScale(e)
+ bk2Fail(r&&r.official===false&&r.hostedWriteAllowed===false&&r.sportingAllowed===false&&r.accountingAllowed===false&&
+  r.physicalMode===e.physicalMode&&eq(r.evidence,e)&&r.evidenceSha256===createCanonicalHashedValue(e).hash,
+  'BK6 receipt is not bound to exact offline evidence and authority flags')
+ const digest={evidenceSha256:r.evidenceSha256,physicalMode:r.physicalMode,ticks:r.ticks,classification:r.classification,
+  classificationSha256:r.classificationSha256,terminalEnergy:r.terminalEnergy,echelonTicks:r.echelonTicks,
+  ...(e.physicalMode==='bk4'?{incidentEvents:r.incidentEvents,equipmentAdjustments:r.equipmentAdjustments}:{}),
+  official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
+ bk2Fail(r.hash===createCanonicalHashedValue(digest).hash&&Array.isArray(r.ticks)&&r.ticks.length>0&&
+  Array.isArray(r.echelonTicks)&&r.echelonTicks.length===r.ticks.length,'BK6 canonical receipt digest or chronology is invalid')
+ const base=validated.base
+ if(e.physicalMode==='bk3'){
+  const v={evidenceSha256:createCanonicalHashedValue(base).hash,ticks:r.ticks,classification:r.classification,
+   classificationSha256:r.classificationSha256,terminalEnergy:r.terminalEnergy,echelonTicks:r.echelonTicks,
+   official:false as const,hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const}
+  const receipt={...v,evidence:base,hash:createCanonicalHashedValue(v).hash} as CombinedCrosswindEchelonReceipt
+  auditCombinedCrosswindEchelonReceipt(base,receipt,BK6_TOPOLOGY)
+ }else{
+  const full=fullScaleAsBK4(e),v={evidenceSha256:createCanonicalHashedValue(full).hash,ticks:r.ticks,
+   classification:r.classification,classificationSha256:r.classificationSha256,terminalEnergy:r.terminalEnergy,
+   echelonTicks:r.echelonTicks,incidentEvents:r.incidentEvents!,equipmentAdjustments:r.equipmentAdjustments!,
+   official:false as const,hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const}
+  const receipt={...v,evidence:full,hash:createCanonicalHashedValue(v).hash} as CombinedIncidentEquipmentReceipt
+  auditCombinedIncidentEquipmentReceipt(full,receipt,BK6_TOPOLOGY)
+ }
+ bk2Fail(eq(r,runCombinedFullScalePhysicalStage(e)),'independent deterministic BK6 replay differs')
+ return true
+}
+export function verifyCombinedFullScaleReplay(e:CombinedFullScaleEvidence,r:CombinedFullScaleReceipt){
+ try{auditCombinedFullScaleReceipt(e,r);return eq(r,runCombinedFullScalePhysicalStage(e))}catch{return false}
 }
 export function verifyCombinedGroupPursuitReplay(e:CombinedGroupPursuitEvidence,receipt:CombinedGroupPursuitReceipt){
  try{auditCombinedGroupPursuitReceipt(e,receipt);return eq(receipt,runCombinedGroupPursuitPhysicalStage(e))}catch{return false}

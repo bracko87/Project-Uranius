@@ -114,3 +114,7 @@ Gate: PASSED
 
 Gate: NOT PASSED
 
+## 043BK.6 package review status (not a master-plan task)
+
+BK6 work is in progress on isolated branch `review/043bk6-full-scale-physics-stress` from origin/main `da62e83cbe349b6d0416ff096958e08d2c38750f`. The explicit BK6 adapter and short-field acceptance controls are local review work only. Full-size stages/tour, eight-group and multiple-contact acceptance, final BK4/BK5 regressions, full regression matrix and normalized TypeScript comparison remain outstanding. Do not advance the owner-verified 330/330 baseline, the fixed U1.01–U5.12 checklist, 49/60 progress or any milestone gate. See `TEST_REPORT.md` and `database/reconstruction/worker/043BK6_FULL_SCALE_PHYSICS_STRESS_IMPLEMENTATION_REVIEW.md`.
+

@@ -1,0 +1,65 @@
+# 043BK.6 full-scale physics stress — implementation review
+
+Status: **incomplete; not accepted for merge**
+Branch: `review/043bk6-full-scale-physics-stress`
+Base: `da62e83cbe349b6d0416ff096958e08d2c38750f` (`origin/main`)
+Owner baseline: 330/330; formal checklist: 49/60 (unchanged)
+
+## Implemented locally
+
+- Added opt-in `043BK6_full_scale_combined_physics_v1` evidence/receipt contracts and BK3/BK4 adapters. BK1–BK5 callers retain their default topology settings and receipt schema.
+- Added BK6 admission floor 1, upper limit 200, active group cap 8 and maximum four pairwise-disjoint contacts per tick. Contact candidates use earliest elapsed contact then sorted group identifiers. Groups participating in overlapping contacts are refused because their post-contact trajectories have not been independently recomputed as a connected sequence.
+- Reused BK3/BK4 movement and audit paths; BK6 does not create another movement engine. The existing independent chronology and final replay are called with the selected topology.
+- Added an opt-in singleton validation argument to `createInitialState` / `validateSimulationState`; all existing callers default to the prior minimum two riders and teams.
+- Added a per-validation `WeakMap` roster index keyed by the newly constructed capability map to reduce repeated rider searches in shared physical movement and workload helpers. No benchmark or immutable receipt cache is introduced.
+- Added an offline BK6 acceptance script with a singleton fixture, negative mode/policy checks, and short flat roster fixtures.
+
+## Mode matrix currently wired
+
+| Mode | Riders | Active groups | Contacts/tick | Incident/equipment | Sporting or accounting authority |
+|---|---:|---:|---:|---|---|
+| BK1–BK5 default | 24–200 where existing adapters require | 3 | 1 | Existing BK4 path only | Refused |
+| BK6 BK3 | 1–200 | 8 | Up to 4 pairwise-disjoint | No | Refused |
+| BK6 BK4 | 1–200 | 8 | Up to 4 pairwise-disjoint | Existing frozen BK4 card/setup | Refused |
+
+Connected multi-contact sequences, contacts sharing a participant, simultaneous connected components, eight-group natural stress, and BK5 tour/accounting use of BK6 are not accepted by evidence. Overlapping contacts fail closed. No smaller-field multistage adapter is implemented.
+
+## Verification actually performed
+
+- BK6 quick acceptance after changes: **2/4 implemented groups passed**. One-rider singleton race and audit passed. Short 1 km synthetic flat races and audits passed for 2, 8, 23 and 24 riders; the 201-rider rejection assertion passed.
+- BK3 acceptance after roster indexing: **4/4 PASS**. Natural contact remained at 1100.704 seconds / 12.331708 km. This was one run, not a controlled benchmark.
+- BK4 acceptance: **3/4 groups passed**. The final adversarial group was cancelled after several minutes of CPU work. Do not report the BK4 suite as passing.
+- App build: `npm.cmd run build`, exit 0. Translation check passed (8 languages, 2 strict namespaces, 8 Premium files); stale Browserslist data warning only.
+- Whitespace: `git -c core.whitespace=cr-at-eol diff --check` passed before the final policy/negative-test edits; rerun before commit.
+- Targeted TypeScript 5.9.3 check returned inherited diagnostics from imported modules. Two new BK6 receipt typing errors were fixed; the subsequent diagnostic filter returned no BK6-file matches but command status remained 1 due inherited failures. Full-project typecheck was interrupted above 2.5 GiB RSS without a result. Exact-base/review normalized TypeScript comparison is unrun.
+- Existing 37-suite matrix, BK5, legacy AH/BH and final BK4 adversarial group were not fully rerun.
+
+## Stress/performance coverage not completed
+
+After roster-index changes, 1 km/100- and 150-rider flat races completed with audits; simulation-only times were 5,123.2 ms and 15,076.9 ms. A 200-rider short-route run/audit did not complete within several minutes and was cancelled; the exact phase of failure was not independently determined. These are short-distance, uncontrolled observations; they do not establish full-scale performance or an optimization.
+
+No 100 km/100-rider, 150–200 km/150-rider, 200–250 km/200-rider, or 21-stage >=3,000 km tour was simulated. No actual 8-group topology, multi-contact race, smaller-than-24 OTL tour, persistent fatigue/recovery/equipment/resource/GC continuity, full independent tour ledger audit, receipt byte count, controlled three-run baseline, process peak RSS or GC sample was obtained. Those are acceptance blockers.
+
+## Reproduction (Windows CMD)
+
+From the BK6 worktree:
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+if not exist .bk6-test-build mkdir .bk6-test-build
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6.mjs
+node .bk6-test-build\bk6.mjs --offline-only
+```
+
+The longer optional `node .bk6-test-build\bk6.mjs --offline-only --full-scale-admission` adds 100/150/200-rider short 1 km cases; it is not the required full-distance matrix and did not complete through 200 riders. Existing regression commands:
+
+```cmd
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3.mjs
+node .bk6-test-build\bk3.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4.mjs
+node .bk6-test-build\bk4.mjs --offline-only
+npm.cmd run build
+git -c core.whitespace=cr-at-eol diff --check
+```
+
+These commands must be rerun after final edits; the recorded BK4 invocation did not complete all groups. No remote, production, hosted database, deployment, merge or official activation was used.
