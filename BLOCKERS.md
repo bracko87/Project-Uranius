@@ -204,4 +204,12 @@ BK5 work is local and is not an owner-accepted or official engine release. Suppo
 
 ## 043BK.6 full-scale acceptance blockers (2026-12-06)
 
+### BK6-A investigation update (2026-12-06)
+
+The BK4 base/review suites now pass 4/4. The earlier halt was caused by the suite's long CPU-bound runtime. A receipt hash optimization reduced the profiled suite from 311.85 s to 92.09 s with exact FNV-1a output compatibility; see `TEST_REPORT.md`. The 37-suite matrix, BK5 accounting and AH/BH checks, build, and exact-base TypeScript comparison have now completed. The 1 km 200-rider roster run and audit also pass after the optimization.
+
+The BK6 topology gap remains real: the new 24-rider run naturally formed four active groups through three split events and audited one natural contact; a longer 20 km control also produced one contact only. No multiple-contact-in-one-tick, connected sequential contact, or natural eight-group acceptance is demonstrated. Full-distance stages, the >=3,000 km tour and BK6 acceptance groups 3/4 remain unrun/unimplemented. Keep the 330/330 owner baseline and 49/60 master checklist unchanged; do not claim BK6 acceptance or merge.
+
+### Earlier investigation snapshot (superseded by BK6-A update above)
+
 BK6 is incomplete. Explicit BK6 admission and short-distance roster checks exist, but required 100–250 km stages, 21-stage >=3,000 km tour, 8-group emergence, multiple-contact fixtures and full fatigue/recovery/equipment/resource/GC audits have not passed. The runner supports disjoint contact pairs only and fails closed on contacts sharing any group; it does not yet support independently recalculated sequential connected contacts. A 200-rider, 1 km synthetic flat run/audit did not complete within several minutes; 100- and 150-rider versions did pass audit. The full-size audit/performance target is therefore a technical blocker. A full BK4 suite stopped at group 3/4, full 37-suite and BK5/AH/BH regressions remain unrun, and full normalized TypeScript base/review comparison is missing. Full-project `tsc --noEmit` exceeded 2.5 GiB while running and was stopped; targeted TypeScript still reports inherited diagnostics. Peak process RSS, three-run controlled baselines, receipt size, and tour memory/performance were not measured. Keep branch isolated; do not merge or claim BK6 acceptance until these gaps are closed. Evidence: `TEST_REPORT.md` and `database/reconstruction/worker/043BK6_FULL_SCALE_PHYSICS_STRESS_IMPLEMENTATION_REVIEW.md`.

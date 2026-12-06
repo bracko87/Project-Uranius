@@ -72,7 +72,12 @@ assert.throws(()=>runCombinedIncidentEquipmentPhysicalStage({...evidence(true),i
 console.log('PASS 1/4 explicit BK4 admission, complete 043AL equipment setup, bounded incident and same-team helper guards')
 
 const started=performance.now(),race=runCombinedIncidentEquipmentPhysicalStage(evidence(true,5)),runtimeMs=performance.now()-started
+const receiptBytes=Buffer.byteLength(JSON.stringify(race),'utf8')
+const generatedHeapBytes=process.memoryUsage().heapUsed
+const auditStarted=performance.now()
 assert.equal(auditCombinedIncidentEquipmentReceipt(evidence(true,5),race),true)
+const auditRuntimeMs=performance.now()-auditStarted
+console.log(`INFO BK4 phase profile: generationMs=${runtimeMs.toFixed(1)} auditAndReplayMs=${auditRuntimeMs.toFixed(1)} receiptJsonBytes=${receiptBytes} heapAfterAuditMiB=${(process.memoryUsage().heapUsed/1048576).toFixed(1)} heapAfterGenerationMiB=${(generatedHeapBytes/1048576).toFixed(1)}`)
 assert.equal(race.classification.length,24)
 assert.ok(race.ticks.some(t=>t.incidentEvents?.some((x:any)=>x.kind==='incident_onset')))
 assert.ok(race.ticks.some(t=>t.incidentEvents?.some((x:any)=>x.kind==='repair_complete')))

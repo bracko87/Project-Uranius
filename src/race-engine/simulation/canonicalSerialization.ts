@@ -288,14 +288,15 @@ export function canonicalStringify(
 /**
  * 64-bit FNV-1a hashing constants.
  */
-const FNV_OFFSET_BASIS_64 =
-  14695981039346656037n
+type Fnv64State = {
+  high: number
+  low: number
+}
 
-const FNV_PRIME_64 =
-  1099511628211n
-
-const UINT64_MASK =
-  0xffffffffffffffffn
+const FNV_OFFSET_HIGH = 0xcbf29ce4
+const FNV_OFFSET_LOW = 0x84222325
+const FNV_PRIME_LOW = 0x1b3
+const FNV_PRIME_HIGH = 0x100
 
 const REPLACEMENT_CHARACTER_CODE_POINT =
   0xfffd
@@ -305,17 +306,22 @@ const REPLACEMENT_CHARACTER_CODE_POINT =
  * Applies one byte to the active FNV-1a hash.
  */
 function hashByte(
-  currentHash: bigint,
+  state: Fnv64State,
   byte: number,
-): bigint {
-  const withByte =
-    currentHash ^
-    BigInt(byte)
-
-  return (
-    withByte *
-    FNV_PRIME_64
-  ) & UINT64_MASK
+): void {
+  const low = (state.low ^ byte) >>> 0
+  // FNV prime is 0x00000100_000001b3. The low-word product remains an
+  // exactly represented integer (<2^53); carry plus the cross products gives
+  // the identical modulo-2^64 result without per-byte BigInt allocation.
+  const carry = Math.floor(
+    (low * FNV_PRIME_LOW) / 0x100000000,
+  )
+  state.high = (
+    Math.imul(state.high, FNV_PRIME_LOW) +
+    Math.imul(low, FNV_PRIME_HIGH) +
+    carry
+  ) >>> 0
+  state.low = Math.imul(low, FNV_PRIME_LOW) >>> 0
 }
 
 /**
@@ -327,100 +333,31 @@ function hashByte(
  * the complete canonical string.
  */
 function hashCodePointAsUtf8(
-  currentHash: bigint,
+  state: Fnv64State,
   codePoint: number,
-): bigint {
-  let hash =
-    currentHash
-
+): void {
   if (codePoint <= 0x7f) {
-    return hashByte(
-      hash,
-      codePoint,
-    )
+    hashByte(state, codePoint)
+    return
   }
 
   if (codePoint <= 0x7ff) {
-    hash =
-      hashByte(
-        hash,
-        0xc0 |
-          (codePoint >> 6),
-      )
-
-    return hashByte(
-      hash,
-      0x80 |
-        (codePoint & 0x3f),
-    )
+    hashByte(state, 0xc0 | (codePoint >> 6))
+    hashByte(state, 0x80 | (codePoint & 0x3f))
+    return
   }
 
   if (codePoint <= 0xffff) {
-    hash =
-      hashByte(
-        hash,
-        0xe0 |
-          (codePoint >> 12),
-      )
-
-    hash =
-      hashByte(
-        hash,
-        0x80 |
-          (
-            (
-              codePoint >>
-              6
-            ) &
-            0x3f
-          ),
-      )
-
-    return hashByte(
-      hash,
-      0x80 |
-        (codePoint & 0x3f),
-    )
+    hashByte(state, 0xe0 | (codePoint >> 12))
+    hashByte(state, 0x80 | ((codePoint >> 6) & 0x3f))
+    hashByte(state, 0x80 | (codePoint & 0x3f))
+    return
   }
 
-  hash =
-    hashByte(
-      hash,
-      0xf0 |
-        (codePoint >> 18),
-    )
-
-  hash =
-    hashByte(
-      hash,
-      0x80 |
-        (
-          (
-            codePoint >>
-            12
-          ) &
-          0x3f
-        ),
-    )
-
-  hash =
-    hashByte(
-      hash,
-      0x80 |
-        (
-          (
-            codePoint >>
-            6
-          ) &
-          0x3f
-        ),
-    )
-
-  return hashByte(
-    hash,
-    0x80 |
-      (codePoint & 0x3f),
-  )
+  hashByte(state, 0xf0 | (codePoint >> 18))
+  hashByte(state, 0x80 | ((codePoint >> 12) & 0x3f))
+  hashByte(state, 0x80 | ((codePoint >> 6) & 0x3f))
+  hashByte(state, 0x80 | (codePoint & 0x3f))
 }
 
 /**
@@ -438,8 +375,10 @@ function hashCodePointAsUtf8(
 export function deterministicHashString(
   input: string,
 ): string {
-  let hash =
-    FNV_OFFSET_BASIS_64
+  const hash: Fnv64State = {
+    high: FNV_OFFSET_HIGH,
+    low: FNV_OFFSET_LOW,
+  }
 
   let index = 0
 
@@ -485,22 +424,14 @@ export function deterministicHashString(
             ) +
             0x10000
 
-          hash =
-            hashCodePointAsUtf8(
-              hash,
-              codePoint,
-            )
+          hashCodePointAsUtf8(hash, codePoint)
 
           index += 2
           continue
         }
       }
 
-      hash =
-        hashCodePointAsUtf8(
-          hash,
-          REPLACEMENT_CHARACTER_CODE_POINT,
-        )
+      hashCodePointAsUtf8(hash, REPLACEMENT_CHARACTER_CODE_POINT)
 
       index += 1
       continue
@@ -510,47 +441,21 @@ export function deterministicHashString(
       codeUnit >= 0xdc00 &&
       codeUnit <= 0xdfff
     ) {
-      hash =
-        hashCodePointAsUtf8(
-          hash,
-          REPLACEMENT_CHARACTER_CODE_POINT,
-        )
+      hashCodePointAsUtf8(hash, REPLACEMENT_CHARACTER_CODE_POINT)
 
       index += 1
       continue
     }
 
-    hash =
-      hashCodePointAsUtf8(
-        hash,
-        codeUnit,
-      )
+    hashCodePointAsUtf8(hash, codeUnit)
 
     index += 1
   }
 
-  let hexadecimal =
-    hash.toString(16)
-
-  if (
-    hexadecimal.length <
-    16
-  ) {
-    hexadecimal =
-      hexadecimal.padStart(
-        16,
-        '0',
-      )
-  } else if (
-    hexadecimal.length >
-    16
-  ) {
-    hexadecimal =
-      hexadecimal.slice(-16)
-  }
-
-  return hexadecimal
-    .toLowerCase()
+  return (
+    hash.high.toString(16).padStart(8, '0') +
+    hash.low.toString(16).padStart(8, '0')
+  )
 }
 
 /**

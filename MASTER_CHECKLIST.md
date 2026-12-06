@@ -116,5 +116,7 @@ Gate: NOT PASSED
 
 ## 043BK.6 package review status (not a master-plan task)
 
+BK6-A update: the BK4 4/4 acceptance, 37-suite regression matrix, BK5/AH/BH checks, build and exact-base TypeScript diagnostic comparison have now been rerun. Short 1–200 rider admission audits and a 24-rider natural split/contact control are verified locally. Same-tick multiple contacts, natural eight-group acceptance, full-distance stages/tour and BK6 groups 3/4 remain outstanding. Keep the owner baseline at 330/330, formal progress at 49/60 and the fixed 60-task checklist unchanged. See `TEST_REPORT.md` and `BLOCKERS.md`.
+
 BK6 work is in progress on isolated branch `review/043bk6-full-scale-physics-stress` from origin/main `da62e83cbe349b6d0416ff096958e08d2c38750f`. The explicit BK6 adapter and short-field acceptance controls are local review work only. Full-size stages/tour, eight-group and multiple-contact acceptance, final BK4/BK5 regressions, full regression matrix and normalized TypeScript comparison remain outstanding. Do not advance the owner-verified 330/330 baseline, the fixed U1.01–U5.12 checklist, 49/60 progress or any milestone gate. See `TEST_REPORT.md` and `database/reconstruction/worker/043BK6_FULL_SCALE_PHYSICS_STRESS_IMPLEMENTATION_REVIEW.md`.
 
