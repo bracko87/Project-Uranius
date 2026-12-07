@@ -46,6 +46,14 @@ for (const input of cases) {
 const values:unknown[]=[null,true,false,0,-0,1e-8,'quote " slash \\ newline\n astral ðŸš´',
   [1,'two',null,{z:3,a:2}],{unicode:'ÅÃ³dÅº',nested:{enabled:true,count:4.5}},
   JSON.parse('{"__proto__":{"ignored":true},"a":1}')]
+// JSON.stringify emits canonical integer-index keys numerically even though
+// canonicalizeInternal first inserts all keys lexically.
+values.push(
+ JSON.parse('{"10":"ten","2":"two","1":"one","alpha":"a"}'),
+ JSON.parse('{"outer":{"10":"ten","2":"two","1":"one","x":"x"},"1":"root-one","0":"root-zero"}'),
+ JSON.parse('{"2":"two","10":"ten","01":"leading","4294967295":"not-index","4294967294":"last-index","-1":"negative","1.0":"decimal","1":"one"}'),
+ Object.fromEntries([['z',1],['10','ten'],['b',2],['2','two'],['1','one'],['4294967294','max-index'],['4294967295','not-index']]),
+)
 for(let seed=0;seed<100;seed+=1){values.push({seed,rows:Array.from({length:seed%13},(_,i)=>({id:i,score:(seed*17+i*31)%101,active:i%2===0}))})}
 for(const value of values){
  assert.equal(deterministicHashValue(value),deterministicHashString(canonicalStringify(value)),

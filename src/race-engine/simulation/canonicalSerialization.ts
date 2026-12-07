@@ -301,6 +301,30 @@ const FNV_PRIME_HIGH = 0x100
 const REPLACEMENT_CHARACTER_CODE_POINT =
   0xfffd
 
+/** Observational counters used by the bounded BK6 profiling harness. */
+const canonicalDiagnostics={hashValueCalls:0,canonicalTraversalPasses:0,fullScaleReceiptHashOperations:0}
+export function resetCanonicalSerializationDiagnostics():void{
+  canonicalDiagnostics.hashValueCalls=0
+  canonicalDiagnostics.canonicalTraversalPasses=0
+  canonicalDiagnostics.fullScaleReceiptHashOperations=0
+}
+export function readCanonicalSerializationDiagnostics(){return {...canonicalDiagnostics}}
+
+function canonicalObjectKeyOrder(keys:string[]):string[]{
+  const index=(key:string):number|null=>{
+    if(!/^(0|[1-9][0-9]*)$/.test(key))return null
+    const value=Number(key)
+    return Number.isInteger(value)&&value>=0&&value<0xffffffff&&String(value)===key?value:null
+  }
+  return keys.sort((left,right)=>{
+    const leftIndex=index(left),rightIndex=index(right)
+    if(leftIndex!==null&&rightIndex!==null)return leftIndex-rightIndex
+    if(leftIndex!==null)return -1
+    if(rightIndex!==null)return 1
+    return left.localeCompare(right)
+  })
+}
+
 /**
  * hashByte
  * Applies one byte to the active FNV-1a hash.
@@ -483,6 +507,10 @@ function formatFnv64(hash: Fnv64State): string {
 export function deterministicHashValue(
   value: unknown,
 ): string {
+  canonicalDiagnostics.hashValueCalls+=1
+  canonicalDiagnostics.canonicalTraversalPasses+=1
+  if(value!==null&&typeof value==='object'&&'physicalMode' in value&&'ticks' in value&&'classification' in value)
+    canonicalDiagnostics.fullScaleReceiptHashOperations+=1
   const hash: Fnv64State = {high:FNV_OFFSET_HIGH,low:FNV_OFFSET_LOW}
   hashCanonicalJsonValueInto(hash,value,new Set<object>())
   return formatFnv64(hash)
@@ -583,7 +611,10 @@ function hashCanonicalJsonValueInto(hash:Fnv64State,value:unknown,seen:Set<objec
   if(seen.has(object))throw new Error('Circular reference detected during canonicalization')
   seen.add(object)
   try{
-    const keys=Object.keys(object).sort((left,right)=>left.localeCompare(right))
+    // canonicalizeInternal assigns lexical keys into a normal object. JSON.stringify
+    // then emits integer-index keys first in ascending numeric order, followed by
+    // the remaining lexical keys. Match that historical byte order exactly.
+    const keys=canonicalObjectKeyOrder(Object.keys(object))
     hashByte(hash,0x7b)
     let emitted=0
     for(const key of keys){

@@ -997,3 +997,46 @@ The 10 km fixture is a profiling control, not the required full-distance matrix;
 Full normalized TypeScript **5.9.3** exact-base/review checks used the same config, compiler, dependencies and 8 GiB heap. Base: exit **2**, **2,488 diagnostics / 4,800 lines**. Review: exit **2**, **2,485 diagnostics / 4,797 lines**. Three inherited BigInt-literal diagnostics were removed. The remaining line-level differences are source-position shifts in an inherited `TeamState` diagnostic and path-length truncation variants in two inherited breakaway test diagnostics; there are no new BK6 fixture/source diagnostics after correcting the synthetic input typing. This is not a clean typecheck.
 
 The full BK6 package is **incomplete and not accepted**. Keep the 330/330 owner baseline, 49/60 checklist and branch isolation unchanged. No production, hosted database, deployment, merge or remote push occurred. See `database/reconstruction/worker/043BK6_FULL_SCALE_PHYSICS_STRESS_IMPLEMENTATION_REVIEW.md` and `BLOCKERS.md` for the supported topology and exact local commands.
+
+## 043BK.6-B receipt architecture and verification optimization follow-up (2026-12-07)
+
+Work remained on `review/043bk6-full-scale-physics-stress` from owner-tested commit `8b1847e68cdce82109ef788f4bccb40ac1ccd215`; exact base is `da62e83cbe349b6d0416ff096958e08d2c38750f`. Owner acceptance remains **330/330**, checklist **49/60**. No push, merge, hosted access or official activation occurred.
+
+The BK6 receipt now uses version `043BK6_compact_physical_refs_v1`: the legacy-expanded echelon formation/slot/rotation data is stored once in physical movement slices, with ordered per-tick references checked exactly against those slices. Missing, reordered or invalid rehashed references reject. Internal BK6 verification validates one outer digest, runs independent nested BK2/BK3/BK4 assertions with the already validated digest context, and performs one final deterministic full-scale replay. Public standalone BK2/BK3/BK4 audit functions retain their full digest and replay contracts; there is no public audit bypass. Generation and verification counters confirm the stated invocation and hashing counts.
+
+Hash compatibility: **109/109** legacy FNV-1a string cases pass, and **114** streaming canonical-value equivalence cases pass. New cases cover object keys `1`, `2`, `10`, nested numeric keys, mixed keys, `0`, `4294967294`, `4294967295`, leading-zero, negative and decimal-looking keys. The streaming traversal now matches historical `JSON.stringify` integer-index key ordering while retaining lexical insertion order for other keys.
+
+The same heterogeneous 100-rider **10 km** fixture before optimization measured generation **33,744.6 ms**, audit plus mandatory replay **192,093.6 ms**, separate replay **not separately instrumented in that baseline**, receipt JSON **322,352,798 bytes**, sampled peak RSS **312,942,592 bytes**. After receipt compaction, nested replay consolidation and audit traversal optimizations, the corrected/full-audit rerun measured generation **22,955.5 ms**, audit plus mandatory replay **40,742.1 ms**, separate replay **23,546.2 ms**, JSON receipt **317,250,711 bytes**, and sampled peak RSS **319,340,544 bytes** for the whole profile command. The sample is OS process working set polled every 100 ms, not heap. It covered the admission/topology controls plus the profile fixture. At 10 km the legacy-expanded echelon section would be **5,107,098 bytes**, versus **4,960 bytes** of compact references (savings **5,102,138 bytes**; total receipt reduction **5,102,087 bytes** including version-envelope overhead).
+
+The 100-rider **100 km** stage passed full independent audit and deterministic replay: **522 ticks / 3,159 slices / 7 splits / 0 contacts**, 100 classified finishers, finish span **3,465.511678 seconds**. Generation **107,722.5 ms**; audit plus mandatory deterministic replay **181,590.2 ms**; separately measured replay **98,285.7 ms**; serialized JSON **1,725,453,080 bytes**. OS working-set polling every 100 ms sampled a peak of **408,313,856 bytes**; phase heap was **104.7 MiB after generation / 237.3 MiB after audit**. Receipt reference compaction reduced the expanded echelon evidence section from **47,874,021 bytes** to **177,661 bytes** (savings **47,696,360 bytes**). Independent counters: generation **1** physical simulation / **1** full-scale runner / **5** canonical value traversals / **1** BK6 receipt-hash operation; audit **1 / 1 / 8 / 2**; separate replay **1 / 1 / 5** hash traversals. Generation includes receipt construction. Audit time includes its mandatory full deterministic replay; replay-only is a separate additional verification run. The profile metrics also reported one generation and one simulation for each requested phase; no simulation invocation was skipped.
+
+The corrected chronology audit exposed and fixed a brace/scope defect: tick-level incident and separation assertions had fallen outside the chronology loop, so an adversarial crosswind exposure counter was rejected only at final replay. The verifier now independently reconstructs all per-rider exposure over every slice and rejects this rehashed tampering at the exposure assertion. The BK3 suite passes **4/4** after the correction. Other offline suites: BK2 **4/4**, BK4 **4/4**, BK5 **4/4**, legacy AH/BH tour **4/4**; BK6 default admission/topology checks **2/2 implemented groups pass** (no claims for unimplemented groups 3/4). Hash cases pass as above. Production build and translation validation pass; CRLF-aware whitespace checks pass. The stale Browserslist data notice is informational.
+
+Exact-base/review TypeScript 5.9.3 comparison used the same `tsconfig.json`, compiler, dependencies and 8 GiB Node heap. Base: exit **1**, **2,488 diagnostics / 4,800 lines**. Review: exit **2**, **2,485 diagnostics / 4,797 lines**. The normalized comparison has **9 line-level differences** and **3 full-message multiset differences**: three inherited TS2737 BigInt-literal diagnostics disappeared; one existing TeamState diagnostic moved one source line; two existing breakaway test union diagnostics have root-path truncation variants. No new BK6 source/test diagnostics were identified, but exact diagnostic parity is **not** claimed and TypeScript remains non-clean. Detailed diff output is preserved in `.bk6-test-build/`.
+
+No 150-rider, 200-rider full-distance or 21-stage BK6 Grand Tour was attempted. The 100 km threshold has passed, but same-tick multi-contact/sequential recomputation, these larger stages, tour carryover and BK6 acceptance groups 3/4 remain blockers to full-scale acceptance. This task does not change the owner-verified baseline or formal checklist.
+
+Windows CMD reproduction from the BK6 worktree (bundle steps use the existing shared `node_modules`):
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCanonicalHashFastPathAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\hash.mjs
+node .bk6-test-build\hash.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedGroupPursuitAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk2.mjs
+node .bk6-test-build\bk2.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3.mjs
+node .bk6-test-build\bk3.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4.mjs
+node .bk6-test-build\bk4.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedMultistageAccountingAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk5.mjs
+node .bk6-test-build\bk5.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusMultistagePhysicalTourAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-tour.mjs
+node .bk6-test-build\legacy-tour.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6.mjs
+node --max-old-space-size=8192 .bk6-test-build\bk6.mjs --offline-only
+node --max-old-space-size=8192 .bk6-test-build\bk6.mjs --offline-only --profile-10km
+node --max-old-space-size=8192 .bk6-test-build\bk6.mjs --offline-only --full-distance-100
+npm.cmd run build
+node .bk6-test-build\compare-ts.mjs
+git -c core.whitespace=cr-at-eol diff --check
+```

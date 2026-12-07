@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { createCanonicalHashedValue, serializedJsonUtf8ByteLength } from '../src/race-engine/simulation/canonicalSerialization'
+import {readCanonicalSerializationDiagnostics,resetCanonicalSerializationDiagnostics} from '../src/race-engine/simulation/canonicalSerialization'
 import type {StageInput,StageWeatherInput} from '../src/race-engine/domain/StageInput'
 import {COMBINED_CROSSWIND_ECHELON_POLICY,COMBINED_FULL_SCALE_POLICY,
  auditCombinedFullScaleReceipt,runCombinedFullScalePhysicalStage,type CombinedFullScaleEvidence} from
  '../src/race-engine/simulation/combinedSurfacePhysicalStage'
+import {readCombinedPhysicalDiagnostics,resetCombinedPhysicalDiagnostics} from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import {DEFAULT_CROSSWIND_REVIEW_POLICY} from '../scripts/uranius-crosswind-separation-review'
 import {DEFAULT_ECHELON_REVIEW_POLICY} from '../src/race-engine/simulation/echelonFormation'
 
@@ -29,6 +31,32 @@ const evidence:CombinedFullScaleEvidence={provenance:'synthetic_review_fixture',
  supply:{[rider.riderId]:1},policy:COMBINED_CROSSWIND_ECHELON_POLICY,
  crosswindPolicy:{...DEFAULT_CROSSWIND_REVIEW_POLICY,maximumActiveGroups:8},
  echelon:{roadWidthSegments:[{fromKm:0,toKm:1,widthMeters:6}],policy:DEFAULT_ECHELON_REVIEW_POLICY}}
+function expandedLegacyEchelonTimeline(ticks:readonly any[]){
+ const history=new Map<string,{ordinal:number;members:string;eligible:string}>()
+ return ticks.map(tick=>{
+  const formations=tick.groups.flatMap((group:any)=>group.slices.map((slice:any,index:number)=>({raceSecond:slice.weather.fromSecond,groupId:group.groupId,
+   fromKm:slice.fromKm,toKm:slice.toKm,roadWidthMeters:slice.echelonFormation?.roadWidthMeters??null,
+   rotationOrdinal:slice.echelonFormation?.rotationOrdinal??null,formation:slice.echelonFormation??null,
+   slotWitnesses:slice.echelonFormation?.positions??[],sliceIndex:index})))
+  const rotations:any[]=[]
+  for(const group of tick.groups)for(const slice of group.slices){
+   const f=slice.echelonFormation;if(!f)continue
+   const members=group.riderIds.slice().sort().join(','),eligible=f.eligibleRiderIds.slice().sort().join(','),prev=history.get(group.groupId)
+   const membership=!!prev&&prev.members!==members,eligibility=!!prev&&prev.eligible!==eligible,scheduled=!!prev&&prev.ordinal!==f.rotationOrdinal
+   const reason=!prev?'initial':membership?'group_topology':eligibility?'eligibility_change':scheduled?'scheduled':undefined
+   if(reason)rotations.push({groupId:group.groupId,raceSecond:slice.weather.fromSecond,rotationOrdinal:f.rotationOrdinal,frontRiderId:f.frontRiderId,
+    eligibleRiderIds:f.eligibleRiderIds,rotationPoolRiderIds:f.rotationPoolRiderIds,membership:group.riderIds.slice().sort(),reason})
+   history.set(group.groupId,{ordinal:f.rotationOrdinal,members,eligible})
+  }
+  return {raceSecond:tick.raceSecond,formations,rotations,
+   pursuitStates:tick.groups.map((group:any)=>({groupId:group.groupId,fromSecond:group.fromSecond,fromKm:group.fromKm,
+    targetGroupId:group.pursuitTargetGroupId,eligibility:group.pursuitEligibility??null,
+    crosswindCooldownUntilSecond:group.crosswindCooldownUntilSecond??null,
+    crosswindExposureAfterByRider:group.crosswindExposureAfterByRider??null})),
+   splitReasons:tick.separations.map((event:any)=>({sourceGroupId:event.sourceGroupId,trigger:event.trigger??'cobble',atSecond:event.raceSecond,
+    atKm:event.kilometre,riderIds:event.riderIds,exposureByRider:event.crosswindExposureByRider??{},overlapResolution:event.overlapResolution??null}))}
+ })
+}
 const receipt=runCombinedFullScalePhysicalStage(evidence)
 assert.equal(receipt.classification.length,1)
 assert.equal(receipt.ticks.every(t=>t.groups.length>0),true)
@@ -91,7 +119,7 @@ const topologyStart=performance.now(),topologyReceipt=runCombinedFullScalePhysic
 assert.equal(auditCombinedFullScaleReceipt(topologyEvidence,topologyReceipt),true)
 const rehashTopology=(r:any)=>{
  const digest={evidenceSha256:r.evidenceSha256,physicalMode:r.physicalMode,ticks:r.ticks,classification:r.classification,
-  classificationSha256:r.classificationSha256,terminalEnergy:r.terminalEnergy,echelonTicks:r.echelonTicks,
+  receiptVersion:r.receiptVersion,classificationSha256:r.classificationSha256,terminalEnergy:r.terminalEnergy,echelonTicks:r.echelonTicks,
   ...(r.physicalMode==='bk4'?{incidentEvents:r.incidentEvents,equipmentAdjustments:r.equipmentAdjustments}:{}),
   official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
  r.hash=createCanonicalHashedValue(digest).hash;return r
@@ -106,6 +134,7 @@ const forgedTopology=structuredClone(topologyReceipt) as any
 const splitTick=forgedTopology.ticks.find((t:any)=>t.separations.length>0)
 splitTick.separations[0].riderIds[0]=topologyRiders[23].riderId
 const topologyDigest={evidenceSha256:forgedTopology.evidenceSha256,physicalMode:forgedTopology.physicalMode,
+ receiptVersion:forgedTopology.receiptVersion,
  ticks:forgedTopology.ticks,classification:forgedTopology.classification,classificationSha256:forgedTopology.classificationSha256,
  terminalEnergy:forgedTopology.terminalEnergy,echelonTicks:forgedTopology.echelonTicks,
  official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
@@ -116,6 +145,7 @@ const forgedContactReuse=structuredClone(topologyReceipt) as any
 const contactTick=forgedContactReuse.ticks.find((t:any)=>t.contacts.length>0)
 contactTick.contacts.push(structuredClone(contactTick.contacts[0]))
 const contactDigest={evidenceSha256:forgedContactReuse.evidenceSha256,physicalMode:forgedContactReuse.physicalMode,
+ receiptVersion:forgedContactReuse.receiptVersion,
  ticks:forgedContactReuse.ticks,classification:forgedContactReuse.classification,classificationSha256:forgedContactReuse.classificationSha256,
  terminalEnergy:forgedContactReuse.terminalEnergy,echelonTicks:forgedContactReuse.echelonTicks,
  official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
@@ -126,6 +156,28 @@ const omittedContact=rehashTopology(structuredClone(topologyReceipt) as any)
 omittedContact.ticks.find((t:any)=>t.contacts.length>0).contacts.splice(0,1);rehashTopology(omittedContact)
 assert.throws(()=>auditCombinedFullScaleReceipt(topologyEvidence,omittedContact),/contact|target|group|event/i,
  'the independent audit must reject a rehashed omitted physical-contact event')
+const missingEchelonReference=rehashTopology(structuredClone(topologyReceipt) as any)
+missingEchelonReference.echelonTicks.splice(1,1);rehashTopology(missingEchelonReference)
+assert.throws(()=>auditCombinedFullScaleReceipt(topologyEvidence,missingEchelonReference),/compact physical references/,
+ 'the independent audit must reject a missing compact tick reference')
+const reorderedEchelonReference=rehashTopology(structuredClone(topologyReceipt) as any)
+;[reorderedEchelonReference.echelonTicks[0],reorderedEchelonReference.echelonTicks[1]]=[reorderedEchelonReference.echelonTicks[1],reorderedEchelonReference.echelonTicks[0]]
+rehashTopology(reorderedEchelonReference)
+assert.throws(()=>auditCombinedFullScaleReceipt(topologyEvidence,reorderedEchelonReference),/compact physical references/,
+ 'the independent audit must reject reordered compact tick references')
+const invalidEchelonReference=rehashTopology(structuredClone(topologyReceipt) as any)
+invalidEchelonReference.echelonTicks[0].tickIndex=999;rehashTopology(invalidEchelonReference)
+assert.throws(()=>auditCombinedFullScaleReceipt(topologyEvidence,invalidEchelonReference),/compact physical references/,
+ 'the independent audit must reject a rehashed invalid tick reference')
+const alteredEchelonReference=rehashTopology(structuredClone(topologyReceipt) as any)
+alteredEchelonReference.echelonTicks[0].groups[0].sliceCount+=1;rehashTopology(alteredEchelonReference)
+assert.throws(()=>auditCombinedFullScaleReceipt(topologyEvidence,alteredEchelonReference),/compact physical references/,
+ 'the independent audit must reject an altered rehashed group/slice reference')
+const duplicatedEchelonReference=rehashTopology(structuredClone(topologyReceipt) as any)
+duplicatedEchelonReference.echelonTicks[0].groups.push(structuredClone(duplicatedEchelonReference.echelonTicks[0].groups[0]))
+rehashTopology(duplicatedEchelonReference)
+assert.throws(()=>auditCombinedFullScaleReceipt(topologyEvidence,duplicatedEchelonReference),/compact physical references/,
+ 'the independent audit must reject a duplicated rehashed group reference')
 const forgedContactTime=rehashTopology(structuredClone(topologyReceipt) as any)
 forgedContactTime.ticks.find((t:any)=>t.contacts.length>0).contacts[0].atSecond+=1;rehashTopology(forgedContactTime)
 assert.throws(()=>auditCombinedFullScaleReceipt(topologyEvidence,forgedContactTime),/contact|time|position|trajectory/i,
@@ -216,14 +268,26 @@ if(args.includes('--full-distance-100')||args.includes('--profile-10km')){
   echelon:{...longBase.echelon,roadWidthSegments:[{fromKm:0,toKm:km(20),widthMeters:7},{fromKm:km(20),toKm:km(24),widthMeters:5},
    {fromKm:km(24),toKm:km(60),widthMeters:8},{fromKm:km(60),toKm:km(65),widthMeters:4.5},
    {fromKm:km(65),toKm:distanceKm,widthMeters:7}]}}
+ resetCanonicalSerializationDiagnostics();resetCombinedPhysicalDiagnostics()
  const genStart=performance.now(),longReceipt=runCombinedFullScalePhysicalStage(longEvidence),generationMs=performance.now()-genStart
+ const generationHashMetrics=readCanonicalSerializationDiagnostics()
+ const generationSimulationMetrics=readCombinedPhysicalDiagnostics()
  console.log(`INFO BK6 ${distanceKm}km generation completed: ${generationMs.toFixed(1)}ms; receipt construction and independent audit pending`)
  const receiptBytes=serializedJsonUtf8ByteLength(longReceipt),afterGeneration=process.memoryUsage()
+ const expandedEchelonBytes=serializedJsonUtf8ByteLength(expandedLegacyEchelonTimeline(longReceipt.ticks))
+ resetCanonicalSerializationDiagnostics();resetCombinedPhysicalDiagnostics()
  const auditStart=performance.now();assert.equal(auditCombinedFullScaleReceipt(longEvidence,longReceipt),true);const auditReplayMs=performance.now()-auditStart
+ const auditHashMetrics=readCanonicalSerializationDiagnostics()
+ const auditSimulationMetrics=readCombinedPhysicalDiagnostics()
  const afterAudit=process.memoryUsage()
+ resetCanonicalSerializationDiagnostics();resetCombinedPhysicalDiagnostics()
+ const replayStart=performance.now(),replayOnly=runCombinedFullScalePhysicalStage(longEvidence),replayOnlyMs=performance.now()-replayStart
+ const replayHashMetrics=readCanonicalSerializationDiagnostics(),replaySimulationMetrics=readCombinedPhysicalDiagnostics()
+ assert.deepEqual(replayOnly,longReceipt,'standalone deterministic replay must exactly match the audited receipt')
  assert.equal(longReceipt.classification.length,100);assert.deepEqual(longReceipt.classification.map((r:any)=>r.rank),Array.from({length:100},(_,i)=>i+1))
  const splits=longReceipt.ticks.flatMap((t:any)=>t.separations),contacts=longReceipt.ticks.flatMap((t:any)=>t.contacts)
  console.log(`INFO BK6 ${distanceKm}km benchmark: riders=100 ticks=${longReceipt.ticks.length} slices=${longReceipt.ticks.reduce((n:number,t:any)=>n+t.groups.reduce((m:number,g:any)=>m+g.slices.length,0),0)} splits=${splits.length} contacts=${contacts.length} finishSpanSeconds=${longReceipt.classification.at(-1)!.finishTimeSeconds-longReceipt.classification[0].finishTimeSeconds}`)
- console.log(`INFO BK6 ${distanceKm}km metrics: generationMs=${generationMs.toFixed(1)} auditReplayMs=${auditReplayMs.toFixed(1)} receiptJsonBytes=${receiptBytes} heapAfterGenerationMiB=${(afterGeneration.heapUsed/1048576).toFixed(1)} heapAfterAuditMiB=${(afterAudit.heapUsed/1048576).toFixed(1)} rssAfterGenerationMiB=${(afterGeneration.rss/1048576).toFixed(1)} rssAfterAuditMiB=${(afterAudit.rss/1048576).toFixed(1)}`)
+ console.log(`INFO BK6 ${distanceKm}km metrics: generationMs=${generationMs.toFixed(1)} auditPlusMandatoryReplayMs=${auditReplayMs.toFixed(1)} replayOnlyMs=${replayOnlyMs.toFixed(1)} receiptJsonBytes=${receiptBytes} heapAfterGenerationMiB=${(afterGeneration.heapUsed/1048576).toFixed(1)} heapAfterAuditMiB=${(afterAudit.heapUsed/1048576).toFixed(1)} rssAfterGenerationMiB=${(afterGeneration.rss/1048576).toFixed(1)} rssAfterAuditMiB=${(afterAudit.rss/1048576).toFixed(1)} expandedLegacyEchelonSectionBytes=${expandedEchelonBytes} compactReferenceSectionBytes=${serializedJsonUtf8ByteLength(longReceipt.echelonTicks)}`)
+ console.log(`INFO BK6 ${distanceKm}km work counters: generationSimulations=${generationSimulationMetrics.physicalSimulationInvocations} generationFullScaleRuns=${generationSimulationMetrics.fullScaleRunnerInvocations} generationHashValues=${generationHashMetrics.hashValueCalls} generationCanonicalPasses=${generationHashMetrics.canonicalTraversalPasses} generationReceiptHashes=${generationHashMetrics.fullScaleReceiptHashOperations} auditSimulations=${auditSimulationMetrics.physicalSimulationInvocations} auditFullScaleRuns=${auditSimulationMetrics.fullScaleRunnerInvocations} auditHashValues=${auditHashMetrics.hashValueCalls} auditCanonicalPasses=${auditHashMetrics.canonicalTraversalPasses} auditReceiptHashes=${auditHashMetrics.fullScaleReceiptHashOperations} replaySimulations=${replaySimulationMetrics.physicalSimulationInvocations} replayFullScaleRuns=${replaySimulationMetrics.fullScaleRunnerInvocations} replayHashValues=${replayHashMetrics.hashValueCalls}`)
  console.log(`PASS ${distanceKm===100?'3/4 100 km':'profile'} synthetic stage complete with full independent audit and deterministic replay`)
 }
