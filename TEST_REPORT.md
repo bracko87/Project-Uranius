@@ -1040,3 +1040,61 @@ npm.cmd run build
 node .bk6-test-build\compare-ts.mjs
 git -c core.whitespace=cr-at-eol diff --check
 ```
+
+## 043BK.6-B individual workload receipt compaction and full-distance matrix (2026-12-07)
+
+Continued on `review/043bk6-full-scale-physics-stress` from owner-published commit `20ffb80ae9cfbda73a67a34a2d42e3da081385d6`, exact `origin/main` base `da62e83cbe349b6d0416ff096958e08d2c38750f`. Owner-verified acceptance stays **330/330**; the fixed checklist stays **49/60**. Changes are local and unmerged.
+
+### Receipt and audit change
+
+BK6 now emits receipt version `043BK6_compact_physical_workload_refs_v2`. Each individual workload slice stores only `sliceRef` (`raceSecond`, `groupId`, `riderId`, `sliceIndex`, `fromSecond`, `toSecond`), `grossCost`, `efficiencyMultiplier` and `uncappedCost`. Its full movement, group, terrain, weather, shelter, formation and surface witnesses remain once on the canonical physical movement slice. BK1–BK5 and other non-BK6 paths keep the prior expanded records by default.
+
+The BK6 independent audit requires a one-to-one ordered reference for every rider workload slice and verifies rider and group identity, index, chronology, interval boundaries, arithmetic and energy deduction against the referenced canonical movement slice before replay. Rehashed missing, duplicate, reordered, cross-group, cross-rider and forged-value references reject. A bounded fixture also verifies the byte-delta meter against materialized compact and expanded JSON arrays. The final implementation retains one mandatory deterministic full-scale replay; internal nested physical/audit assertions reuse that replay while public legacy audit entry points retain their existing contract. No caller-controlled audit bypass exists.
+
+The BK6-only combined weather/rotation timeline limit is 2,048 to admit the long-stage fixture; earlier modes still default to 512. This does not change weather, movement, energy or physics coefficients.
+
+### Controlled benchmarks
+
+The 100-rider/10 km fixture was restored to its prior 46-tick, 89-slice schedule before comparing it. The prior owner-reported reference was 38,180.3 ms generation, 230,170.3 ms audit plus mandatory replay and 322,352,798 serialized bytes. Current run: **1,241.0 ms** generation; **12,418.4 ms** audit plus mandatory replay; **1,192.5 ms** separately measured replay; **6,162,712 receipt bytes**. The previously duplicated individual-workload arrays are exactly **312,267,575 bytes** in the expanded projection and **1,179,567 bytes** compact, for **311,088,008 duplicated physical-evidence bytes removed**. The projected whole receipt with those workload records expanded is 317,250,720 bytes; earlier echelon compaction explains the remaining difference from the owner reference. Sampled process RSS was **306 MiB** at 100 ms sampling, 187 samples. Full audit and exact replay passed.
+
+The restored 100-rider/100 km fixture matches the prior race geometry and event counts: **522 ticks, 3,159 slices, seven crosswind splits, zero contacts, 100 classified finishers**, 3,465.511678-second finish span. Current run: **10,881.8 ms** generation; **74,623.5 ms** audit plus mandatory replay; **10,726.0 ms** separate replay; **59,213,740 receipt bytes**. Expanded workload arrays project to 1,676,708,502 bytes versus 10,469,153 compact; **1,666,239,349 bytes** of repeated movement evidence are removed. Projected expanded receipt is 1,725,453,089 bytes, within nine bytes of the earlier 1,725,453,080-byte receipt (version-envelope difference). Expanded echelon evidence is 47,874,021 bytes versus 177,661 compact. Sampled RSS peak: **445 MiB**, 1,043 samples at 100 ms. Full independent audit and replay passed.
+
+Full BK4 synthetic stages also passed:
+
+| Field / distance | Ticks / slices | Actual events and coverage | Generation | Audit + mandatory replay | Separate replay | Receipt JSON | Sampled peak RSS |
+|---|---:|---|---:|---:|---:|---:|---:|
+| 150 riders / 150 km | 781 / 4,713 | 6 crosswind splits, 1 physical contact, incident onset/repair/helper pickup, 150 non-neutral equipment adjustments, 523 wet-cobble slices, 3 weather regimes, all riders classified | 23,602.6 ms | 211,142.6 ms | 23,235.6 ms | 125,148,274 B | 659 MiB |
+| 200 riders / 200 km | 1,047 / 6,345 | 6 crosswind splits, 1 physical contact, incident onset/repair/helper pickup, 200 non-neutral equipment adjustments, 694 wet-cobble slices, 3 weather regimes, all riders classified | 40,644.1 ms | 447,008.8 ms | 42,344.3 ms | 219,095,283 B | 944 MiB |
+
+Both full stages passed the independent receipt audit and deterministic replay. The 150 km workload duplication projection is 5,353,530,374 bytes; the 200 km projection is 12,159,818,622 bytes. The 200 km provisional target of generation + independent audit/replay within **120 seconds is not met** (487.7 seconds combined). Its sampled RSS target of **under 2 GiB passes**. Reported audit time includes its mandatory replay; separate replay is one additional run, not part of that acceptance call. Every measured phase records one physical simulation and one full-scale runner. Generation: 5 canonical traversals / 1 BK6 receipt hash; audit: 8 canonical traversals / 2 BK6 receipt-hash operations; separate replay: 1 simulation / runner / 5 canonical traversals. No nested second full simulation occurs inside audit.
+
+### Final verification
+
+- BK6 focused admission/topology and compact-reference acceptance: **2/2 implemented groups pass**; 48-rider cap fixture forms 8 groups with 7 splits and audits under deterministic replay. This adds no owner-verified native groups. No multi-contact tick is demonstrated; sequential/chained same-tick contact remains unsupported and fail-closed.
+- Existing offline regression matrix: **37/37 PASS**. Separate BK4 incident/equipment, BK5 accounting and legacy AH/BH tour suites: **4/4 each PASS**. Hash tests: **109/109 legacy FNV cases and 114 streaming equivalence cases PASS**.
+- `npm.cmd run build`: **exit 0**; translation check covered 8 languages, 2 strict namespaces and 8 Premium source files. Existing stale Browserslist database notice is informational.
+- CRLF-aware `git -c core.whitespace=cr-at-eol diff --check`: **exit 0**.
+- Full TypeScript 5.9.3 exact-base/review comparison used the exact `origin/main` worktree, same `tsconfig.json`, compiler, dependency tree and 8 GiB heap: base **exit 1 / 2,488 diagnostics / 4,800 lines**; review **exit 1 / 2,485 diagnostics / 4,797 lines**. There are 9 line-level differences and 3 normalized message multiset differences: the review removed three inherited BigInt-target diagnostics; one existing TeamState error shifted a source line; two inherited union diagnostics differ only in truncated checkout-path variants. No new diagnostic was introduced by this work. TypeScript remains non-clean and this is not exact output parity.
+
+### Remaining BK6 limits
+
+The required individual full-distance stage matrix (100/100, 150/150 and 200/200) now passes locally. The 200-rider provisional runtime target fails, as reported above. Same-tick multiple contact/chained trajectory recomputation remains incomplete. The 3,000+ km 21-stage BK6 Grand Tour, reduced-field BK6 multistage continuation and full tour fatigue/resource/equipment/GC evidence were not run in this assignment. Keep the BK6 package incomplete and the owner baseline/checklist unchanged. No production service, hosted database, deployment, merge or remote push was used.
+
+### Windows CMD reproduction
+
+Run from the BK6 worktree. The shared `node_modules` directory is one level above it.
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=./.bk6-test-build/bk6.mjs
+node --max-old-space-size=8192 .bk6-test-build\bk6.mjs --offline-only
+node --max-old-space-size=8192 .bk6-test-build\bk6.mjs --offline-only --profile-10km
+node --max-old-space-size=8192 .bk6-test-build\bk6.mjs --offline-only --full-distance-100
+node --max-old-space-size=8192 .bk6-test-build\bk6.mjs --offline-only --full-distance-150
+node --max-old-space-size=8192 .bk6-test-build\bk6.mjs --offline-only --full-distance-200
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCanonicalHashFastPathAcceptance.ts --bundle --platform=node --format=cjs --outfile=.bk6-test-build\hash.cjs
+node .bk6-test-build\hash.cjs --offline-only
+npm.cmd run build
+node .bk6-test-build\compare-ts.mjs
+git -c core.whitespace=cr-at-eol diff --check
+```

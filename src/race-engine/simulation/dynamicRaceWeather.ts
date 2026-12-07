@@ -19,12 +19,12 @@ export class DynamicRaceWeather {
  readonly intervals:readonly Readonly<{id:string;fromSecond:number;weather:StageWeatherInput}>[]
  readonly opening:StageWeatherInput
 
- constructor(opening:StageWeatherInput,distanceKm:number,entries:readonly WeatherInterval[]) {
+ constructor(opening:StageWeatherInput,distanceKm:number,entries:readonly WeatherInterval[],maximumIntervals=512) {
   if(opening.authority!=='stage_weather_snapshot'||opening.source!=='synthetic_review_fixture'||!opening.courseBearingSegments)
    throw Error('dynamic weather requires fixed synthetic course geometry')
   validateCourseBearingSegments(opening,distanceKm)
   calculateDirectionalWindEffects(opening)
-  if(!Array.isArray(entries)||entries.length<1||entries.length>512||entries[0]?.fromSecond!==0)
+  if(!Array.isArray(entries)||!Number.isInteger(maximumIntervals)||maximumIntervals<1||entries.length<1||entries.length>maximumIntervals||entries[0]?.fromSecond!==0)
    throw Error('dynamic weather requires a timeline starting at zero')
   const courseBearingSegments=Object.freeze(opening.courseBearingSegments.map(s=>Object.freeze({...s})))
   this.opening=Object.freeze({...opening,courseBearingSegments,directionalWind:Object.freeze({...opening.directionalWind!})})

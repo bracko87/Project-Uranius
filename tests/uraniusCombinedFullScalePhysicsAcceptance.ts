@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {Worker} from 'node:worker_threads'
 import { createCanonicalHashedValue, serializedJsonUtf8ByteLength } from '../src/race-engine/simulation/canonicalSerialization'
 import {readCanonicalSerializationDiagnostics,resetCanonicalSerializationDiagnostics} from '../src/race-engine/simulation/canonicalSerialization'
 import type {StageInput,StageWeatherInput} from '../src/race-engine/domain/StageInput'
@@ -8,10 +9,15 @@ import {COMBINED_CROSSWIND_ECHELON_POLICY,COMBINED_FULL_SCALE_POLICY,
 import {readCombinedPhysicalDiagnostics,resetCombinedPhysicalDiagnostics} from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import {DEFAULT_CROSSWIND_REVIEW_POLICY} from '../scripts/uranius-crosswind-separation-review'
 import {DEFAULT_ECHELON_REVIEW_POLICY} from '../src/race-engine/simulation/echelonFormation'
+import {calculateStageProfileCategory} from '../src/race-engine/simulation/stageProfileCategory'
 
 const args=process.argv.slice(2)
-assert.ok(args.includes('--offline-only')&&args.every(x=>x==='--offline-only'||x==='--full-scale-admission'||x==='--full-distance-100'||x==='--profile-10km'))
+assert.ok(args.includes('--offline-only')&&args.every(x=>['--offline-only','--full-scale-admission','--full-distance-100',
+ '--full-distance-150','--full-distance-200','--profile-10km'].includes(x)))
 const uid=(n:number)=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const rssSamplerState=new Int32Array(new SharedArrayBuffer(8))
+const rssSampler=new Worker('const {workerData}=require("node:worker_threads");const state=new Int32Array(workerData);const sample=()=>{const value=Math.ceil(process.memoryUsage().rss/1048576);let old=Atomics.load(state,0);while(value>old){const seen=Atomics.compareExchange(state,0,old,value);if(seen===old)break;old=seen}Atomics.add(state,1,1)};sample();setInterval(sample,100)',
+ {eval:true,workerData:rssSamplerState.buffer})
 const rider:StageInput['riders'][number]={riderId:uid(1),teamId:uid(2),riderName:'Synthetic singleton',teamName:'Synthetic team',role:'domestique',
  condition:{startingEnergy:75,fatigueBeforeStage:0,morale:50,availabilityStatus:'fit'},attributes:{flat:70,sprint:65,climbing:70,stamina:70,
  resistance:70,recovery:70,acceleration:70,teamwork:70,timeTrial:70,raceIq:70}}
@@ -56,6 +62,30 @@ function expandedLegacyEchelonTimeline(ticks:readonly any[]){
    splitReasons:tick.separations.map((event:any)=>({sourceGroupId:event.sourceGroupId,trigger:event.trigger??'cobble',atSecond:event.raceSecond,
     atKm:event.kilometre,riderIds:event.riderIds,exposureByRider:event.crosswindExposureByRider??{},overlapResolution:event.overlapResolution??null}))}
  })
+}
+function workloadExpansionByteMetrics(receipt:any){
+ let compactBytes=0,expandedBytes=0,recordCount=0
+ const movementBytes=new WeakMap<object,number>(),extraKeys=',"grossCost":,"efficiencyMultiplier":,"uncappedCost":'
+ for(const tick of receipt.ticks)for(const group of tick.groups)for(const work of group.riders){
+  const rows=work.workloadSlices
+  compactBytes+=serializedJsonUtf8ByteLength(rows)
+  expandedBytes+=2+Math.max(0,rows.length-1)
+  for(let index=0;index<rows.length;index++){
+   const row=rows[index],movement=group.slices[index]
+   assert.ok(movement&&row.sliceRef,'compact workload record must reference a canonical movement slice')
+   let movementSize=movementBytes.get(movement)
+   if(movementSize===undefined){
+    assert.ok(!Object.hasOwn(movement,'grossCost')&&!Object.hasOwn(movement,'efficiencyMultiplier')&&!Object.hasOwn(movement,'uncappedCost'),
+     'movement evidence cannot collide with expanded workload fields')
+    movementSize=serializedJsonUtf8ByteLength(movement);movementBytes.set(movement,movementSize)
+   }
+   const gross=JSON.stringify(row.grossCost),efficiency=JSON.stringify(row.efficiencyMultiplier),uncapped=JSON.stringify(row.uncappedCost)
+   assert.ok(gross&&efficiency&&uncapped,'workload values must be finite JSON numbers')
+   expandedBytes+=movementSize-1+extraKeys.length+gross.length+efficiency.length+uncapped.length+1
+   recordCount++
+  }
+ }
+ return {compactBytes,expandedBytes,recordCount}
 }
 const receipt=runCombinedFullScalePhysicalStage(evidence)
 assert.equal(receipt.classification.length,1)
@@ -190,6 +220,52 @@ const duplicateWork=rehashTopology(structuredClone(topologyReceipt) as any)
 duplicateWork.ticks[0].groups[0].riders.push(structuredClone(duplicateWork.ticks[0].groups[0].riders[0]));rehashTopology(duplicateWork)
 assert.throws(()=>auditCombinedFullScaleReceipt(topologyEvidence,duplicateWork),/workload|roster|rider|energy/i,
  'the independent audit must reject duplicated per-rider workload')
+assert.equal(topologyReceipt.receiptVersion,'043BK6_compact_physical_workload_refs_v2')
+const compactSample=topologyReceipt.ticks.flatMap((tick:any)=>tick.groups.flatMap((group:any)=>group.riders.flatMap((work:any)=>work.workloadSlices)))
+ .find((slice:any)=>slice.sliceRef)
+assert.deepEqual(Object.keys(compactSample).sort(),['efficiencyMultiplier','grossCost','sliceRef','uncappedCost'])
+assert.deepEqual(Object.keys(compactSample.sliceRef).sort(),['fromSecond','groupId','raceSecond','riderId','sliceIndex','toSecond'])
+const compactWorkTree=topologyReceipt.ticks.map((tick:any)=>tick.groups.map((group:any)=>group.riders.map((work:any)=>work.workloadSlices)))
+const expandedWorkTree=topologyReceipt.ticks.map((tick:any)=>tick.groups.map((group:any)=>group.riders.map((work:any)=>
+ work.workloadSlices.map((row:any,index:number)=>({...group.slices[index],grossCost:row.grossCost,
+  efficiencyMultiplier:row.efficiencyMultiplier,uncappedCost:row.uncappedCost})))))
+const shortWorkloadMetric=workloadExpansionByteMetrics(topologyReceipt)
+assert.equal(shortWorkloadMetric.expandedBytes-shortWorkloadMetric.compactBytes,
+ serializedJsonUtf8ByteLength(expandedWorkTree)-serializedJsonUtf8ByteLength(compactWorkTree),
+ 'cached per-record byte-delta accounting must match materialized JSON arrays on the bounded control')
+const compactWorkOwner=topologyReceipt.ticks.flatMap((tick:any)=>tick.groups.map((group:any)=>({tick,group})))
+ .find(({tick,group}:any)=>group.slices.length>=2&&group.riders.some((work:any)=>work.workloadSlices.length>=2)&&
+  tick.groups.some((candidate:any)=>candidate.groupId!==group.groupId))!
+const refWork=(receipt:any,mutate:(owner:any,work:any)=>void)=>{
+ const owner=receipt.ticks.flatMap((tick:any)=>tick.groups.map((group:any)=>({tick,group})))
+  .find(({tick,group}:any)=>tick.raceSecond===compactWorkOwner.tick.raceSecond&&group.groupId===compactWorkOwner.group.groupId&&group.slices.length>=2)!
+ const work=owner.group.riders[0];mutate(owner,work);rehashTopology(receipt);return receipt
+}
+const missingWorkRef=refWork(structuredClone(topologyReceipt) as any,(_owner:any,work:any)=>{delete work.workloadSlices[0].sliceRef})
+assert.throws(()=>auditCombinedFullScaleReceipt(topologyEvidence,missingWorkRef),/compact workload reference/i,
+ 'the independent audit must reject a missing rehashed canonical movement-slice reference')
+const duplicatedWorkRef=refWork(structuredClone(topologyReceipt) as any,(_owner:any,work:any)=>{
+ work.workloadSlices[1].sliceRef=structuredClone(work.workloadSlices[0].sliceRef)})
+assert.throws(()=>auditCombinedFullScaleReceipt(topologyEvidence,duplicatedWorkRef),/compact workload reference/i,
+ 'the independent audit must reject a duplicated rehashed canonical movement-slice reference')
+const reorderedWorkRef=refWork(structuredClone(topologyReceipt) as any,(_owner:any,work:any)=>{
+ ;[work.workloadSlices[0].sliceRef,work.workloadSlices[1].sliceRef]=[work.workloadSlices[1].sliceRef,work.workloadSlices[0].sliceRef]})
+assert.throws(()=>auditCombinedFullScaleReceipt(topologyEvidence,reorderedWorkRef),/compact workload reference/i,
+ 'the independent audit must reject reordered rehashed movement-slice references')
+const crossGroupWorkRef=refWork(structuredClone(topologyReceipt) as any,(owner:any,work:any)=>{
+ const other=owner.tick.groups.find((group:any)=>group.groupId!==owner.group.groupId)
+ assert.ok(other,'topology fixture must provide a second group for cross-group reference rejection')
+ work.workloadSlices[0].sliceRef.groupId=other.groupId})
+assert.throws(()=>auditCombinedFullScaleReceipt(topologyEvidence,crossGroupWorkRef),/compact workload reference/i,
+ 'the independent audit must reject a rehashed reference into another physical group')
+const crossRiderWorkRef=refWork(structuredClone(topologyReceipt) as any,(_owner:any,work:any)=>{
+ work.workloadSlices[0].sliceRef.riderId=topologyRiders.find(r=>r.riderId!==work.riderId)!.riderId})
+assert.throws(()=>auditCombinedFullScaleReceipt(topologyEvidence,crossRiderWorkRef),/compact workload reference/i,
+ 'the independent audit must reject a rehashed reference to another rider identity')
+const forgedWorkValue=refWork(structuredClone(topologyReceipt) as any,(_owner:any,work:any)=>{work.workloadSlices[0].uncappedCost+=0.01})
+assert.throws(()=>auditCombinedFullScaleReceipt(topologyEvidence,forgedWorkValue),/compact workload reference|per-slice workload/i,
+ 'the independent audit must reject a rehashed forged individual workload value')
+console.log('PASS BK6 compact workload references reject missing, duplicate, reordered, cross-group and forged-value evidence before replay')
 const forgedReserve=rehashTopology(structuredClone(topologyReceipt) as any)
 const reserveId=forgedReserve.classification[0].riderId
 forgedReserve.classification[0].energy+=1;forgedReserve.terminalEnergy[reserveId]+=1
@@ -236,8 +312,10 @@ assert.ok(capReceipt.ticks.every((t:any)=>t.groups.filter((g:any)=>!g.finished).
 console.log(`INFO BK6 natural eight-group cap: riders=48, groups=${capMaxGroups}, splits=${capSplitEvents.length}, contacts=${capContacts.length}, multiContactTicks=${simultaneousContactTicks.length}, ticks=${capReceipt.ticks.length}, generation=${capGeneratedMs.toFixed(1)}ms, auditReplay=${capAuditedMs.toFixed(1)}ms`)
 console.log('PASS 2/4 natural eight-group formation and deterministic cap under independent audit')
 
-if(args.includes('--full-distance-100')||args.includes('--profile-10km')){
- const longBase=rosterEvidence(100),distanceKm=args.includes('--profile-10km')?10:100,scale=distanceKm/100
+if(args.some(x=>['--full-distance-100','--full-distance-150','--full-distance-200','--profile-10km'].includes(x))){
+ const distanceKm=args.includes('--profile-10km')?10:args.includes('--full-distance-150')?150:args.includes('--full-distance-200')?200:100
+ const riderCount=distanceKm>=150?distanceKm:100,extendedMode=distanceKm>=150
+ const longBase=rosterEvidence(riderCount),scale=distanceKm/100
  const km=(value:number)=>value*scale,elevation=(value:number)=>250+(value-250)*scale,seconds=(value:number)=>value*scale
  const longRiders:StageInput['riders']=longBase.stage.riders.map((r,i)=>({...r,condition:{startingEnergy:62+(i%7)*5,
   fatigueBeforeStage:r.condition?.fatigueBeforeStage??0,morale:r.condition?.morale??50,availabilityStatus:r.condition?.availabilityStatus??'fit'},attributes:{
@@ -251,29 +329,44 @@ if(args.includes('--full-distance-100')||args.includes('--profile-10km')){
   directionalWind:{scope:'synthetic_constant_bearing',courseBearingDegrees:0,windFromDegrees:0},
   courseBearingSegments:[{fromKm:0,toKm:km(20),courseBearingDegrees:0},{fromKm:km(20),toKm:km(45),courseBearingDegrees:90},
    {fromKm:km(45),toKm:km(70),courseBearingDegrees:180},{fromKm:km(70),toKm:distanceKm,courseBearingDegrees:270}]}
+  const weatherId=extendedMode?'full-distance':'100km',clearingAt=seconds(extendedMode?3000:5400),clearingWind=extendedMode?4:8
  const longEvidence:CombinedFullScaleEvidence={...longBase,stage:longStage,openingWeather:longWeather,
-  weatherIntervals:[{id:'100km-calm',fromSecond:0,condition:'clear',windSpeedKmh:12,windFromDegrees:0,averageTemperatureC:18,precipitationMm:0},
-   {id:'100km-rain-crosswind',fromSecond:seconds(1800),condition:'rain',windSpeedKmh:28,windFromDegrees:90,averageTemperatureC:12,precipitationMm:5},
-   {id:'100km-clearing',fromSecond:seconds(5400),condition:'clear',windSpeedKmh:8,windFromDegrees:180,averageTemperatureC:15,precipitationMm:0}],
+   weatherIntervals:[{id:`${weatherId}-calm`,fromSecond:0,condition:'clear',windSpeedKmh:12,windFromDegrees:0,averageTemperatureC:18,precipitationMm:0},
+    {id:`${weatherId}-rain-crosswind`,fromSecond:seconds(1800),condition:'rain',windSpeedKmh:28,windFromDegrees:90,averageTemperatureC:12,precipitationMm:5},
+    {id:extendedMode?'full-distance-weakening-wind':'100km-clearing',fromSecond:clearingAt,condition:'clear',windSpeedKmh:clearingWind,windFromDegrees:180,averageTemperatureC:15,precipitationMm:0}],
   materialSegments:[{fromKm:0,toKm:km(20),surface:'asphalt'},{fromKm:km(20),toKm:km(24),surface:'moderate_cobble'},
    {fromKm:km(24),toKm:km(60),surface:'asphalt'},{fromKm:km(60),toKm:km(65),surface:'severe_cobble'},
    {fromKm:km(65),toKm:distanceKm,surface:'asphalt'}],
   roadGeometry:[{fromKm:0,toKm:km(20),cornerRadiusMeters:null},{fromKm:km(20),toKm:km(24),cornerRadiusMeters:22},
    {fromKm:km(24),toKm:km(60),cornerRadiusMeters:null},{fromKm:km(60),toKm:km(65),cornerRadiusMeters:16},
    {fromKm:km(65),toKm:distanceKm,cornerRadiusMeters:null}],
-  wetnessIntervals:[{id:'100km-dry',fromSecond:0,surface:'dry'},{id:'100km-wet',fromSecond:seconds(1800),surface:'wet'},
-   {id:'100km-saturated',fromSecond:seconds(2100),surface:'saturated'},{id:'100km-drying',fromSecond:seconds(5400),surface:'dry'}],
+    wetnessIntervals:[{id:`${weatherId}-dry`,fromSecond:0,surface:'dry'},{id:`${weatherId}-wet`,fromSecond:seconds(1800),surface:'wet'},
+     {id:`${weatherId}-saturated`,fromSecond:seconds(2100),surface:'saturated'},{id:`${weatherId}-drying`,fromSecond:clearingAt,surface:'dry'}],
   descendingCapabilities:longStage.riders.map(r=>({riderId:r.riderId,score:r.attributes.climbing??r.attributes.stamina})),
   supply:Object.fromEntries(longStage.riders.map(r=>[r.riderId,1])),
   echelon:{...longBase.echelon,roadWidthSegments:[{fromKm:0,toKm:km(20),widthMeters:7},{fromKm:km(20),toKm:km(24),widthMeters:5},
    {fromKm:km(24),toKm:km(60),widthMeters:8},{fromKm:km(60),toKm:km(65),widthMeters:4.5},
-   {fromKm:km(65),toKm:distanceKm,widthMeters:7}]}}
+    {fromKm:km(65),toKm:distanceKm,widthMeters:7}]},
+   physicalMode:extendedMode?'bk4':'bk3',
+   ...(extendedMode?{
+    equipment:{provenance:'synthetic_review_fixture' as const,terrainProfile:calculateStageProfileCategory(longStage).category,
+     rows:longRiders.map(r=>({riderId:r.riderId,teamId:r.teamId,equipmentStagePerformancePct:5,
+      components:(['frame','wheelset','tires','groupset','helmet','shoes'] as const).map(category=>({category,
+       resourceId:`${r.riderId}-${category}`,conditionPercent:category==='tires'?92:100}))}))},
+    incident:{provenance:'synthetic_review_fixture' as const,incidentId:`bk6-${distanceKm}km-controlled-repair`,
+     riderId:longRiders[0].riderId,helperRiderId:longRiders.find((r,i)=>i>0&&r.teamId===longRiders[0].teamId)!.riderId,
+     onsetSecond:30,repairSeconds:120,energyLossPoints:4}
+   }: {})}
  resetCanonicalSerializationDiagnostics();resetCombinedPhysicalDiagnostics()
  const genStart=performance.now(),longReceipt=runCombinedFullScalePhysicalStage(longEvidence),generationMs=performance.now()-genStart
  const generationHashMetrics=readCanonicalSerializationDiagnostics()
  const generationSimulationMetrics=readCombinedPhysicalDiagnostics()
  console.log(`INFO BK6 ${distanceKm}km generation completed: ${generationMs.toFixed(1)}ms; receipt construction and independent audit pending`)
  const receiptBytes=serializedJsonUtf8ByteLength(longReceipt),afterGeneration=process.memoryUsage()
+  const workloadBytes=serializedJsonUtf8ByteLength(longReceipt.ticks.map((tick:any)=>tick.groups.map((group:any)=>group.riders.map((work:any)=>work.workloadSlices))))
+  const workloadExpansion=workloadExpansionByteMetrics(longReceipt)
+  const expandedWorkloadBytes=workloadExpansion.expandedBytes
+  const legacyExpandedReceiptBytes=receiptBytes+expandedWorkloadBytes-workloadExpansion.compactBytes
  const expandedEchelonBytes=serializedJsonUtf8ByteLength(expandedLegacyEchelonTimeline(longReceipt.ticks))
  resetCanonicalSerializationDiagnostics();resetCombinedPhysicalDiagnostics()
  const auditStart=performance.now();assert.equal(auditCombinedFullScaleReceipt(longEvidence,longReceipt),true);const auditReplayMs=performance.now()-auditStart
@@ -284,10 +377,26 @@ if(args.includes('--full-distance-100')||args.includes('--profile-10km')){
  const replayStart=performance.now(),replayOnly=runCombinedFullScalePhysicalStage(longEvidence),replayOnlyMs=performance.now()-replayStart
  const replayHashMetrics=readCanonicalSerializationDiagnostics(),replaySimulationMetrics=readCombinedPhysicalDiagnostics()
  assert.deepEqual(replayOnly,longReceipt,'standalone deterministic replay must exactly match the audited receipt')
- assert.equal(longReceipt.classification.length,100);assert.deepEqual(longReceipt.classification.map((r:any)=>r.rank),Array.from({length:100},(_,i)=>i+1))
+  assert.equal(longReceipt.classification.length,riderCount);assert.deepEqual(longReceipt.classification.map((r:any)=>r.rank),Array.from({length:riderCount},(_,i)=>i+1))
  const splits=longReceipt.ticks.flatMap((t:any)=>t.separations),contacts=longReceipt.ticks.flatMap((t:any)=>t.contacts)
- console.log(`INFO BK6 ${distanceKm}km benchmark: riders=100 ticks=${longReceipt.ticks.length} slices=${longReceipt.ticks.reduce((n:number,t:any)=>n+t.groups.reduce((m:number,g:any)=>m+g.slices.length,0),0)} splits=${splits.length} contacts=${contacts.length} finishSpanSeconds=${longReceipt.classification.at(-1)!.finishTimeSeconds-longReceipt.classification[0].finishTimeSeconds}`)
- console.log(`INFO BK6 ${distanceKm}km metrics: generationMs=${generationMs.toFixed(1)} auditPlusMandatoryReplayMs=${auditReplayMs.toFixed(1)} replayOnlyMs=${replayOnlyMs.toFixed(1)} receiptJsonBytes=${receiptBytes} heapAfterGenerationMiB=${(afterGeneration.heapUsed/1048576).toFixed(1)} heapAfterAuditMiB=${(afterAudit.heapUsed/1048576).toFixed(1)} rssAfterGenerationMiB=${(afterGeneration.rss/1048576).toFixed(1)} rssAfterAuditMiB=${(afterAudit.rss/1048576).toFixed(1)} expandedLegacyEchelonSectionBytes=${expandedEchelonBytes} compactReferenceSectionBytes=${serializedJsonUtf8ByteLength(longReceipt.echelonTicks)}`)
+  const crosswindSplits=splits.filter((event:any)=>event.trigger==='crosswind'),incidents=longReceipt.incidentEvents??[]
+  const allSlices=longReceipt.ticks.flatMap((tick:any)=>tick.groups.flatMap((group:any)=>group.slices))
+  const wetCobbleSlices=allSlices.filter((slice:any)=>slice.materialSurface!=='asphalt'&&slice.wetnessIntervalId!==`${weatherId}-dry`).length
+  const nonzeroEquipment=Object.values(longReceipt.equipmentAdjustments??{}).filter((value:any)=>value!==0).length
+  if(extendedMode){
+   const incidentKinds=new Set(incidents.map((event:any)=>event.kind))
+   assert.ok(contacts.length>0,'extended full-distance BK4 stage must exhibit actual physical pursuit and contact')
+   assert.ok(crosswindSplits.length>0,'extended full-distance BK4 stage must exhibit actual crosswind-induced separation')
+   assert.ok(wetCobbleSlices>0,'extended full-distance BK4 stage must cross wet cobbled sectors')
+   assert.ok(new Set(allSlices.map((slice:any)=>slice.sourceWeatherSnapshotId)).size>=3,'extended stage must use all three chronological weather regimes')
+   assert.equal(nonzeroEquipment,riderCount,'every extended-stage rider must have a non-neutral validated equipment adjustment')
+   for(const kind of ['incident_onset','repair_complete','helper_pickup'])assert.ok(incidentKinds.has(kind),
+    `extended stage must exercise controlled incident, repair and teammate assistance (${kind})`)
+  }
+  console.log(`INFO BK6 ${distanceKm}km benchmark: riders=${riderCount} ticks=${longReceipt.ticks.length} slices=${allSlices.length} splits=${splits.length} crosswindSplits=${crosswindSplits.length} contacts=${contacts.length} incidentKinds=${incidents.map((event:any)=>event.kind).join(',')} nonzeroEquipmentRiders=${nonzeroEquipment} wetCobbleSlices=${wetCobbleSlices} weatherSnapshots=${new Set(allSlices.map((slice:any)=>slice.sourceWeatherSnapshotId)).size} finishSpanSeconds=${longReceipt.classification.at(-1)!.finishTimeSeconds-longReceipt.classification[0].finishTimeSeconds}`)
+  console.log(`INFO BK6 ${distanceKm}km metrics: generationMs=${generationMs.toFixed(1)} auditPlusMandatoryReplayMs=${auditReplayMs.toFixed(1)} replayOnlyMs=${replayOnlyMs.toFixed(1)} receiptJsonBytes=${receiptBytes} projectedLegacyExpandedReceiptBytes=${legacyExpandedReceiptBytes} expandedWorkloadArraysBytes=${expandedWorkloadBytes} compactWorkloadArraysBytes=${workloadExpansion.compactBytes} duplicatedPhysicalEvidenceBytes=${expandedWorkloadBytes-workloadExpansion.compactBytes} workloadArrayTreeBytes=${workloadBytes} receiptBytesSavedByCompactWorkloadRefs=${legacyExpandedReceiptBytes-receiptBytes} heapAfterGenerationMiB=${(afterGeneration.heapUsed/1048576).toFixed(1)} heapAfterAuditMiB=${(afterAudit.heapUsed/1048576).toFixed(1)} rssAfterGenerationMiB=${(afterGeneration.rss/1048576).toFixed(1)} rssAfterAuditMiB=${(afterAudit.rss/1048576).toFixed(1)} expandedLegacyEchelonSectionBytes=${expandedEchelonBytes} compactReferenceSectionBytes=${serializedJsonUtf8ByteLength(longReceipt.echelonTicks)}`)
  console.log(`INFO BK6 ${distanceKm}km work counters: generationSimulations=${generationSimulationMetrics.physicalSimulationInvocations} generationFullScaleRuns=${generationSimulationMetrics.fullScaleRunnerInvocations} generationHashValues=${generationHashMetrics.hashValueCalls} generationCanonicalPasses=${generationHashMetrics.canonicalTraversalPasses} generationReceiptHashes=${generationHashMetrics.fullScaleReceiptHashOperations} auditSimulations=${auditSimulationMetrics.physicalSimulationInvocations} auditFullScaleRuns=${auditSimulationMetrics.fullScaleRunnerInvocations} auditHashValues=${auditHashMetrics.hashValueCalls} auditCanonicalPasses=${auditHashMetrics.canonicalTraversalPasses} auditReceiptHashes=${auditHashMetrics.fullScaleReceiptHashOperations} replaySimulations=${replaySimulationMetrics.physicalSimulationInvocations} replayFullScaleRuns=${replaySimulationMetrics.fullScaleRunnerInvocations} replayHashValues=${replayHashMetrics.hashValueCalls}`)
- console.log(`PASS ${distanceKm===100?'3/4 100 km':'profile'} synthetic stage complete with full independent audit and deterministic replay`)
+  console.log(`PASS ${distanceKm>=150?`full-distance ${riderCount} riders/${distanceKm} km`:distanceKm===100?'3/4 100 km':'profile'} synthetic stage complete with full independent audit and deterministic replay`)
 }
+await new Promise(resolve=>setTimeout(resolve,150));await rssSampler.terminate()
+console.log(`INFO BK6 sampledPeakRssMiB=${Atomics.load(rssSamplerState,0).toFixed(1)} rssSampleIntervalMs=100 samples=${Atomics.load(rssSamplerState,1)}`)
