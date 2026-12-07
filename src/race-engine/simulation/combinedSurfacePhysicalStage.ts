@@ -13,7 +13,7 @@ import {calculateWeatherPerformanceEffects} from './weatherPerformanceEffects'
 import {calculateCourseWindEnergy} from './calculateCourseWindEnergy'
 import {calculateWeatherFatigueForSlices} from './runtimeWeatherFatigue'
 import {DynamicRaceWeather,type WeatherInterval} from './dynamicRaceWeather'
-import {createCanonicalHashedValue} from './canonicalSerialization'
+import {deterministicHashValue} from './canonicalSerialization'
 import {COBBLED_POLICY,cobbledSuitabilityScore,cobbledSurfaceEffects,validateCobbledSchedule,type CobbledRiderAttributes,type CobbledSegment,type CobbledSurface} from './cobbledTerrainPhysics'
 import {calculateWetRoadSpeedCapKmh,WET_ROAD_POLICY,type RoadSurface} from '../../../scripts/uranius-wet-road-downhill-review'
 import {buildEchelonFormation,roadWidthAtCourseKm,validateEchelonReviewPolicy,validateRoadWidthSegments,
@@ -60,7 +60,21 @@ export interface CombinedPhysicalReceipt{
 }
 const fail:(ok:unknown,message:string)=>asserts ok=(ok,message)=>{if(!ok)throw Error(`043BK.1 ${message}`)}
 const close=(a:number,b:number,t=1e-8)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=t
-const eq=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b)
+function eq(a:unknown,b:unknown,seen=new WeakMap<object,WeakSet<object>>()):boolean{
+ if(a===b)return true
+ if(a===null||b===null||typeof a!=='object'||typeof b!=='object')return false
+ if(Array.isArray(a)||Array.isArray(b)){
+  if(!Array.isArray(a)||!Array.isArray(b)||a.length!==b.length)return false
+  let paired=seen.get(a);if(paired?.has(b))return true;if(!paired){paired=new WeakSet<object>();seen.set(a,paired)}paired.add(b)
+  for(let i=0;i<a.length;i+=1)if(!eq(a[i],b[i],seen))return false
+  return true
+ }
+ let paired=seen.get(a);if(paired?.has(b))return true;if(!paired){paired=new WeakSet<object>();seen.set(a,paired)}paired.add(b)
+ const left=Object.keys(a as object).sort(),right=Object.keys(b as object).sort()
+ if(left.length!==right.length||left.some((key,index)=>key!==right[index]))return false
+ for(const key of left)if(!eq((a as Record<string,unknown>)[key],(b as Record<string,unknown>)[key],seen))return false
+ return true
+}
 function attrForCobble(r:RiderState):CobbledRiderAttributes{
  const a=r.attributes
  fail(Number.isFinite(a.raceIq),'raceIq is required by the recovered cobble suitability adapter')
@@ -208,11 +222,11 @@ export function runCombinedSurfacePhysicalStage(e:CombinedSurfaceEvidence):Combi
   fail(finished||position<e.stage.distanceKm,'stage may not advance beyond finish')
  }
  const results=ids.map(riderId=>({riderId,finishTimeSeconds:raceSecond,energy:energy[riderId],rank:0})).sort((a,b)=>a.finishTimeSeconds-b.finishTimeSeconds||a.riderId.localeCompare(b.riderId)).map((r,i)=>({...r,rank:i+1}))
- const classificationSha256=createCanonicalHashedValue(results).hash
- const evidenceSha256=createCanonicalHashedValue(e).hash
+ const classificationSha256=deterministicHashValue(results)
+ const evidenceSha256=deterministicHashValue(e)
  const value={evidenceSha256,ticks,classification:results,classificationSha256,terminalEnergy:energy,terminalWeatherFatigueDiagnostic:weatherFatigue,
   official:false as const,hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const}
- return {...value,evidence:e,results,hash:createCanonicalHashedValue(value).hash}
+ return {...value,evidence:e,results,hash:deterministicHashValue(value)}
 }
 export function auditCombinedSurfaceReceipt(e:CombinedSurfaceEvidence,receipt:CombinedPhysicalReceipt):true{
  const {initial,weather,caps}=validateEvidence(e)
@@ -221,7 +235,7 @@ export function auditCombinedSurfaceReceipt(e:CombinedSurfaceEvidence,receipt:Co
  fail(eq(receipt.evidence,e),'receipt evidence payload differs from the independently pinned input')
  const ids=initial.groups[Object.keys(initial.groups)[0]].riderIds.slice().sort(),energy=Object.fromEntries(ids.map(id=>[id,initial.riders[id].energy])) as Record<string,number>
  const fatigue=Object.fromEntries(ids.map(id=>[id,0])) as Record<string,number>,combined=combineTimelines(e,weather),boundaries=allSpatialBoundaries(e)
- fail(receipt.evidenceSha256===createCanonicalHashedValue(e).hash,'receipt is not bound to the reviewed synthetic evidence')
+ fail(receipt.evidenceSha256===deterministicHashValue(e),'receipt is not bound to the reviewed synthetic evidence')
  let position=0,raceSecond=0,finished=false
  for(const [tickIndex,tick] of receipt.ticks.entries()){
   fail(!finished&&tick.raceSecond===raceSecond&&tick.groupId==='g0'&&eq(tick.riderIds,ids)&&tick.fromKm===position&&Array.isArray(tick.movement?.slices)&&tick.movement.slices.length>0,
@@ -324,12 +338,12 @@ export function auditCombinedSurfaceReceipt(e:CombinedSurfaceEvidence,receipt:Co
  fail(finished&&receipt.ticks.at(-1)!.movement.finished,'combined receipt did not finish exactly once')
  const expectedResults=ids.map(riderId=>({riderId,finishTimeSeconds:raceSecond,energy:energy[riderId],rank:0})).sort((a,b)=>a.finishTimeSeconds-b.finishTimeSeconds||a.riderId.localeCompare(b.riderId)).map((r,i)=>({...r,rank:i+1}))
  fail(eq(receipt.results,expectedResults)&&eq(receipt.classification,expectedResults)&&eq(receipt.terminalEnergy,energy)&&
-  eq(receipt.terminalWeatherFatigueDiagnostic,fatigue)&&receipt.classificationSha256===createCanonicalHashedValue(expectedResults).hash,
+  eq(receipt.terminalWeatherFatigueDiagnostic,fatigue)&&receipt.classificationSha256===deterministicHashValue(expectedResults),
   'terminal energy, fatigue diagnostic or classification does not reconcile')
  const hashValue={evidenceSha256:receipt.evidenceSha256,ticks:receipt.ticks,classification:receipt.classification,
   classificationSha256:receipt.classificationSha256,terminalEnergy:receipt.terminalEnergy,
   terminalWeatherFatigueDiagnostic:receipt.terminalWeatherFatigueDiagnostic,official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
- fail(receipt.hash===createCanonicalHashedValue(hashValue).hash,'canonical combined receipt digest mismatch')
+ fail(receipt.hash===deterministicHashValue(hashValue),'canonical combined receipt digest mismatch')
  return true
 }
 export function verifyCombinedSurfaceReplay(e:CombinedSurfaceEvidence,receipt:CombinedPhysicalReceipt){
@@ -958,10 +972,10 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
  }
  const classification=ids.map(riderId=>({riderId,finishTimeSeconds:finishedAt[riderId],energy:terminalEnergy[riderId],rank:0}))
   .sort((a,b)=>a.finishTimeSeconds-b.finishTimeSeconds||a.riderId.localeCompare(b.riderId)).map((r,i)=>({...r,rank:i+1}))
- const baseValue={evidenceSha256:createCanonicalHashedValue(e).hash,ticks,classification,classificationSha256:createCanonicalHashedValue(classification).hash,
+ const baseValue={evidenceSha256:deterministicHashValue(e),ticks,classification,classificationSha256:deterministicHashValue(classification),
   terminalEnergy:Object.fromEntries(ids.map(id=>[id,classification.find(r=>r.riderId===id)!.energy])),official:false as const,hostedWriteAllowed:false as const,
   sportingAllowed:false as const,accountingAllowed:false as const}
- return {...baseValue,evidence:e,hash:createCanonicalHashedValue(baseValue).hash}
+ return {...baseValue,evidence:e,hash:deterministicHashValue(baseValue)}
 }
 export function runCombinedGroupPursuitPhysicalStage(e:CombinedGroupPursuitEvidence):CombinedGroupPursuitReceipt{
  return runCombinedGroupPursuitCore(e)
@@ -995,10 +1009,10 @@ export function runCombinedCrosswindEchelonPhysicalStage(e:CombinedCrosswindEche
    splitReasons:tick.separations.map((event:any)=>({sourceGroupId:event.sourceGroupId,trigger:event.trigger??'cobble',atSecond:event.raceSecond,atKm:event.kilometre,
     riderIds:event.riderIds,exposureByRider:event.crosswindExposureByRider??{},overlapResolution:event.overlapResolution??null}))}
  })
- const value={evidenceSha256:createCanonicalHashedValue(e).hash,ticks,classification:baseReceipt.classification,
+ const value={evidenceSha256:deterministicHashValue(e),ticks,classification:baseReceipt.classification,
   classificationSha256:baseReceipt.classificationSha256,terminalEnergy:baseReceipt.terminalEnergy,
   echelonTicks,official:false as const,hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const}
- return {...value,evidence:e,echelonTicks,hash:createCanonicalHashedValue(value).hash}
+ return {...value,evidence:e,echelonTicks,hash:deterministicHashValue(value)}
 }
 function bk4EchelonChronology(ticks:readonly any[]){
  const history=new Map<string,{ordinal:number;members:string;eligible:string}>()
@@ -1030,11 +1044,11 @@ export function runCombinedIncidentEquipmentPhysicalStage(e:CombinedIncidentEqui
  const incidentEvents=core.ticks.flatMap((tick:any)=>tick.incidentEvents??[]),echelonTicks=bk4EchelonChronology(core.ticks)
  bk2Fail(incidentEvents.filter((x:any)=>x.kind==='incident_onset').length===1&&incidentEvents.some((x:any)=>x.kind==='repair_complete'),
   'frozen incident did not reach its onset and scheduled repair completion')
- const value={evidenceSha256:createCanonicalHashedValue(e).hash,ticks:core.ticks,classification:core.classification,
+  const value={evidenceSha256:deterministicHashValue(e),ticks:core.ticks,classification:core.classification,
   classificationSha256:core.classificationSha256,terminalEnergy:core.terminalEnergy,echelonTicks,incidentEvents,
   equipmentAdjustments:runtime.adjustments,official:false as const,hostedWriteAllowed:false as const,
   sportingAllowed:false as const,accountingAllowed:false as const}
- return {...value,evidence:e,hash:createCanonicalHashedValue(value).hash}
+  return {...value,evidence:e,hash:deterministicHashValue(value)}
 }
 function fullScaleAsBK3(e:CombinedFullScaleEvidence):CombinedCrosswindEchelonEvidence{
  const {mode:_,physicalMode:__,topologyPolicy:___,equipment:____,incident:_____,...base}=e
@@ -1069,19 +1083,19 @@ export function runCombinedFullScalePhysicalStage(e:CombinedFullScaleEvidence):C
  const incidentEvents=core.ticks.flatMap((tick:any)=>tick.incidentEvents??[])
  const echelonTicks=bk4EchelonChronology(core.ticks)
  const equipmentAdjustments=validated.runtime?.adjustments
- const value={evidenceSha256:createCanonicalHashedValue(e).hash,physicalMode:e.physicalMode,ticks:core.ticks,
+ const value={evidenceSha256:deterministicHashValue(e),physicalMode:e.physicalMode,ticks:core.ticks,
   classification:core.classification,classificationSha256:core.classificationSha256,terminalEnergy:core.terminalEnergy,
   echelonTicks,...(validated.runtime?{incidentEvents,equipmentAdjustments}:{}),official:false as const,
   hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const}
- return {...value,evidence:e,hash:createCanonicalHashedValue(value).hash}
+ return {...value,evidence:e,hash:deterministicHashValue(value)}
 }
 function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:CombinedGroupPursuitReceipt,context?:BK3Context,extension?:BK4Runtime,topology:BK2Topology=BK2_LEGACY_TOPOLOGY):true{
  const {initial,weather,caps,base}=validateBK2(e,topology);bk2Fail(receipt&&receipt.official===false&&receipt.hostedWriteAllowed===false&&receipt.sportingAllowed===false&&receipt.accountingAllowed===false,'authority flags are invalid')
- bk2Fail(eq(receipt.evidence,e)&&receipt.evidenceSha256===createCanonicalHashedValue(e).hash,'receipt is not bound to exact frozen evidence')
+ bk2Fail(eq(receipt.evidence,e)&&receipt.evidenceSha256===deterministicHashValue(e),'receipt is not bound to exact frozen evidence')
  bk2Fail(Array.isArray(receipt.ticks)&&receipt.ticks.length>0,'empty or malformed race receipt')
  const digest={evidenceSha256:receipt.evidenceSha256,ticks:receipt.ticks,classification:receipt.classification,classificationSha256:receipt.classificationSha256,
   terminalEnergy:receipt.terminalEnergy,official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
- bk2Fail(receipt.hash===createCanonicalHashedValue(digest).hash,'canonical race digest mismatch')
+ bk2Fail(receipt.hash===deterministicHashValue(digest),'canonical race digest mismatch')
  const allRiders=new Set(e.stage.riders.map(r=>r.riderId)),allIds=[...allRiders].sort(),spatialBoundaries=allSpatialBoundaries(base,context?.roadWidths)
  const combined=combineTimelines(base,weather,context?.echelonPolicy.rotationDurationSeconds)
  const openingGroupId='g0',openingIds=initial.groups[Object.keys(initial.groups)[0]].riderIds.slice().sort()
@@ -1130,6 +1144,10 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
    'contact or separation event list is malformed or exceeds the supported per-tick topology')
   const intervals=new Map<string,Array<[number,number]>>(),rowByGroup=new Map<string,any>()
   for(const row of tick.groups){bk2Fail(!rowByGroup.has(row.groupId),'a group was processed more than once in one world tick');rowByGroup.set(row.groupId,row)}
+   const orderedContacts=tick.contacts.slice().sort((a:any,b:any)=>a.atSecond-b.atSecond||
+    a.followerGroupId.localeCompare(b.followerGroupId)||a.targetGroupId.localeCompare(b.targetGroupId))
+   bk2Fail(eq(tick.contacts,orderedContacts),
+    'contact events are not in deterministic chronological order with stable group-id tie handling')
   const openingRows=tick.groups.filter((row:any)=>close(row.fromSecond,tick.raceSecond))
   const inTickMergedIds=new Set(tick.contacts.map((event:any)=>event.mergedGroupId))
    bk2Fail(openingRows.length===activeState.size&&activeState.size<=topology.maximumGroups,
@@ -1426,13 +1444,13 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
  }
  const auditedClassification=allIds.map(riderId=>({riderId,finishTimeSeconds:finishTimes[riderId],energy:finishEnergy[riderId],rank:0}))
   .sort((a,b)=>a.finishTimeSeconds-b.finishTimeSeconds||a.riderId.localeCompare(b.riderId)).map((row,index)=>({...row,rank:index+1}))
- const classificationMatches=eq(receipt.classification,auditedClassification),classificationHashMatches=receipt.classificationSha256===createCanonicalHashedValue(auditedClassification).hash
+  const classificationMatches=eq(receipt.classification,auditedClassification),classificationHashMatches=receipt.classificationSha256===deterministicHashValue(auditedClassification)
  const auditedTerminal=Object.fromEntries(auditedClassification.slice().sort((a,b)=>a.riderId.localeCompare(b.riderId)).map(row=>[row.riderId,row.energy]))
  const terminalMatches=eq(receipt.terminalEnergy,auditedTerminal)
  const classificationMismatch=receipt.classification.findIndex((row,index)=>!eq(row,auditedClassification[index]))
  bk2Fail(classificationMatches&&classificationHashMatches&&terminalMatches,
   `final classification or terminal reserve does not follow audited rider paths (rows=${classificationMatches}; hash=${classificationHashMatches}; terminal=${terminalMatches}; mismatch=${classificationMismatch}; actual=${JSON.stringify(receipt.classification[classificationMismatch])}; expected=${JSON.stringify(auditedClassification[classificationMismatch])})`)
- const replay=runCombinedGroupPursuitCore(e,context,extension?{...extension,started:false,phase:'pending',affectedGroupId:undefined,
+  const replay=runCombinedGroupPursuitCore(e,context,extension?{...extension,started:false,phase:'pending',affectedGroupId:undefined,
    helperGroupId:undefined,parentGroupId:undefined,repairUntil:undefined,helperReleased:false,events:[]}:undefined,topology)
  bk2Fail(eq(receipt,replay),'independent topology, movement, contact, workload or classification replay differs')
  return true
@@ -1678,26 +1696,26 @@ export function auditCombinedGroupPursuitReceipt(e:CombinedGroupPursuitEvidence,
  return auditCombinedGroupPursuitCore(e,receipt)
 }
 function bk3ReceiptAsBK2(e:CombinedCrosswindEchelonEvidence,r:CombinedCrosswindEchelonReceipt):CombinedGroupPursuitReceipt{
- const baseEvidence=bk3AsBK2(e),baseValue={evidenceSha256:createCanonicalHashedValue(baseEvidence).hash,ticks:r.ticks,
+ const baseEvidence=bk3AsBK2(e),baseValue={evidenceSha256:deterministicHashValue(baseEvidence),ticks:r.ticks,
   classification:r.classification,classificationSha256:r.classificationSha256,terminalEnergy:r.terminalEnergy,
   official:false as const,hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const}
- return {...baseValue,evidence:baseEvidence,hash:createCanonicalHashedValue(baseValue).hash}
+ return {...baseValue,evidence:baseEvidence,hash:deterministicHashValue(baseValue)}
 }
 function bk4ReceiptAsBK3(e:CombinedCrosswindEchelonEvidence,r:CombinedIncidentEquipmentReceipt):CombinedCrosswindEchelonReceipt{
- const evidence=e,baseValue={evidenceSha256:createCanonicalHashedValue(evidence).hash,ticks:r.ticks,
+ const evidence=e,baseValue={evidenceSha256:deterministicHashValue(evidence),ticks:r.ticks,
   classification:r.classification,classificationSha256:r.classificationSha256,terminalEnergy:r.terminalEnergy,echelonTicks:r.echelonTicks,
   official:false as const,hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const}
- return {...baseValue,evidence,hash:createCanonicalHashedValue(baseValue).hash}
+ return {...baseValue,evidence,hash:deterministicHashValue(baseValue)}
 }
 export function auditCombinedCrosswindEchelonReceipt(e:CombinedCrosswindEchelonEvidence,r:CombinedCrosswindEchelonReceipt,topology:BK2Topology=BK2_LEGACY_TOPOLOGY):true{
   const {context}=validateBK3(e,topology)
  bk2Fail(r&&r.official===false&&r.hostedWriteAllowed===false&&r.sportingAllowed===false&&r.accountingAllowed===false,
   '043BK.3 remains non-authoritative and offline-only')
- bk2Fail(eq(r.evidence,e)&&r.evidenceSha256===createCanonicalHashedValue(e).hash&&Array.isArray(r.echelonTicks)&&r.echelonTicks.length===r.ticks.length,
+ bk2Fail(eq(r.evidence,e)&&r.evidenceSha256===deterministicHashValue(e)&&Array.isArray(r.echelonTicks)&&r.echelonTicks.length===r.ticks.length,
   '043BK.3 receipt is not bound to complete frozen evidence and echelon chronology')
  const wrapperValue={evidenceSha256:r.evidenceSha256,ticks:r.ticks,classification:r.classification,classificationSha256:r.classificationSha256,
   terminalEnergy:r.terminalEnergy,echelonTicks:r.echelonTicks,official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
- bk2Fail(r.hash===createCanonicalHashedValue(wrapperValue).hash,'043BK.3 canonical receipt digest mismatch')
+ bk2Fail(r.hash===deterministicHashValue(wrapperValue),'043BK.3 canonical receipt digest mismatch')
  const baseReceipt=bk3ReceiptAsBK2(e,r)
   auditCombinedCrosswindChronology(e,r,context,undefined,topology)
   auditCombinedGroupPursuitCore(baseReceipt.evidence,baseReceipt,context,undefined,topology)
@@ -1739,16 +1757,16 @@ export function auditCombinedIncidentEquipmentReceipt(e:CombinedIncidentEquipmen
   const {base,context,runtime,caps,weather}=validateBK4(e,topology),ids=e.stage.riders.map(x=>x.riderId).sort()
  bk2Fail(r&&r.official===false&&r.hostedWriteAllowed===false&&r.sportingAllowed===false&&r.accountingAllowed===false,
   '043BK.4 remains offline and non-authoritative')
- bk2Fail(eq(r.evidence,e)&&r.evidenceSha256===createCanonicalHashedValue(e).hash&&
+ bk2Fail(eq(r.evidence,e)&&r.evidenceSha256===deterministicHashValue(e)&&
   eq(r.equipmentAdjustments,runtime.adjustments),'receipt is not bound to complete frozen equipment and incident evidence')
  const digest={evidenceSha256:r.evidenceSha256,ticks:r.ticks,classification:r.classification,classificationSha256:r.classificationSha256,
   terminalEnergy:r.terminalEnergy,echelonTicks:r.echelonTicks,incidentEvents:r.incidentEvents,equipmentAdjustments:r.equipmentAdjustments,
   official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
- bk2Fail(r.hash===createCanonicalHashedValue(digest).hash,'canonical BK4 receipt digest mismatch')
- const baseEvidence=bk3AsBK2(base),baseValue={evidenceSha256:createCanonicalHashedValue(baseEvidence).hash,ticks:r.ticks,
+ bk2Fail(r.hash===deterministicHashValue(digest),'canonical BK4 receipt digest mismatch')
+ const baseEvidence=bk3AsBK2(base),baseValue={evidenceSha256:deterministicHashValue(baseEvidence),ticks:r.ticks,
   classification:r.classification,classificationSha256:r.classificationSha256,terminalEnergy:r.terminalEnergy,
   official:false as const,hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const}
- const baseReceipt:CombinedGroupPursuitReceipt={...baseValue,evidence:baseEvidence,hash:createCanonicalHashedValue(baseValue).hash}
+ const baseReceipt:CombinedGroupPursuitReceipt={...baseValue,evidence:baseEvidence,hash:deterministicHashValue(baseValue)}
  const crosswindReceipt=bk4ReceiptAsBK3(base,r)
   auditCombinedCrosswindChronology(base,crosswindReceipt,context,{...runtime,started:false,phase:'pending',affectedGroupId:undefined,
    helperGroupId:undefined,parentGroupId:undefined,repairUntil:undefined,helperReleased:false,events:[]},topology)
@@ -1836,11 +1854,11 @@ export function auditCombinedIncidentEquipmentReceipt(e:CombinedIncidentEquipmen
  bk2Fail(eq(r.echelonTicks,expectedEchelon),'echelon chronology does not bind to recorded physical movement')
   const replay=runCombinedGroupPursuitCore(bk3AsBK2(base),context,{...runtime,started:false,phase:'pending',events:[]},topology)
  const incidentEvents=replay.ticks.flatMap((tick:any)=>tick.incidentEvents??[])
- const value={evidenceSha256:createCanonicalHashedValue(e).hash,ticks:replay.ticks,classification:replay.classification,
+ const value={evidenceSha256:deterministicHashValue(e),ticks:replay.ticks,classification:replay.classification,
   classificationSha256:replay.classificationSha256,terminalEnergy:replay.terminalEnergy,echelonTicks:bk4EchelonChronology(replay.ticks),
   incidentEvents,equipmentAdjustments:runtime.adjustments,official:false as const,hostedWriteAllowed:false as const,
   sportingAllowed:false as const,accountingAllowed:false as const}
- bk2Fail(eq(r,{...value,evidence:e,hash:createCanonicalHashedValue(value).hash}),
+ bk2Fail(eq(r,{...value,evidence:e,hash:deterministicHashValue(value)}),
   'independent receipt audit or deterministic BK4 replay differs')
  return true
 }
@@ -1850,27 +1868,27 @@ export function verifyCombinedIncidentEquipmentReplay(e:CombinedIncidentEquipmen
 export function auditCombinedFullScaleReceipt(e:CombinedFullScaleEvidence,r:CombinedFullScaleReceipt):true{
  const validated=validateFullScale(e)
  bk2Fail(r&&r.official===false&&r.hostedWriteAllowed===false&&r.sportingAllowed===false&&r.accountingAllowed===false&&
-  r.physicalMode===e.physicalMode&&eq(r.evidence,e)&&r.evidenceSha256===createCanonicalHashedValue(e).hash,
+  r.physicalMode===e.physicalMode&&eq(r.evidence,e)&&r.evidenceSha256===deterministicHashValue(e),
   'BK6 receipt is not bound to exact offline evidence and authority flags')
  const digest={evidenceSha256:r.evidenceSha256,physicalMode:r.physicalMode,ticks:r.ticks,classification:r.classification,
   classificationSha256:r.classificationSha256,terminalEnergy:r.terminalEnergy,echelonTicks:r.echelonTicks,
   ...(e.physicalMode==='bk4'?{incidentEvents:r.incidentEvents,equipmentAdjustments:r.equipmentAdjustments}:{}),
   official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
- bk2Fail(r.hash===createCanonicalHashedValue(digest).hash&&Array.isArray(r.ticks)&&r.ticks.length>0&&
+ bk2Fail(r.hash===deterministicHashValue(digest)&&Array.isArray(r.ticks)&&r.ticks.length>0&&
   Array.isArray(r.echelonTicks)&&r.echelonTicks.length===r.ticks.length,'BK6 canonical receipt digest or chronology is invalid')
  const base=validated.base
  if(e.physicalMode==='bk3'){
-  const v={evidenceSha256:createCanonicalHashedValue(base).hash,ticks:r.ticks,classification:r.classification,
+  const v={evidenceSha256:deterministicHashValue(base),ticks:r.ticks,classification:r.classification,
    classificationSha256:r.classificationSha256,terminalEnergy:r.terminalEnergy,echelonTicks:r.echelonTicks,
    official:false as const,hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const}
-  const receipt={...v,evidence:base,hash:createCanonicalHashedValue(v).hash} as CombinedCrosswindEchelonReceipt
+  const receipt={...v,evidence:base,hash:deterministicHashValue(v)} as CombinedCrosswindEchelonReceipt
   auditCombinedCrosswindEchelonReceipt(base,receipt,BK6_TOPOLOGY)
  }else{
-  const full=fullScaleAsBK4(e),v={evidenceSha256:createCanonicalHashedValue(full).hash,ticks:r.ticks,
+  const full=fullScaleAsBK4(e),v={evidenceSha256:deterministicHashValue(full),ticks:r.ticks,
    classification:r.classification,classificationSha256:r.classificationSha256,terminalEnergy:r.terminalEnergy,
    echelonTicks:r.echelonTicks,incidentEvents:r.incidentEvents!,equipmentAdjustments:r.equipmentAdjustments!,
    official:false as const,hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const}
-  const receipt={...v,evidence:full,hash:createCanonicalHashedValue(v).hash} as CombinedIncidentEquipmentReceipt
+  const receipt={...v,evidence:full,hash:deterministicHashValue(v)} as CombinedIncidentEquipmentReceipt
   auditCombinedIncidentEquipmentReceipt(full,receipt,BK6_TOPOLOGY)
  }
  bk2Fail(eq(r,runCombinedFullScalePhysicalStage(e)),'independent deterministic BK6 replay differs')

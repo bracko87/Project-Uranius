@@ -380,6 +380,13 @@ export function deterministicHashString(
     low: FNV_OFFSET_LOW,
   }
 
+  hashUtf8TextInto(hash, input)
+
+  return formatFnv64(hash)
+}
+
+function hashUtf8TextInto(hash: Fnv64State, input: string): void {
+
   let index = 0
 
   while (
@@ -390,6 +397,15 @@ export function deterministicHashString(
       input.charCodeAt(
         index,
       )
+
+    // Canonical race receipts are dominated by ASCII keys, punctuation and
+    // numeric text. Hash those bytes directly and reserve surrogate handling
+    // for the non-ASCII path without changing the UTF-8 byte stream.
+    if (codeUnit <= 0x7f) {
+      hashByte(hash, codeUnit)
+      index += 1
+      continue
+    }
 
     if (
       codeUnit >= 0xd800 &&
@@ -452,10 +468,11 @@ export function deterministicHashString(
     index += 1
   }
 
-  return (
-    hash.high.toString(16).padStart(8, '0') +
+}
+
+function formatFnv64(hash: Fnv64State): string {
+  return hash.high.toString(16).padStart(8, '0') +
     hash.low.toString(16).padStart(8, '0')
-  )
 }
 
 /**
@@ -466,12 +483,127 @@ export function deterministicHashString(
 export function deterministicHashValue(
   value: unknown,
 ): string {
-  const canonicalJson =
-    canonicalStringify(value)
+  const hash: Fnv64State = {high:FNV_OFFSET_HIGH,low:FNV_OFFSET_LOW}
+  hashCanonicalJsonValueInto(hash,value,new Set<object>())
+  return formatFnv64(hash)
+}
 
-  return deterministicHashString(
-    canonicalJson,
-  )
+/** Count the UTF-8 bytes of ordinary JSON without materializing the full
+ * serialization string. Intended for very large deterministic race receipts. */
+export function serializedJsonUtf8ByteLength(value:unknown):number {
+  const seen=new Set<object>()
+  const stringBytes=(text:string)=>{
+    let bytes=0
+    for(let i=0;i<text.length;i+=1){
+      const code=text.charCodeAt(i)
+      if(code<=0x7f)bytes+=1
+      else if(code<=0x7ff)bytes+=2
+      else if(code>=0xd800&&code<=0xdbff&&i+1<text.length&&text.charCodeAt(i+1)>=0xdc00&&text.charCodeAt(i+1)<=0xdfff){bytes+=4;i+=1}
+      else bytes+=3
+    }
+    return bytes
+  }
+  const visit=(item:unknown):number=>{
+    if(item===null)return 4
+    const kind=typeof item
+    if(kind==='string')return stringBytes(JSON.stringify(item) as string)
+    if(kind==='boolean')return item?4:5
+    if(kind==='number'){
+      if(!Number.isFinite(item as number))return 4
+      return (JSON.stringify(item) as string).length
+    }
+    if(kind==='undefined'||kind==='function'||kind==='symbol')return 0
+    if(kind==='bigint')throw new Error('Do not know how to serialize a BigInt')
+    if(item instanceof Date){const serialized=JSON.stringify(item);return serialized===undefined?0:stringBytes(serialized)}
+    if(item instanceof Map||item instanceof Set)return 2
+    if(Array.isArray(item)){
+      if(seen.has(item))throw new Error('Converting circular structure to JSON')
+      seen.add(item)
+      try{
+        let bytes=2
+        for(let i=0;i<item.length;i+=1){if(i>0)bytes+=1;const child=item[i];bytes+=child===undefined||typeof child==='function'||typeof child==='symbol'?4:visit(child)}
+        return bytes
+      }finally{seen.delete(item)}
+    }
+    if(typeof item==='object'){
+      const object=item as Record<string,unknown>
+      if(seen.has(object))throw new Error('Converting circular structure to JSON')
+      seen.add(object)
+      try{
+        let bytes=2,emitted=0
+        for(const key of Object.keys(object)){
+          const child=object[key]
+          if(child===undefined||typeof child==='function'||typeof child==='symbol')continue
+          if(emitted>0)bytes+=1
+          bytes+=stringBytes(JSON.stringify(key))+1+visit(child);emitted+=1
+        }
+        return bytes
+      }finally{seen.delete(object)}
+    }
+    return 0
+  }
+  return visit(value)
+}
+
+function hashTokenInto(hash:Fnv64State,value:string):void {
+  hashUtf8TextInto(hash,value)
+}
+
+function hashCanonicalJsonValueInto(hash:Fnv64State,value:unknown,seen:Set<object>):void {
+  if(value===null){hashTokenInto(hash,'null');return}
+  const kind=typeof value
+  if(kind==='string'){hashTokenInto(hash,JSON.stringify(value) as string);return}
+  if(kind==='boolean'){hashTokenInto(hash,value?'true':'false');return}
+  if(kind==='number'){
+    if(!Number.isFinite(value as number))throw new Error('Non-finite numbers are not allowed in canonical JSON')
+    hashTokenInto(hash,JSON.stringify(value) as string);return
+  }
+  if(kind==='undefined'||kind==='function'||kind==='symbol'||kind==='bigint')
+    throw new Error(`Unsupported value type for canonical JSON: ${kind}`)
+  if(value instanceof Date)throw new Error('Date instances are not allowed in canonical JSON')
+  if(value instanceof Map)throw new Error('Map instances are not allowed in canonical JSON')
+  if(value instanceof Set)throw new Error('Set instances are not allowed in canonical JSON')
+  if(Array.isArray(value)){
+    if(seen.has(value))throw new Error('Circular reference detected during canonicalization')
+    seen.add(value)
+    try{
+      hashByte(hash,0x5b)
+      for(let index=0;index<value.length;index+=1){
+        if(index>0)hashByte(hash,0x2c)
+        const element=value[index]
+        if(typeof element==='undefined')throw new Error('Undefined array elements are not allowed in canonical JSON')
+        hashCanonicalJsonValueInto(hash,element,seen)
+      }
+      hashByte(hash,0x5d)
+    }finally{seen.delete(value)}
+    return
+  }
+  if(!isPlainObject(value))throw new Error('Only plain objects are allowed in canonical JSON')
+  const object=value as Record<string,unknown>
+  if(seen.has(object))throw new Error('Circular reference detected during canonicalization')
+  seen.add(object)
+  try{
+    const keys=Object.keys(object).sort((left,right)=>left.localeCompare(right))
+    hashByte(hash,0x7b)
+    let emitted=0
+    for(const key of keys){
+      const propertyValue=object[key]
+      if(typeof propertyValue==='undefined')throw new Error('Undefined object properties are not allowed in canonical JSON')
+      // canonicalizeInternal assigns into `{}`; JavaScript treats an own
+      // `__proto__` key as a prototype setter instead of an enumerable member.
+      // Validate its value and preserve that exact historical hash behavior.
+      if(key==='__proto__'){
+        canonicalizeInternal(propertyValue,seen)
+        continue
+      }
+      if(emitted>0)hashByte(hash,0x2c)
+      hashTokenInto(hash,JSON.stringify(key))
+      hashByte(hash,0x3a)
+      hashCanonicalJsonValueInto(hash,propertyValue,seen)
+      emitted+=1
+    }
+    hashByte(hash,0x7d)
+  }finally{seen.delete(object)}
 }
 
 /**

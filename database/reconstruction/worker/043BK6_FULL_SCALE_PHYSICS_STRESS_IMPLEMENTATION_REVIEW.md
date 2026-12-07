@@ -75,3 +75,57 @@ Final BK4 acceptance passed **4/4**. Its 24-rider stage measured **1,025.6 ms ge
 The full inherited regression matrix passed **37/37**. Dedicated BK5 passed **4/4** including the compact 21-stage (42 km, 198 ticks, 25 initial / 24 continuing) case at 17,795.4 ms and 91.0 MiB observed heap; AH/BH cases passed as part of this suite. The application build passed. Exact-base/review TypeScript 5.9.3 runs with the same config, dependencies and 8 GB heap both exited 2; 2,488 base diagnostics reduced to 2,485 review diagnostics. Full normalized diagnostic multiset comparison found three removed BigInt-literal errors and one unchanged TeamState diagnostic shifted from line 387 to 388 due the BK6 state-validation addition; there were no newly added diagnostic messages.
 
 BK6 roster admission passed at 1, 2, 8, 23, 24, 100, 150 and 200 riders, including audit/replay for the 100/150/200 four-tick flat controls; 201 is rejected. The natural 24-rider topology control independently audited three splits, four maximum active groups and one physical contact. Rehashed dropped-rider tampering was rejected. A 20 km extension also yielded one contact. Multiple contacts within one tick, a natural eight-group field and connected sequential contact remain unverified. No full-distance stages or 3,000+ km tour were attempted. BK6 remains incomplete; the owner baseline is 330/330, checklist 49/60.
+
+## BK6-B continuation (2026-12-07)
+
+Starting point: branch `review/043bk6-full-scale-physics-stress`, commit `777a35ca1783cd18bcfb55811e9f33627baf6903`; exact base `da62e83cbe349b6d0416ff096958e08d2c38750f`. The worktree contains a user-owned untracked `.bk6-test-build/bk6.mjs`; it was preserved and the temporary profiling artifacts were not added to Git.
+
+### Implemented and locally verified
+
+- Natural eight-group fixture: 48 fictional heterogeneous riders, 8 active groups, 7 actual splits, 111 ticks, zero contacts; independent receipt audit and deterministic replay passed. The cap was reached exactly and was not exceeded.
+- Existing 24-rider BK6 scenario: three actual splits, one natural contact and four maximum active groups; independent audit passed. It is not a multi-contact fixture.
+- Additional rehashed attacks on the 24-rider receipt cover omitted contact, wrong contact time, forged group membership, duplicated rider workload, terminal reserve, duplicate contact and dropped cohort. The independent BK6 audit rejected each.
+- Streaming deterministic value hashing and a streaming JSON UTF-8 byte counter avoid allocating one monolithic JSON receipt string; the canonical value hash remains byte-compatible with the historical FNV implementation. The complete combined receipt comparison now uses recursive structural equality instead of materializing two large JSON strings. Explicit contact list chronology remains deterministic and verified.
+- FNV compatibility: **109/109** exact frozen strings; streaming canonical-value hash and JSON byte count: **110 equivalence cases**.
+- Focused BK3, BK4, BK5 and legacy-tour suites passed **4/4** each. The BK5 tour suite also completed existing BH three-stage and compact 21-stage controls. App build exited 0; CRLF-aware whitespace passed after documentation changes. Full exact-base TypeScript 5.9.3 comparison completed as recorded in TEST_REPORT.md.
+
+### Realistic-distance and profile evidence
+
+The 100-rider 10 km synthetic mixed-surface control completed **46 ticks / 89 slices**, one split, zero contacts, all 100 classification entries and a 134.368 s finish span. Generation **38,180.3 ms**; independent audit plus deterministic replay **230,170.3 ms**; serialized JSON size **322,352,798 bytes**. Node phase snapshots: after generation **86.6 MiB heap / 227.5 MiB RSS**, after audit **133.4 MiB heap / 259.9 MiB RSS**. These are phase snapshots, not peak samples.
+
+The bounded 100-rider 100 km attempt generated in **204,630.9 ms**, but independent audit/replay did not finish within a 15-minute total bound and was stopped. Manual RSS observations reached **355.9 MiB**; no sampled peak or completed receipt digest/size is available. The 150-rider and 200-rider full-distance cases were not attempted because the 100 km audit gate failed.
+
+CPU profiling the focused BK6 command recorded **154,060 samples / 263.147 seconds** across all fixtures. The measured self-time hotspots were canonical hash-token traversal (**132.699 s**), canonical JSON value traversal (**92.700 s**), JSON-byte counting (**5.495 s**) and structural receipt equality (**5.289 s**). These are complete receipt integrity checks and must remain; this evidence does not justify removing hash/audit/replay passes. The later ASCII-byte fast path preserves exact hashes, but no controlled before/after speedup is claimed for it.
+
+### Outstanding blockers (BK6 remains incomplete)
+
+- The eight-group race naturally split but produced no contact; no two disjoint contacts in one tick have been demonstrated.
+- Same-participant sequential/chained contact remains fail-closed. The runner computes opening trajectories and rejects overlapping contacts; it does not recompute the remaining-time trajectories after each contact. The independent auditor also does not support this topology.
+- No full-distance stage has passed independent audit. The 100 km generation alone is not acceptance. There is no 150–200 km 150-rider event matrix or 200-rider 200–250 km matrix, including all required incident/helper/equipment interactions.
+- The >=3,000 km tour, reduced-field BK6 multistage carryover, and BK6 acceptance groups 3/4 remain unimplemented/unverified.
+- A true sampled peak process RSS measurement and complete 37-suite rerun remain outstanding for this continuation.
+- Exact-base TypeScript 5.9.3 comparison: both exits **2**; base **2,488/4,800**, review **2,485/4,797**. Three inherited BigInt-literal errors were removed. Source-position/path-truncation differences remain in inherited diagnostics; no BK6 code/test diagnostics remain. This is not a clean compile.
+
+Owner baseline remains **330/330**, checklist **49/60**. No production/hosted DB access, merge, deployment, remote push or official engine activation occurred.
+
+### Windows CMD reproduction for this continuation
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCanonicalHashFastPathAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\hash.mjs
+node .bk6-test-build\hash.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6.mjs
+node .bk6-test-build\bk6.mjs --offline-only
+node --max-old-space-size=2048 .bk6-test-build\bk6.mjs --offline-only --profile-10km
+node --max-old-space-size=2048 .bk6-test-build\bk6.mjs --offline-only --full-distance-100
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3.mjs
+node .bk6-test-build\bk3.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4.mjs
+node .bk6-test-build\bk4.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedMultistageAccountingAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk5.mjs
+node .bk6-test-build\bk5.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusMultistagePhysicalTourAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-tour.mjs
+node .bk6-test-build\legacy-tour.mjs --offline-only
+npm.cmd run build
+git -c core.whitespace=cr-at-eol diff --check
+```

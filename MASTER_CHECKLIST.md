@@ -5,6 +5,8 @@ PASS only when the acceptance criterion in PROJECT_URANIUS_MASTER_PLAN.md is ver
 Allowed statuses: TODO, IN_PROGRESS, BLOCKED, PASS.
 Progress: 49/60 verified.
 
+043BK.6-B review update (2026-12-07): eight natural groups and seven splits pass an offline independent audit; no contact occurred in that fixture. Rehashed receipt attacks for omitted/wrong-time contact, membership, duplicated workload and terminal reserve reject. A 100-rider 10 km profile passed audit/replay, while the 100 km independent audit exceeded its 15-minute bound after generation completed. No full-distance race or full-length tour has passed. Focused BK3/BK4/BK5 and legacy-tour regressions pass; the full 37-suite matrix was not rerun. This review does not change owner acceptance (330/330), formal progress (49/60), the fixed 60-task scope or any milestone gate. BK6 remains incomplete; see TEST_REPORT.md and BLOCKERS.md.
+
 ## Isolated worker implementation review (not an additional master-plan task)
 
 043BJ cobbled-terrain review is being developed on `review/043bj-cobbled-terrain-physics` from `origin/main` `ac8082b82f66b0103cf7256ace2234008d20a0e3`. The owner-verified acceptance baseline is 310/310 after owner acceptance of the original four 043BJ groups; the current source-review refinements have not received a further owner-native rerun. Implementation evidence is in `database/reconstruction/worker/043BJ_COBBLED_TERRAIN_IMPLEMENTATION_REVIEW.md`. This review does not change the fixed U1.01–U5.12 task count or mark a milestone passed.
