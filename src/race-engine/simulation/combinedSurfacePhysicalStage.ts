@@ -723,23 +723,42 @@ export function solveCombinedGroupContactSeconds(a:readonly CombinedGroupContact
 function bk2FindContact(a:readonly BK2Slice[],b:readonly BK2Slice[],_tickSecond:number,horizon:number){
  return solveCombinedGroupContactSeconds(a,b,horizon)
 }
-type BK2ContactPath=Readonly<{group:BK2Group;movement:any;work:any;opening?:Readonly<Record<string,number>>}>
+type BK2ContactPath=Readonly<{group:BK2Group;movement:any;work:any;opening?:Readonly<Record<string,number>>;startOffset?:number}>
 type BK2DisjointContact=Readonly<{follower:BK2ContactPath;target:BK2ContactPath;at:number;position:number}>
+function bk2SlicesAtOrAfter(slices:readonly BK2Slice[],absoluteSecond:number):BK2Slice[]{
+ const out:BK2Slice[]=[]
+ for(const slice of slices){const start=slice.weather!.fromSecond,end=slice.weather!.toSecond
+  if(end<=absoluteSecond+1e-10)continue
+  const skipped=Math.max(0,absoluteSecond-start),seconds=slice.seconds-skipped
+  if(seconds<=1e-10)continue
+  const fromKm=slice.fromKm+slice.speedKmh*skipped/3600
+  out.push({...slice,fromKm,toKm:fromKm+slice.speedKmh*seconds/3600,seconds,
+   weather:{...slice.weather!,fromSecond:Math.max(start,absoluteSecond)}})
+ }
+ return out
+}
 /** Shared candidate detector for production race ticks and controlled BK6 acceptance components. */
-function detectDisjointContactCandidates(paths:readonly BK2ContactPath[],tickSecond:number,tickSeconds:number):BK2DisjointContact[]{
+function detectDisjointContactCandidates(paths:readonly BK2ContactPath[],tickSecond:number,tickSeconds:number,aliases:ReadonlyMap<string,string>=new Map()):BK2DisjointContact[]{
  const contacts:BK2DisjointContact[]=[]
+ const resolve=(id:string|null)=>{let cursor=id;const seen=new Set<string>();while(cursor&&aliases.has(cursor)){bk2Fail(!seen.has(cursor),'pursuit alias cycle in chronological scheduler');seen.add(cursor);cursor=aliases.get(cursor)??null}return cursor}
  for(let i=0;i<paths.length;i++)for(let j=i+1;j<paths.length;j++){
   const x=paths[i],y=paths[j];let follower:BK2ContactPath|null=null,target:BK2ContactPath|null=null
-  if(x.group.targetGroupId===y.group.groupId){follower=x;target=y}
-  else if(y.group.targetGroupId===x.group.groupId){follower=y;target=x}else continue
-  if(follower.group.position>=target.group.position-1e-9)continue
-  const at=bk2FindContact(follower.movement.slices,target.movement.slices,tickSecond,
-   Math.min(follower.movement.elapsedSeconds,target.movement.elapsedSeconds))
-  const sharedHorizon=Math.min(follower.movement.elapsedSeconds,target.movement.elapsedSeconds)
-  const followerFinishesAtContact=follower.movement.finished&&close(at??-Infinity,follower.movement.elapsedSeconds)
-  const targetFinishesAtContact=target.movement.finished&&close(at??-Infinity,target.movement.elapsedSeconds)
-  if(at!==null&&at>1e-9&&at<=sharedHorizon&&at<=tickSeconds+1e-9&&!followerFinishesAtContact&&!targetFinishesAtContact){
-   const position=bk2PathAt([{fromKm:follower.group.position,toKm:0,fromSecond:tickSecond,toSecond:tickSecond+at,slices:follower.movement.slices}],tickSecond+at)
+  if(resolve(x.group.targetGroupId)===y.group.groupId){follower=x;target=y}
+  else if(resolve(y.group.targetGroupId)===x.group.groupId){follower=y;target=x}else continue
+  const fStart=follower.startOffset??0,tStart=target.startOffset??0,overlapStart=Math.max(fStart,tStart),
+   overlapEnd=Math.min(fStart+follower.movement.elapsedSeconds,tStart+target.movement.elapsedSeconds),
+   horizon=overlapEnd-overlapStart
+  if(horizon<=1e-9)continue
+  const fOpening=bk2PositionAt(follower.movement.slices,follower.group.position,overlapStart-fStart),
+   tOpening=bk2PositionAt(target.movement.slices,target.group.position,overlapStart-tStart)
+  if(fOpening>=tOpening-1e-9)continue
+  const fPath=bk2SlicesAtOrAfter(follower.movement.slices,tickSecond+overlapStart),
+   tPath=bk2SlicesAtOrAfter(target.movement.slices,tickSecond+overlapStart)
+  const offset=bk2FindContact(fPath,tPath,tickSecond+overlapStart,horizon),at=offset===null?null:overlapStart+offset
+  const followerFinishesAtContact=at!==null&&follower.movement.finished&&close(at,fStart+follower.movement.elapsedSeconds)
+  const targetFinishesAtContact=at!==null&&target.movement.finished&&close(at,tStart+target.movement.elapsedSeconds)
+  if(at!==null&&offset!==null&&offset>1e-9&&at<=tickSeconds+1e-9&&!followerFinishesAtContact&&!targetFinishesAtContact){
+   const position=bk2PositionAt(fPath,fPath[0].fromKm,offset)
    contacts.push({follower,target,at,position})
   }
  }
@@ -750,10 +769,11 @@ function detectDisjointContactCandidates(paths:readonly BK2ContactPath[],tickSec
 function executeDisjointContactPair(candidate:BK2DisjointContact,options:{base:CombinedSurfaceEvidence;caps:ReadonlyMap<string,number>;
  weather:DynamicRaceWeather;combined:DynamicRaceWeather;tickSecond:number;tickSeconds:number;boundaries:readonly number[];
  context?:BK3Context;extension?:BK4Runtime;compactWorkloadRefs:boolean;usedIds:Set<string>;terminalEnergy:Record<string,number>;
- finishedAt:Record<string,number>;tickIncidentEvents:any[]}):any{
+ finishedAt:Record<string,number>;tickIncidentEvents:any[];deferSuffixFinalization?:boolean}):any{
  const {base,caps,weather,combined,tickSecond,tickSeconds,boundaries,context,extension,compactWorkloadRefs,usedIds,terminalEnergy,finishedAt,tickIncidentEvents}=options
  const {follower,target,at,position}=candidate
- const fPrefix=bk2Truncate(follower.movement.slices,at),tPrefix=bk2Truncate(target.movement.slices,at)
+ const fPrefix=bk2Truncate(follower.movement.slices,at-(follower.startOffset??0)),
+  tPrefix=bk2Truncate(target.movement.slices,at-(target.startOffset??0))
  const fWork=bk2Work(base,caps,follower.group.riderIds,follower.group.energy,fPrefix,compactWorkloadRefs)
  const tWork=bk2Work(base,caps,target.group.riderIds,target.group.energy,tPrefix,compactWorkloadRefs)
  Object.assign(terminalEnergy,fWork.after,tWork.after)
@@ -788,26 +808,97 @@ function executeDisjointContactPair(candidate:BK2DisjointContact,options:{base:C
  const remainder=tickSeconds-at
  bk2Fail(remainder>=-1e-9,'contact cannot occur after the world tick boundary')
  const mergedMove=remainder>1e-9?bk2Movement(base,caps,merged,weather,combined,tickSecond+at,remainder,boundaries,context,extension,compactWorkloadRefs):null
- const tickOpeningEnergy={...follower.group.energy,...target.group.energy},totalUncapped:Record<string,number>={}
- for(const id of joinedIds){
-  const prefix=(fWork.rows.find(row=>row.riderId===id)?.uncappedCost??0)+(tWork.rows.find(row=>row.riderId===id)?.uncappedCost??0)
-  const suffix=mergedMove?.work.rows.find(row=>row.riderId===id)?.uncappedCost??0,total=prefix+suffix
-  totalUncapped[id]=total
-  const terminal=Math.max(0,tickOpeningEnergy[id]-total)
-  terminalEnergy[id]=terminal;if(mergedMove)mergedMove.work.after[id]=terminal
-  const row=mergedMove?.work.rows.find(row=>row.riderId===id)
-  if(row){row.tickOpeningEnergy=tickOpeningEnergy[id];row.tickUncappedCost=total;row.tickTerminalEnergy=terminal}
+ const totalUncapped:Record<string,number>={}
+ for(const id of joinedIds)totalUncapped[id]=(fWork.rows.find(row=>row.riderId===id)?.uncappedCost??0)+
+  (tWork.rows.find(row=>row.riderId===id)?.uncappedCost??0)+(mergedMove?.work.rows.find(row=>row.riderId===id)?.uncappedCost??0)
+ if(!options.deferSuffixFinalization){
+  finalizeDisjointContactSuffix({follower,target,at,joinedIds,merged,mergedMove,fWork,tWork},
+   {tickSecond,terminalEnergy,finishedAt,context})
  }
- if(mergedMove)for(const s of mergedMove.movement.slices)for(const id of joinedIds){
-  merged.exposure[id]=s.materialSurface==='asphalt'?0:(merged.exposure[id]??0)+s.seconds
-  if(context)merged.crosswindExposure![id]=crosswindExposureStep(context,s,id,merged.crosswindExposure![id]??0)
- }
- if(mergedMove?.movement.finished)for(const id of joinedIds)finishedAt[id]=tickSecond+at+mergedMove.movement.elapsedSeconds
  return {follower,target,at,position,fPrefix,tPrefix,fWork,tWork,joinedIds,joinedEnergy,mergeId,merged,mergedMove,
   followerCrosswindAfter,targetCrosswindAfter,totalUncapped,isHelperPickup,isParentRejoin,
   contactEvent:{atSecond:tickSecond+at,atKm:position,followerGroupId:follower.group.groupId,targetGroupId:target.group.groupId,
    mergedGroupId:mergeId,riderIds:joinedIds,...(context?{pursuitEligibility:follower.group.pursuitEligibility??null,
     contactKind:follower.group.pursuitEligibility?.eligible?'eligible_pursuit_rejoin':'incidental_physical_contact'}:{})}}
+}
+function finalizeDisjointContactSuffix(processed:any,options:{tickSecond:number;terminalEnergy:Record<string,number>;finishedAt:Record<string,number>;context?:BK3Context}){
+ const {follower,target,at,joinedIds,merged,mergedMove,fWork,tWork}=processed,{tickSecond,terminalEnergy,finishedAt,context}=options
+ if(!mergedMove)return
+ const tickOpeningEnergy={...follower.group.energy,...target.group.energy}
+ for(const id of joinedIds){
+  const prefix=(fWork.rows.find((row:any)=>row.riderId===id)?.uncappedCost??0)+(tWork.rows.find((row:any)=>row.riderId===id)?.uncappedCost??0)
+  const suffix=mergedMove.work.rows.find((row:any)=>row.riderId===id)?.uncappedCost??0,total=prefix+suffix
+  const terminal=Math.max(0,tickOpeningEnergy[id]-total)
+  terminalEnergy[id]=terminal;mergedMove.work.after[id]=terminal
+  const row=mergedMove.work.rows.find((entry:any)=>entry.riderId===id)
+  if(row){row.tickOpeningEnergy=tickOpeningEnergy[id];row.tickUncappedCost=total;row.tickTerminalEnergy=terminal}
+ }
+ for(const slice of mergedMove.movement.slices)for(const id of joinedIds){
+  merged.exposure[id]=slice.materialSurface==='asphalt'?0:(merged.exposure[id]??0)+slice.seconds
+  if(context)merged.crosswindExposure![id]=crosswindExposureStep(context,slice,id,merged.crosswindExposure![id]??0)
+ }
+ if(mergedMove.movement.finished)for(const id of joinedIds)finishedAt[id]=tickSecond+at+mergedMove.movement.elapsedSeconds
+}
+type BK2ChronologicalSchedule=Readonly<{processed:readonly any[];finalPaths:readonly BK2ContactPath[];aliases:ReadonlyMap<string,string>;chained:boolean}>
+/** Shared chronological contact scheduler. Provisional suffixes only search for later contacts; callers commit only the final suffix. */
+function scheduleChronologicalContactPairs(paths:readonly BK2ContactPath[],options:{base:CombinedSurfaceEvidence;caps:ReadonlyMap<string,number>;
+ weather:DynamicRaceWeather;combined:DynamicRaceWeather;tickSecond:number;tickSeconds:number;boundaries:readonly number[];
+ context?:BK3Context;extension?:BK4Runtime;compactWorkloadRefs:boolean;usedIds:Set<string>;terminalEnergy:Record<string,number>;
+ finishedAt:Record<string,number>;tickIncidentEvents:any[];maximumContacts:number;allowSequential:boolean}):BK2ChronologicalSchedule{
+ const active=paths.slice(),processed:any[]=[],aliases=new Map<string,string>(),mergedIds=new Set<string>();let chained=false
+ const resolveAlias=(value:string|null)=>{let id=value;const seen=new Set<string>();while(id&&aliases.has(id)){bk2Fail(!seen.has(id),'pursuit alias cycle in chronological scheduler');seen.add(id);id=aliases.get(id)??null}return id}
+ while(true){
+  const candidates=detectDisjointContactCandidates(active,options.tickSecond,options.tickSeconds,aliases)
+  if(!candidates.length)break
+  bk2Fail(processed.length<options.maximumContacts,'contact count exceeds the explicitly admitted per-tick topology')
+  const candidate=candidates[0],participantWasMerged=mergedIds.has(candidate.follower.group.groupId)||mergedIds.has(candidate.target.group.groupId)
+  for(const simultaneous of candidates.slice(1))if(close(simultaneous.at,candidate.at)){
+   const firstIds=[candidate.follower.group.groupId,candidate.target.group.groupId],nextIds=[simultaneous.follower.group.groupId,simultaneous.target.group.groupId]
+   bk2Fail(!nextIds.some(id=>firstIds.includes(id)),'simultaneous connected contacts are ambiguous and remain fail-closed')
+  }
+  if(participantWasMerged){chained=true;bk2Fail(options.allowSequential,'overlapping connected contacts require sequential independent audit support and remain fail-closed')}
+  const result=executeDisjointContactPair(candidate,{...options,deferSuffixFinalization:true})
+  const followerTarget=candidate.follower.group.targetGroupId,targetTarget=candidate.target.group.targetGroupId
+  // Carry the frontmost target across a merge. Incident-specific targets set by
+  // the existing processor take precedence; cycles and stale aliases fail closed.
+  if(result.merged.targetGroupId===null){
+   const inherited=targetTarget&&targetTarget!==candidate.follower.group.groupId?targetTarget:
+    followerTarget&&followerTarget!==candidate.target.group.groupId?followerTarget:null
+   const resolved=inherited?(()=>{let id:string|null=inherited;const seen=new Set<string>();while(id&&aliases.has(id)){bk2Fail(!seen.has(id),'pursuit alias cycle in chronological scheduler');seen.add(id);id=aliases.get(id)??null}return id})():null
+   bk2Fail(resolved!==result.mergeId,'merged pursuit target cannot resolve to its own group')
+   result.merged.targetGroupId=resolved
+  }
+  const followerId=candidate.follower.group.groupId,targetId=candidate.target.group.groupId
+  const fi=active.findIndex(path=>path.group.groupId===followerId),ti=active.findIndex(path=>path.group.groupId===targetId)
+  bk2Fail(fi>=0&&ti>=0&&fi!==ti,'chronological contact participants are absent or duplicated')
+  for(const index of [fi,ti].sort((a,b)=>b-a))active.splice(index,1)
+  if(result.merged.targetGroupId){
+   const resolved=resolveAlias(result.merged.targetGroupId),targetPath=active.find(path=>path.group.groupId===resolved)
+   const targetPosition=targetPath?bk2PositionAt(targetPath.movement.slices,targetPath.group.position,Math.max(0,result.at-(targetPath.startOffset??0))):null
+   result.merged.targetGroupId=targetPath&&targetPosition!>result.position+1e-9?resolved:null
+  }
+  const movement=result.mergedMove?.movement??{slices:[],elapsedSeconds:0,finished:false,nextDistanceKm:result.position,averageSpeedKmh:0}
+  const work=result.mergedMove?.work??{rows:[],after:{...result.joinedEnergy}}
+  if(options.context){
+   const atSecond=options.tickSecond+result.at
+   const current=active.map(path=>({...path.group,position:bk2PositionAt(path.movement.slices,path.group.position,
+    Math.max(0,result.at-(path.startOffset??0)))}))
+   const mergedState={...result.merged,position:result.position}
+   result.merged.pursuitEligibility=pursuitEligibilityAt(options.base,options.weather,[...current,mergedState],mergedState,atSecond,options.context)
+  }
+  const mergedPath={group:result.merged,movement,work,opening:result.joinedEnergy,startOffset:result.at}
+  active.push(mergedPath);aliases.set(followerId,result.mergeId);aliases.set(targetId,result.mergeId);mergedIds.add(result.mergeId)
+  for(const other of active){if(other===mergedPath)continue
+   const mergedTargets=resolveAlias(mergedPath.group.targetGroupId)===other.group.groupId,
+    otherTargets=resolveAlias(other.group.targetGroupId)===mergedPath.group.groupId
+   if(!mergedTargets&&!otherTargets)continue
+   const mergedKm=mergedPath.group.position,otherKm=bk2PositionAt(other.movement.slices,other.group.position,
+    Math.max(0,result.at-(other.startOffset??0)))
+   bk2Fail(!close(mergedKm,otherKm),'simultaneous connected contact at the merge boundary is ambiguous and remains fail-closed')
+  }
+  processed.push(result)
+ }
+ return {processed,finalPaths:active,aliases,chained}
 }
 function bk2Truncate(slices:readonly BK2Slice[],seconds:number){
  let left=seconds;const out:BK2Slice[]=[]
@@ -881,22 +972,15 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
   const cooldownAtOpening=new Map(active.map(group=>[group.groupId,crosswindCooldown.get(group.groupId)??0]))
   if(context)for(const group of active)group.pursuitEligibility=pursuitEligibilityAt(base,weather,active,group,second,context)
    const pre=active.map(g=>({group:g,...bk2Movement(base,caps,g,weather,combined,second,e.stage.settings.tickSeconds,boundaries,context,extension,compactWorkloadRefs)}))
-   const contacts=detectDisjointContactCandidates(pre,second,e.stage.settings.tickSeconds)
-   bk2Fail(contacts.length<=topology.maximumContactsPerTick,'contact count exceeds the explicitly admitted per-tick topology')
-  const contactParticipants=new Set<string>()
-  for(const candidate of contacts){
-   const pair=[candidate.follower.group.groupId,candidate.target.group.groupId]
-   bk2Fail(pair.every(id=>!contactParticipants.has(id)),
-    'overlapping connected contacts require a sequentially recomputed trajectory and are refused by this topology')
-   pair.forEach(id=>contactParticipants.add(id))
-  }
+   const schedule=scheduleChronologicalContactPairs(pre,{base,caps,weather,combined,tickSecond:second,tickSeconds:e.stage.settings.tickSeconds,boundaries,
+    context,extension,compactWorkloadRefs,usedIds,terminalEnergy,finishedAt,tickIncidentEvents,maximumContacts:topology.maximumContactsPerTick,allowSequential:false})
+   const contacts=schedule.processed
   const rows:any[]=[];const next:BK2Group[]=[];const tickElapsed=e.stage.settings.tickSeconds
   const consumedByContact=new Set<string>(),targetAliases=new Map<string,string>()
-  for(const contact of contacts){
-   const processed=executeDisjointContactPair(contact,{base,caps,weather,combined,tickSecond:second,tickSeconds:tickElapsed,boundaries,
-    context,extension,compactWorkloadRefs,usedIds,terminalEnergy,finishedAt,tickIncidentEvents})
+  for(const processed of contacts){
    const {follower,target,at,position,fPrefix,tPrefix,fWork,tWork,joinedIds,merged,mergedMove,mergeId,
     followerCrosswindAfter,targetCrosswindAfter,joinedEnergy,contactEvent}=processed
+   finalizeDisjointContactSuffix(processed,{tickSecond:second,terminalEnergy,finishedAt,context})
    const rowsBefore=[{group:follower.group,fromSecond:second,toSecond:second+at,slices:fPrefix,work:fWork},
     {group:target.group,fromSecond:second,toSecond:second+at,slices:tPrefix,work:tWork}]
    rows.push(...rowsBefore.map(x=>({groupId:x.group.groupId,riderIds:x.group.riderIds,pursuitTargetGroupId:x.group.targetGroupId,fromSecond:x.fromSecond,toSecond:x.toSecond,
@@ -910,7 +994,7 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
    next.push({...merged,position:mergedMove?.movement.nextDistanceKm??position,energy:mergedMove?.work.after??joinedEnergy,exposure:merged.exposure,finished:mergedMove?.movement.finished??false})
    consumedByContact.add(follower.group.groupId);consumedByContact.add(target.group.groupId)
    targetAliases.set(follower.group.groupId,mergeId);targetAliases.set(target.group.groupId,mergeId)
-   ;(contact as any).event=contactEvent
+   ;(processed as any).event=contactEvent
   }
   for(const item of pre){const g=item.group;if(consumedByContact.has(g.groupId))continue
    const m=item.movement,w=item.work,exposure={...g.exposure},crosswindExposure={...(g.crosswindExposure??{})}
@@ -1132,6 +1216,52 @@ export function runCombinedFullScalePhysicalStage(e:CombinedFullScaleEvidence):C
 export type BK6ContactComponentOpeningGroup=Readonly<{groupId:string;riderIds:readonly string[];positionKm:number;targetGroupId:string|null}>
 type BK6ContactComponentResult=Readonly<{contacts:readonly any[];memberships:readonly {groupId:string;riderIds:readonly string[];finishPositionKm:number;remainingSlices:readonly BK2Slice[]}[];
  energyByRider:Readonly<Record<string,number>>;uncappedEnergyCostByRider:Readonly<Record<string,number>>;movementSecondsByRider:Readonly<Record<string,number>>}>
+/** @internal Controlled three-group chronology fixture. Reuses the same scheduler as the race runner; chained outputs are component evidence only. */
+export function runBK6SequentialContactComponentForAcceptance(e:CombinedFullScaleEvidence,openingGroups:readonly BK6ContactComponentOpeningGroup[],tickSecond=0,tickSeconds=30):BK6ContactComponentResult{
+ const validated=validateFullScale(e),base=validated.base,{context}=validated
+ bk2Fail(e.physicalMode==='bk3'&&openingGroups.length===3&&Number.isFinite(tickSecond)&&tickSecond>=0&&
+  Number.isFinite(tickSeconds)&&tickSeconds>0,'sequential component requires three groups and a bounded positive tick')
+ const {initial,weather,caps}=validateBK2(bk3AsBK2(base),BK6_TOPOLOGY),ids=e.stage.riders.map(r=>r.riderId).sort()
+ bk2Fail(openingGroups.every(g=>typeof g.groupId==='string'&&g.groupId.length>0&&Number.isFinite(g.positionKm)&&g.positionKm>=0&&
+  g.positionKm<e.stage.distanceKm&&Array.isArray(g.riderIds)&&g.riderIds.length>0&&g.riderIds.every(id=>initial.riders[id]))&&
+  new Set(openingGroups.map(g=>g.groupId)).size===3&&new Set(openingGroups.flatMap(g=>g.riderIds)).size===ids.length&&
+  eq(openingGroups.flatMap(g=>g.riderIds).sort(),ids),'sequential opening groups must conserve the exact stage roster and use unique valid state')
+ const groups:BK2Group[]=openingGroups.map(g=>({groupId:g.groupId,riderIds:[...g.riderIds].sort(),position:g.positionKm,
+  energy:Object.fromEntries(g.riderIds.map(id=>[id,initial.riders[id].energy])),exposure:Object.fromEntries(g.riderIds.map(id=>[id,0])),
+  crosswindExposure:Object.fromEntries(g.riderIds.map(id=>[id,0])),targetGroupId:g.targetGroupId,finished:false}))
+ const byId=new Map(groups.map(g=>[g.groupId,g]))
+ bk2Fail(groups.every(g=>g.targetGroupId===null||byId.has(g.targetGroupId)&&g.targetGroupId!==g.groupId&&byId.get(g.targetGroupId)!.position>g.position),
+  'sequential pursuit targets must be directed and ahead')
+ for(const group of groups){const seen=new Set<string>();let cursor:BK2Group|undefined=group
+  while(cursor?.targetGroupId){bk2Fail(!seen.has(cursor.groupId),'sequential fixture pursuit target cycle');seen.add(cursor.groupId);cursor=byId.get(cursor.targetGroupId)}
+ }
+ bk2Fail(groups.filter(g=>g.targetGroupId!==null).length>=2,'sequential fixture must include a chained pursuit target')
+ for(const group of groups)group.pursuitEligibility=pursuitEligibilityAt(base,weather,groups,group,tickSecond,context)
+ const combined=combineTimelines(base,weather,context?.echelonPolicy.rotationDurationSeconds,2048),boundaries=allSpatialBoundaries(base,context?.roadWidths)
+ const paths=groups.map(group=>({group,...bk2Movement(base,caps,group,weather,combined,tickSecond,tickSeconds,boundaries,context,undefined,true)}))
+ const originalEnergy=Object.fromEntries(groups.flatMap(g=>g.riderIds.map(id=>[id,g.energy[id]]))) as Record<string,number>
+ const schedule=scheduleChronologicalContactPairs(paths,{base,caps,weather,combined,tickSecond,tickSeconds,boundaries,context,compactWorkloadRefs:true,
+  usedIds:new Set(groups.map(g=>g.groupId)),terminalEnergy:{},finishedAt:{},tickIncidentEvents:[],maximumContacts:BK6_TOPOLOGY.maximumContactsPerTick,allowSequential:true})
+ bk2Fail(schedule.processed.length>=2&&schedule.chained,'controlled scheduler must recompute a merged trajectory for a subsequent contact')
+ const costs:Record<string,number>={},durations:Record<string,number>={}
+ const addWork=(rows:readonly any[])=>{for(const row of rows){costs[row.riderId]=(costs[row.riderId]??0)+row.uncappedCost
+  const seconds=row.workloadSlices?.length?row.workloadSlices.reduce((sum:number,slice:any)=>{
+   const span=slice.sliceRef?slice.sliceRef.toSecond-slice.sliceRef.fromSecond:slice.seconds
+   bk2Fail(Number.isFinite(span)&&span>0,'chronological component workload interval is malformed');return sum+span
+  },0):row.seconds
+  bk2Fail(Number.isFinite(seconds)&&seconds>0,'chronological component workload interval is malformed')
+  durations[row.riderId]=(durations[row.riderId]??0)+seconds}}
+ for(const contact of schedule.processed){
+  addWork(contact.fWork.rows);addWork(contact.tWork.rows)
+ }
+ for(const path of schedule.finalPaths)addWork(path.work.rows)
+ const energy=Object.fromEntries(ids.map(id=>[id,Math.max(0,originalEnergy[id]-(costs[id]??0))])) as Record<string,number>
+ const memberships=schedule.finalPaths.map(path=>({groupId:path.group.groupId,riderIds:path.group.riderIds.slice().sort(),
+  finishPositionKm:path.movement.nextDistanceKm,remainingSlices:path.movement.slices}))
+ const movementSecondsByRider=Object.fromEntries(ids.map(id=>[id,durations[id]??0]))
+ const contacts=schedule.processed.map(result=>result.contactEvent)
+ return {contacts,memberships,energyByRider:energy,uncappedEnergyCostByRider:costs,movementSecondsByRider}
+}
 /** @internal Controlled-opening-state acceptance component. Uses the production movement, workload and piecewise contact primitives; it does not mint a race receipt or bypass a receipt audit. */
 export function runBK6DisjointContactComponentForAcceptance(e:CombinedFullScaleEvidence,openingGroups:readonly BK6ContactComponentOpeningGroup[],tickSecond=0,tickSeconds=30):BK6ContactComponentResult{
  const validated=validateFullScale(e),base=validated.base,{context}=validated

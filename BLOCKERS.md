@@ -244,3 +244,7 @@ A controlled opening-state component now demonstrates two disjoint physical cont
 ### BK6-B contact verification step 2A (2026-12-08)
 
 The production runner and controlled component now share candidate detection and disjoint-contact pair execution. The controlled two-contact result, exact tick-boundary behavior, finish exclusion, and forged membership/time/energy/duration/omission/duplicate/order controls pass the focused acceptance bundle and short BK6 controls. Independent auditing remains separately implemented. No full-race multiple-contact fixture is claimed; chained contacts remain out of scope. Owner baseline stays 330/330; formal checklist stays 49/60.
+
+### BK6-B contact verification step 2B (2026-12-08)
+
+The shared chronological scheduler now demonstrates a controlled A→B then merged-AB→C contact in one tick. Component contact events and movement/workload evidence pass local focused assertions. This does not resolve the full-race acceptance gap: chained receipt topologies are still rejected by the scheduler before receipt construction because the independent receipt auditors do not yet audit reused contact participants. Step 2C must add independent chronology and workload verification before complete-race chained receipts can be admitted. No natural full-race chain, full-distance benchmark, or tour was attempted. Owner acceptance remains 330/330 and formal checklist remains 49/60.

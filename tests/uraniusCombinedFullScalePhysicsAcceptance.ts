@@ -6,7 +6,7 @@ import type {StageInput,StageWeatherInput} from '../src/race-engine/domain/Stage
 import {COMBINED_CROSSWIND_ECHELON_POLICY,COMBINED_FULL_SCALE_POLICY,
  auditCombinedFullScaleReceipt,runCombinedFullScalePhysicalStage,type CombinedFullScaleEvidence} from
  '../src/race-engine/simulation/combinedSurfacePhysicalStage'
-import {runBK6DisjointContactComponentForAcceptance,auditBK6DisjointContactComponentForAcceptance} from
+import {runBK6DisjointContactComponentForAcceptance,runBK6SequentialContactComponentForAcceptance,auditBK6DisjointContactComponentForAcceptance} from
  '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import {readCombinedPhysicalDiagnostics,resetCombinedPhysicalDiagnostics} from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import {DEFAULT_CROSSWIND_REVIEW_POLICY} from '../scripts/uranius-crosswind-separation-review'
@@ -219,6 +219,50 @@ const finishGroups=[
 assert.throws(()=>runBK6DisjointContactComponentForAcceptance(finishEvidence,finishGroups,0,30),/exactly two disjoint physical contacts/,
  'contact at the fractional finish must remain excluded')
 console.log(`PASS BK6 controlled disjoint-contact component: contacts=${component.contacts.map(c=>`${c.atSecond.toFixed(6)}s/${c.atKm.toFixed(6)}km`).join(',')}; two independent pairs, remaining movement and once-only energy audited`)
+// Controlled sequential-contact foundation: A catches B, then the scheduler
+// recomputes AB's actual remaining trajectory and AB catches C. This is not a
+// full-race chained-contact acceptance receipt; production auditing stays shut.
+const sequentialRiders=componentRiders.map((r,i)=>{
+ const skill=i<2?96:20
+ return {...r,attributes:{flat:skill,sprint:skill,climbing:70,stamina:80,resistance:80,recovery:80,acceleration:skill,
+  teamwork:70,timeTrial:skill,raceIq:70}}
+})
+const sequentialEvidence:CombinedFullScaleEvidence={...componentEvidence,stage:{...componentStage,riders:sequentialRiders}}
+const sequentialGroups=[
+ {groupId:'sequence-a',riderIds:[uid(100),uid(101)],positionKm:.99,targetGroupId:'sequence-b'},
+ {groupId:'sequence-b',riderIds:[uid(102),uid(103)],positionKm:1,targetGroupId:'sequence-c'},
+ {groupId:'sequence-c',riderIds:[uid(104),uid(105),uid(106),uid(107)],positionKm:1.0001,targetGroupId:null},
+] as const
+const sequential=runBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,0,30)
+assert.equal(sequential.contacts.length,2,'shared scheduler must produce two sequential contacts')
+assert.ok(sequential.contacts[0].atSecond<sequential.contacts[1].atSecond)
+assert.equal(sequential.contacts[0].followerGroupId,'sequence-a');assert.equal(sequential.contacts[0].targetGroupId,'sequence-b')
+assert.equal(sequential.contacts[1].followerGroupId,sequential.contacts[0].mergedGroupId)
+assert.equal(sequential.contacts[1].targetGroupId,'sequence-c')
+assert.equal(sequential.contacts[0].contactKind,'incidental_physical_contact')
+assert.equal(sequential.contacts[1].contactKind,'eligible_pursuit_rejoin')
+assert.ok(Math.abs(sequential.contacts[0].atSecond-3.5087719298)<1e-8&&Math.abs(sequential.contacts[0].atKm-1.0249512671)<1e-8,
+ `unexpected first contact ${sequential.contacts[0].atSecond}/${sequential.contacts[0].atKm}`)
+assert.ok(Math.abs(sequential.contacts[1].atSecond-3.5789473684)<1e-8&&Math.abs(sequential.contacts[1].atKm-1.0255502924)<1e-8,
+ `unexpected second contact ${sequential.contacts[1].atSecond}/${sequential.contacts[1].atKm}`)
+assert.ok(sequential.contacts[1].atKm>sequential.contacts[0].atKm,'second contact must use recomputed post-contact movement')
+assert.deepEqual(sequential.memberships.map(group=>group.riderIds.length),[8])
+assert.deepEqual(sequential.memberships[0].riderIds,[...sequentialRiders.map(r=>r.riderId)].sort())
+assert.ok(sequential.memberships[0].remainingSlices.length>0&&
+ Math.abs(sequential.memberships[0].remainingSlices.reduce((sum:number,slice:any)=>sum+slice.seconds,0)-(30-sequential.contacts[1].atSecond))<1e-8,
+ 'the final suffix must start at the second contact and cover only the remaining tick')
+assert.ok(Math.abs(sequential.memberships[0].finishPositionKm-
+ sequential.memberships[0].remainingSlices.at(-1)!.toKm)<1e-10&&
+ Math.abs(sequential.memberships[0].finishPositionKm-sequential.contacts[1].atKm-
+ sequential.memberships[0].remainingSlices.reduce((sum:number,slice:any)=>sum+(slice.toKm-slice.fromKm),0))<1e-8,
+ 'the final membership position must match the recomputed remaining physical movement')
+assert.ok(Object.values(sequential.movementSecondsByRider).every(seconds=>Math.abs(seconds-30)<1e-8),
+ 'finalized prefixes and only the final suffix must cover exactly one tick per rider')
+assert.ok(sequentialRiders.every(r=>sequential.energyByRider[r.riderId]>=0&&
+ Math.abs(sequential.energyByRider[r.riderId]-((r.condition?.startingEnergy??100)-sequential.uncappedEnergyCostByRider[r.riderId]))<1e-8),
+ 'each rider energy must deduct finalized intervals once from original tick opening')
+assert.ok(Object.values(sequential.uncappedEnergyCostByRider).every(cost=>cost>0))
+console.log(`PASS BK6 controlled sequential-contact scheduler: contacts=${sequential.contacts.map(c=>`${c.atSecond.toFixed(6)}s/${c.atKm.toFixed(6)}km`).join(',')}; recomputed merged trajectory, 8-rider membership and once-only tick workload verified`)
 const topologyStart=performance.now(),topologyReceipt=runCombinedFullScalePhysicalStage(topologyEvidence),topologyElapsed=performance.now()-topologyStart
 assert.equal(auditCombinedFullScaleReceipt(topologyEvidence,topologyReceipt),true)
 const rehashTopology=(r:any)=>{

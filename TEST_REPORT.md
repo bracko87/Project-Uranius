@@ -1132,3 +1132,21 @@ cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043
 call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-shared.mjs
 node .bk6-test-build\bk6-shared.mjs --offline-only
 ```
+
+## BK6-B contact verification step 2B — sequential contact execution foundation (2026-12-08)
+
+Continued on `review/043bk6-full-scale-physics-stress` from owner-tested commit `000a6cf344d26ee5a4320a2b88f1b2ac06fbe02c`. Extracted one chronological scheduler used by the full race runner and controlled components. Each iteration selects the earliest contact from current trajectories, finalizes both source prefixes, creates the merged contact state, aliases consumed pursuit targets, and calculates a provisional remainder trajectory. A later contact recomputes movement from the merged group. Provisional suffix workload/state is not accumulated; only contact prefixes and the final surviving suffix contribute to component energy and duration. Production suffix accounting now runs in a separate finalizer after scheduling. Simultaneous connected contacts fail closed. The complete-race runner also rejects a same-tick contact that reuses a merged participant because the independent receipt auditors still reject that topology; those auditors and their protections were not weakened.
+
+Controlled opening-state fixture: group A physically caught B at **3.5087719298 s / 1.0249512671 km**. The recomputed merged group then physically caught C at **3.5789473684 s / 1.0255502924 km**. The first event is classified as incidental physical contact because B already targeted C; after merge the target alias resolves to C, and the second event is an eligible pursuit rejoin under the existing wind rule. All eight riders appear once in the final merged membership. The suffix begins at the second contact; each rider's finalized movement totals exactly 30 seconds; final distance equals the recomputed suffix distance; and each reported energy is the original tick reserve less the sum of finalized workload intervals, with one terminal floor. This is a controlled component demonstration, not a naturally formed complete-race acceptance fixture and not a receipt accepted by the full-race auditors.
+
+Verification scope was limited as requested. The focused offline bundle compiled with local esbuild and exited **0**. It passed BK6 admission controls, the preserved two-pair disjoint component and its independent negative controls, the new sequential component assertions, compact V2 adversarial checks, the 24-rider natural split/contact short race, and the 48-rider/eight-group independent audit. Final observed short-control timings: 24-rider generation 84.9 ms; 48-rider generation 236.9 ms and audit/replay 1225.2 ms; sampled RSS was 298 MiB (non-benchmark single-run measurements; timings and RSS vary). No full-distance, Grand Tour, broad regression matrix, app build or TypeScript comparison was run.
+
+Windows CMD reproduction from the isolated BK6 worktree:
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2b.mjs
+node .bk6-test-build\bk6-step2b.mjs --offline-only
+```
+
+Owner acceptance remains **330/330** and the formal checklist remains **49/60**. Step 2B provides the shared execution foundation only. Independent chained-contact receipt auditing and complete naturally formed same-tick multi-contact races remain open for later steps.
