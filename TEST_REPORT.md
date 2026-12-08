@@ -1098,3 +1098,21 @@ npm.cmd run build
 node .bk6-test-build\compare-ts.mjs
 git -c core.whitespace=cr-at-eol diff --check
 ```
+
+## BK6-B contact verification step 1 — controlled disjoint-contact component (2026-12-08)
+
+Branch: `review/043bk6-full-scale-physics-stress`; base/head before this focused change: `3563cbe2f95d1afa3fb911e85a9b0f53e0f89607`. This acceptance component uses four controlled opening groups arranged as two spatially separated pursuit pairs. It invokes the existing BK6 `bk2Movement`, `bk2Work`, and piecewise physical contact solver. It emits no race receipt and does not change complete-race semantics.
+
+Observed contacts in a 30-second tick: pair A at **3.7037037037 s / 1.0268930041 km**, pair B at **7.4074074074 s / 4.0537860082 km**. Both pairs merged with four riders, then completed recomputed remaining movement. Independent component audit reconstructed the trajectory intersections, membership, complete 30-second per-rider movement coverage, uncapped workload and terminal reserves. Rejected controls: omitted contact, duplicate contact, and reversed chronological ordering.
+
+Verification: focused native BK6 acceptance bundle compiled with the existing local esbuild binary; `node .bk6-test-build\bk6-disjoint.mjs --offline-only` exited **0**. Existing short controls passed: BK6 admission, compact V2 receipt/reference adversarial checks, the 24-rider natural split/contact fixture, and the 48-rider eight-group cap/audit. This run does **not** establish two contacts in a complete naturally formed race. Sequential/chained contacts, full-distance reruns, build, regression matrix, and TypeScript comparison were intentionally not run under this narrowly scoped assignment.
+
+Windows CMD reproduction from the isolated BK6 worktree:
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-disjoint.mjs
+node .bk6-test-build\bk6-disjoint.mjs --offline-only
+```
+
+This component result is local review evidence only. The owner-verified baseline remains **330/330** and the formal checklist remains **49/60**. Same-tick contacts in a complete naturally formed race remain an acceptance gap.

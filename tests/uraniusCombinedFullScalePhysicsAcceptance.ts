@@ -6,6 +6,8 @@ import type {StageInput,StageWeatherInput} from '../src/race-engine/domain/Stage
 import {COMBINED_CROSSWIND_ECHELON_POLICY,COMBINED_FULL_SCALE_POLICY,
  auditCombinedFullScaleReceipt,runCombinedFullScalePhysicalStage,type CombinedFullScaleEvidence} from
  '../src/race-engine/simulation/combinedSurfacePhysicalStage'
+import {runBK6DisjointContactComponentForAcceptance,auditBK6DisjointContactComponentForAcceptance} from
+ '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import {readCombinedPhysicalDiagnostics,resetCombinedPhysicalDiagnostics} from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import {DEFAULT_CROSSWIND_REVIEW_POLICY} from '../scripts/uranius-crosswind-separation-review'
 import {DEFAULT_ECHELON_REVIEW_POLICY} from '../src/race-engine/simulation/echelonFormation'
@@ -145,6 +147,49 @@ const topologyEvidence:CombinedFullScaleEvidence={...rosterEvidence(24),stage:to
   {id:'drying',fromSecond:250,surface:'dry'}],descendingCapabilities:topologyRiders.map(r=>({riderId:r.riderId,score:95})),
  supply:Object.fromEntries(topologyRiders.map(r=>[r.riderId,1])),
  echelon:{...evidence.echelon,roadWidthSegments:[{fromKm:0,toKm:1.6,widthMeters:6},{fromKm:1.6,toKm:6,widthMeters:8}]}}
+// Controlled opening-state component: four physically separated groups form
+// two independent pursuits. Movement and contact are calculated by BK6's
+// production movement integrator and piecewise intersection solver. This is
+// not the complete naturally formed race acceptance fixture.
+const componentBase=rosterEvidence(8),componentRiders=componentBase.stage.riders.map((r,i)=>{
+ const fast=i<2||i>=4&&i<6,skill=fast?96:24
+ return {...r,attributes:{flat:skill,sprint:skill,climbing:70,stamina:80,resistance:80,recovery:80,acceleration:skill,
+  teamwork:70,timeTrial:skill,raceIq:70}}
+})
+const componentStage:StageInput={...componentBase.stage,distanceKm:6,riders:componentRiders,
+ profilePoints:[{kilometre:0,elevationMetres:100},{kilometre:6,elevationMetres:100}]}
+const componentEvidence:CombinedFullScaleEvidence={...componentBase,stage:componentStage,
+ openingWeather:{...openingWeather,courseBearingSegments:[{fromKm:0,toKm:6,courseBearingDegrees:0}]},
+ weatherIntervals:[{id:'component-steady',fromSecond:0,condition:'clear',windSpeedKmh:0,windFromDegrees:0,averageTemperatureC:18,precipitationMm:0}],
+ materialSegments:[{fromKm:0,toKm:6,surface:'asphalt'}],roadGeometry:[{fromKm:0,toKm:6,cornerRadiusMeters:null}],
+ wetnessIntervals:[{id:'component-dry',fromSecond:0,surface:'dry'}],descendingCapabilities:componentRiders.map(r=>({riderId:r.riderId,score:80})),
+ supply:Object.fromEntries(componentRiders.map(r=>[r.riderId,1])),
+ echelon:{...componentBase.echelon,roadWidthSegments:[{fromKm:0,toKm:6,widthMeters:8}]}}
+const openingGroups=[
+ {groupId:'component-a-chaser',riderIds:[uid(100),uid(101)],positionKm:.99,targetGroupId:'component-a-target'},
+ {groupId:'component-a-target',riderIds:[uid(102),uid(103)],positionKm:1,targetGroupId:null},
+ {groupId:'component-b-chaser',riderIds:[uid(104),uid(105)],positionKm:3.98,targetGroupId:'component-b-target'},
+ {groupId:'component-b-target',riderIds:[uid(106),uid(107)],positionKm:4,targetGroupId:null},
+] as const
+const component=runBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,0,30)
+assert.equal(component.contacts.length,2,'controlled component must calculate two independent physical contacts in one tick')
+assert.ok(component.contacts[0].atSecond<component.contacts[1].atSecond,'contact events must use chronological ordering')
+assert.ok(Math.abs(component.contacts[0].atSecond-3.7037037037)<1e-8&&Math.abs(component.contacts[0].atKm-1.0268930041)<1e-8)
+assert.ok(Math.abs(component.contacts[1].atSecond-7.4074074074)<1e-8&&Math.abs(component.contacts[1].atKm-4.0537860082)<1e-8)
+assert.ok(component.contacts[0].riderIds.every((id:string)=>[uid(100),uid(101),uid(102),uid(103)].includes(id)))
+assert.ok(component.contacts[1].riderIds.every((id:string)=>[uid(104),uid(105),uid(106),uid(107)].includes(id)))
+assert.deepEqual(component.memberships.map(group=>group.riderIds.length),[4,4])
+assert.ok(component.memberships.every(group=>group.remainingSlices.length>0),'both merged groups must move during their recomputed tick remainders')
+assert.ok(Object.values(component.movementSecondsByRider).every(seconds=>Math.abs(seconds-30)<1e-8),'prefix and recomputed suffix must cover the tick once per rider')
+assert.ok(Object.values(component.uncappedEnergyCostByRider).every(cost=>cost>0)&&Object.values(component.energyByRider).every(energy=>energy>=0))
+assert.equal(auditBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,component,0,30),true)
+for(const mutate of [
+ (value:any)=>{value.contacts.splice(0,1)},
+ (value:any)=>{value.contacts.push(structuredClone(value.contacts[0]))},
+ (value:any)=>{value.contacts.reverse()},
+]){const forged=structuredClone(component) as any;mutate(forged)
+ assert.throws(()=>auditBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,forged,0,30),/chronology/i)}
+console.log(`PASS BK6 controlled disjoint-contact component: contacts=${component.contacts.map(c=>`${c.atSecond.toFixed(6)}s/${c.atKm.toFixed(6)}km`).join(',')}; two independent pairs, remaining movement and once-only energy audited`)
 const topologyStart=performance.now(),topologyReceipt=runCombinedFullScalePhysicalStage(topologyEvidence),topologyElapsed=performance.now()-topologyStart
 assert.equal(auditCombinedFullScaleReceipt(topologyEvidence,topologyReceipt),true)
 const rehashTopology=(r:any)=>{
