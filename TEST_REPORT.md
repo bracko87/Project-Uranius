@@ -1175,3 +1175,26 @@ call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAccep
 node .bk6-test-build\bk6-step2c-current.mjs --offline-only
 git diff --check
 ```
+
+## BK6-B contact verification Step 2D – absolute-time audit correction and integration review (2026-12-08)
+
+**Verified improvement.** Corrected the controlled independent sequential auditor’s time model: path offsets remain tick-relative, while weather lookup and emitted `evaluatedAtSecond` values use `tickSecond + offset`. Its opening eligibility evaluation now uses offset zero. This removes the prior error where nonzero ticks looked up weather at local offsets (and treated the absolute tick opening as a path offset).
+
+**Nonzero-time fixture.** A controlled BK3 chain starts at race second 120 and crosses a synthetic weather transition at 122 seconds (wind shifts from calm to 18 km/h crosswind). It physically contacts at **123.5155920942 s** and **123.5860847498 s**. The independent audit accepts the chain, verifies absolute timestamps, checks the second merged-group eligibility at the first contact time (18 km/h crosswind, 15 km/h threshold, ineligible), verifies the changed source weather snapshot in recomputed movement, and rejects slices crossing the weather boundary. The original 0-second controlled chain and alias transition controls still pass.
+
+**Final focused verification.** The offline esbuild bundle compiled; `node .bk6-test-build\bk6-step2d-final.mjs --offline-only` exited **0**. It passed BK6 admission, disjoint and sequential controlled components, nonzero-time/weather boundary audit, alias reconstruction, compact V2 adversarial checks, the 24-rider short natural split/contact control and the 48-rider/eight-group audited control. The final run measured the 48-rider/111-tick control at 4396.8 ms generation, 13712.1 ms audit/replay, and 272 MiB sampled RSS; these are variable short-control measurements, not performance benchmarks. `git diff --check` passed. The first exploratory assertions had assumed unchanged contact offsets under a wind change and incorrectly looked for the source weather ID in the combined-snapshot field; those assertions were corrected to validate the actual absolute timestamps and source snapshot field. No full-distance, broad regression, application build or TypeScript comparison was run.
+
+**Required pre-refactor hash comparison (same synthetic fixtures run at `3563cbe2f95d1afa3fb911e85a9b0f53e0f89607` and current task tree).** BK2 changed: baseline `72635c295073dc23`, current `46cb82be69d27675`. The baseline contact was at 380.24577643659666 s / 2.8179567238616428 km; current contact time is unchanged but position is 2.817956723861643 km, with subsequent tick hashes diverging. BK3 matched exactly at `759b80c5036471bb`. BK4 changed: baseline `a2766d3c06125cd1`, current `dc5d5ca75cb9ea15`. These BK2/BK4 differences predate this task’s time-auditor-only change and are blockers to the requested legacy-compatibility requirement; they are not claimed fixed.
+
+**Full-race sequential integration is not enabled.** No runner or BK2/BK3 full-receipt audit changes were made. The BK2 auditor indexes one group row per ID, requires opening active-state identities for both contact sources, and forbids source reuse. A correct chained receipt needs an ordered transition ledger containing finalized prefixes for consumed groups, a merged group’s later prefix, a final suffix, and continuous per-rider energy from tick opening with one terminal cap. The BK3 audit separately has a one-row-per-group lookup and reconstructs exposure, cobble duration, formation, cooldown and split state only from tick-opening groups; it cannot safely carry those state witnesses through a newly merged group and a later contact. Receipt construction currently exposes provisional merged suffixes for scheduler search and would need to emit only finalized rows. Therefore `allowSequential:false` remains in the full race runner, deterministic replay is not treated as a substitute for these independent audits, and BK4 sequential incidents remain fail-closed. Ambiguous connected simultaneous contacts also remain refused.
+
+**Windows CMD reproduction.**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2d-current.mjs
+node .bk6-test-build\bk6-step2d-current.mjs --offline-only
+git diff --check
+```
+
+Owner acceptance remains **330/330**; formal checklist remains **49/60**. No full-race chained receipt was accepted.

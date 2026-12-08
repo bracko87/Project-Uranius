@@ -1319,16 +1319,18 @@ export function auditBK6SequentialContactComponentForAcceptance(e:CombinedFullSc
   return slices.at(-1)?.toKm??NaN
  }
  const eligibilityAt=(group:BK2Group,states:readonly AuditPath[],at:number):BK2PursuitEligibility=>{
-  const threshold=context?.crosswindPolicy.pursuitWindKmh??0,targetId=group.targetGroupId
-  if(!targetId)return {evaluatedAtSecond:at,targetGroupId:null,localCrosswindKmh:null,thresholdKmh:threshold,eligible:false,reason:'no_target'}
+  // at is a tick-relative offset. Weather and emitted eligibility witnesses
+  // use absolute race time; trajectory lookup remains relative to this tick.
+  const absoluteSecond=tickSecond+at,threshold=context?.crosswindPolicy.pursuitWindKmh??0,targetId=group.targetGroupId
+  if(!targetId)return {evaluatedAtSecond:absoluteSecond,targetGroupId:null,localCrosswindKmh:null,thresholdKmh:threshold,eligible:false,reason:'no_target'}
   const target=states.find(path=>path.group.groupId===targetId)?.group
-  const position=states.find(path=>path.group.groupId===group.groupId)?pathPosition(states.find(path=>path.group.groupId===group.groupId)!,at):group.position
-  const local=calculateDirectionalWindEffects(weatherAtCourseKm(sourceWeatherAt(weather,at).weather,position)).crosswindKmh
-  if(!target)return {evaluatedAtSecond:at,targetGroupId:targetId,localCrosswindKmh:null,thresholdKmh:threshold,eligible:false,reason:'target_missing'}
+  const groupPath=states.find(path=>path.group.groupId===group.groupId),position=groupPath?pathPosition(groupPath,at):group.position
+  const local=calculateDirectionalWindEffects(weatherAtCourseKm(sourceWeatherAt(weather,absoluteSecond).weather,position)).crosswindKmh
+  if(!target)return {evaluatedAtSecond:absoluteSecond,targetGroupId:targetId,localCrosswindKmh:null,thresholdKmh:threshold,eligible:false,reason:'target_missing'}
   const targetPath=states.find(path=>path.group.groupId===targetId)!,targetPosition=pathPosition(targetPath,at)
-  if(targetPosition<=position+1e-9)return {evaluatedAtSecond:at,targetGroupId:targetId,localCrosswindKmh:local,thresholdKmh:threshold,eligible:false,reason:'target_not_ahead'}
-  if(target.targetGroupId!==null)return {evaluatedAtSecond:at,targetGroupId:targetId,localCrosswindKmh:local,thresholdKmh:threshold,eligible:false,reason:'target_not_front'}
-  return {evaluatedAtSecond:at,targetGroupId:targetId,localCrosswindKmh:local,thresholdKmh:threshold,
+  if(targetPosition<=position+1e-9)return {evaluatedAtSecond:absoluteSecond,targetGroupId:targetId,localCrosswindKmh:local,thresholdKmh:threshold,eligible:false,reason:'target_not_ahead'}
+  if(target.targetGroupId!==null)return {evaluatedAtSecond:absoluteSecond,targetGroupId:targetId,localCrosswindKmh:local,thresholdKmh:threshold,eligible:false,reason:'target_not_front'}
+  return {evaluatedAtSecond:absoluteSecond,targetGroupId:targetId,localCrosswindKmh:local,thresholdKmh:threshold,
    eligible:local<=threshold,reason:local<=threshold?'weakening_wind':'strong_crosswind'}
  }
  const independentCandidates=(at:number)=>{
@@ -1351,7 +1353,7 @@ export function auditBK6SequentialContactComponentForAcceptance(e:CombinedFullSc
   }
   return found.sort((a,b)=>a.at-b.at||a.follower.group.groupId.localeCompare(b.follower.group.groupId)||a.target.group.groupId.localeCompare(b.target.group.groupId))
  }
- for(const path of active)path.group.pursuitEligibility=eligibilityAt(path.group,active,tickSecond)
+ for(const path of active)path.group.pursuitEligibility=eligibilityAt(path.group,active,0)
  while(true){
   const candidates=independentCandidates(tickSecond)
   if(!candidates.length)break

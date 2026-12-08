@@ -265,6 +265,25 @@ assert.ok(sequentialRiders.every(r=>sequential.energyByRider[r.riderId]>=0&&
 assert.ok(Object.values(sequential.uncappedEnergyCostByRider).every(cost=>cost>0))
 assert.equal(auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,sequential,0,30),true,
  'the independent event-by-event auditor must accept the controlled chain without calling the scheduler')
+const timeBoundaryEvidence:CombinedFullScaleEvidence={...sequentialEvidence,weatherIntervals:[
+ {id:'time-boundary-calm',fromSecond:0,condition:'clear',windSpeedKmh:0,windFromDegrees:0,averageTemperatureC:18,precipitationMm:0},
+ {id:'time-boundary-crosswind',fromSecond:122,condition:'clear',windSpeedKmh:18,windFromDegrees:90,averageTemperatureC:14,precipitationMm:0}]}
+const timeBoundaryChain=runBK6SequentialContactComponentForAcceptance(timeBoundaryEvidence,sequentialGroups,120,30)
+assert.equal(auditBK6SequentialContactComponentForAcceptance(timeBoundaryEvidence,sequentialGroups,timeBoundaryChain,120,30),true,
+ 'nonzero race-time contact chronology and weather must be audited using absolute timestamps')
+assert.ok(timeBoundaryChain.contacts[0].atSecond>122&&timeBoundaryChain.contacts[1].atSecond>timeBoundaryChain.contacts[0].atSecond&&
+ timeBoundaryChain.contacts[1].atSecond<150,
+ 'weather-adjusted contact event timestamps must be chronological absolute race times within the nonzero tick')
+assert.equal(timeBoundaryChain.contacts[0].pursuitEligibility.evaluatedAtSecond,120)
+assert.ok(Math.abs(timeBoundaryChain.contacts[1].pursuitEligibility.evaluatedAtSecond-timeBoundaryChain.contacts[0].atSecond)<1e-8&&
+ timeBoundaryChain.contacts[1].pursuitEligibility.localCrosswindKmh>8&&!timeBoundaryChain.contacts[1].pursuitEligibility.eligible,
+ 'merged-group eligibility must use its absolute contact time and crosswind snapshot')
+assert.ok(timeBoundaryChain.memberships.flatMap(group=>group.remainingSlices).some(slice=>slice.sourceWeatherSnapshotId==='time-boundary-crosswind'&&
+ slice.weather.fromSecond>=122-1e-9),'recomputed remaining movement must use the changed absolute-time weather snapshot')
+assert.ok(timeBoundaryChain.memberships.flatMap(group=>group.remainingSlices).every(slice=>
+ !(slice.weather.fromSecond<122-1e-9&&slice.weather.toSecond>122+1e-9)),
+ 'movement must split exactly at the changing-weather boundary')
+console.log('PASS BK6 nonzero-time sequential contacts use absolute weather snapshots, eligibility timestamps and exact boundary movement')
 const forgedSequentialOmission=structuredClone(sequential) as any;forgedSequentialOmission.contacts.splice(1,1)
 assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialOmission,0,30),/chronology|membership/i)
 const forgedSequentialOrder=structuredClone(sequential) as any;forgedSequentialOrder.contacts.reverse()
