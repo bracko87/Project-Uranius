@@ -183,12 +183,41 @@ assert.ok(component.memberships.every(group=>group.remainingSlices.length>0),'bo
 assert.ok(Object.values(component.movementSecondsByRider).every(seconds=>Math.abs(seconds-30)<1e-8),'prefix and recomputed suffix must cover the tick once per rider')
 assert.ok(Object.values(component.uncappedEnergyCostByRider).every(cost=>cost>0)&&Object.values(component.energyByRider).every(energy=>energy>=0))
 assert.equal(auditBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,component,0,30),true)
-for(const mutate of [
- (value:any)=>{value.contacts.splice(0,1)},
- (value:any)=>{value.contacts.push(structuredClone(value.contacts[0]))},
- (value:any)=>{value.contacts.reverse()},
-]){const forged=structuredClone(component) as any;mutate(forged)
- assert.throws(()=>auditBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,forged,0,30),/chronology/i)}
+const forgedOmission=structuredClone(component) as any;forgedOmission.contacts.splice(0,1)
+assert.throws(()=>auditBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,forgedOmission,0,30),/chronology/i)
+const forgedDuplicate=structuredClone(component) as any;forgedDuplicate.contacts.push(structuredClone(forgedDuplicate.contacts[0]))
+assert.throws(()=>auditBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,forgedDuplicate,0,30),/chronology/i)
+const forgedOrder=structuredClone(component) as any;forgedOrder.contacts.reverse()
+assert.throws(()=>auditBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,forgedOrder,0,30),/chronology/i)
+const forgedMember=structuredClone(component) as any;forgedMember.contacts[0].riderIds[0]=uid(107)
+assert.throws(()=>auditBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,forgedMember,0,30),/chronology/i)
+const forgedTime=structuredClone(component) as any;forgedTime.contacts[0].atSecond+=0.1
+assert.throws(()=>auditBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,forgedTime,0,30),/chronology/i)
+const forgedEnergy=structuredClone(component) as any;forgedEnergy.energyByRider[uid(100)]-=0.01
+assert.throws(()=>auditBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,forgedEnergy,0,30),/energy/i)
+const forgedDuration=structuredClone(component) as any;forgedDuration.movementSecondsByRider[uid(100)]+=0.01
+assert.throws(()=>auditBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,forgedDuration,0,30),/energy/i)
+const boundaryGroups=openingGroups.map(group=>({...group,positionKm:group.groupId.includes('chaser')?0.919:1}))
+const boundaryComponent=runBK6DisjointContactComponentForAcceptance(componentEvidence,boundaryGroups,0,30)
+assert.equal(boundaryComponent.contacts.length,2)
+assert.ok(boundaryComponent.contacts.every(contact=>Math.abs(contact.atSecond-30)<1e-8),'an exact world-tick-boundary contact must be accepted')
+assert.ok(boundaryComponent.memberships.every(group=>group.remainingSlices.length===0),'boundary contact must defer merged movement until the next tick')
+assert.ok(Object.values(boundaryComponent.movementSecondsByRider).every(seconds=>Math.abs(seconds-30)<1e-8))
+assert.equal(auditBK6DisjointContactComponentForAcceptance(componentEvidence,boundaryGroups,boundaryComponent,0,30),true)
+const finishDistance=component.contacts[0].atKm
+const finishEvidence:CombinedFullScaleEvidence={...componentEvidence,stage:{...componentStage,distanceKm:finishDistance,
+ profilePoints:[{kilometre:0,elevationMetres:100},{kilometre:finishDistance,elevationMetres:100}]},
+ openingWeather:{...componentEvidence.openingWeather,courseBearingSegments:[{fromKm:0,toKm:finishDistance,courseBearingDegrees:0}]},
+ materialSegments:[{fromKm:0,toKm:finishDistance,surface:'asphalt'}],roadGeometry:[{fromKm:0,toKm:finishDistance,cornerRadiusMeters:null}],
+ echelon:{...componentEvidence.echelon,roadWidthSegments:[{fromKm:0,toKm:finishDistance,widthMeters:8}]}}
+const finishGroups=[
+ {groupId:'finish-a-chaser',riderIds:[uid(100),uid(101)],positionKm:.99,targetGroupId:'finish-a-target'},
+ {groupId:'finish-a-target',riderIds:[uid(102),uid(103)],positionKm:1,targetGroupId:null},
+ {groupId:'finish-b-chaser',riderIds:[uid(104),uid(105)],positionKm:.99,targetGroupId:'finish-b-target'},
+ {groupId:'finish-b-target',riderIds:[uid(106),uid(107)],positionKm:1,targetGroupId:null},
+] as const
+assert.throws(()=>runBK6DisjointContactComponentForAcceptance(finishEvidence,finishGroups,0,30),/exactly two disjoint physical contacts/,
+ 'contact at the fractional finish must remain excluded')
 console.log(`PASS BK6 controlled disjoint-contact component: contacts=${component.contacts.map(c=>`${c.atSecond.toFixed(6)}s/${c.atKm.toFixed(6)}km`).join(',')}; two independent pairs, remaining movement and once-only energy audited`)
 const topologyStart=performance.now(),topologyReceipt=runCombinedFullScalePhysicalStage(topologyEvidence),topologyElapsed=performance.now()-topologyStart
 assert.equal(auditCombinedFullScaleReceipt(topologyEvidence,topologyReceipt),true)

@@ -1116,3 +1116,19 @@ node .bk6-test-build\bk6-disjoint.mjs --offline-only
 ```
 
 This component result is local review evidence only. The owner-verified baseline remains **330/330** and the formal checklist remains **49/60**. Same-tick contacts in a complete naturally formed race remain an acceptance gap.
+
+## BK6-B contact verification step 2A — shared disjoint-contact foundation (2026-12-08)
+
+Continued from `ec176d527e13a041effbff0b6b7049ab0761d168`. The BK6 race runner and controlled opening-state component now call the same internal contact candidate detector (pursuit direction, piecewise physical intersection, finish exclusion, stable chronological ordering) and disjoint pair processor (per-group prefix, workload, merged state, remainder movement, exposure and one tick-terminal reserve cap). Incident phase changes and receipt-row assembly remain runner-owned. The independent component auditor reconstructs candidates and outputs separately and does not invoke the shared scheduler or processor.
+
+The original controlled contacts remain **3.703704 s / 1.026893 km** and **7.407407 s / 4.053786 km**. Prefix duration now uses the actual follower or target path for each rider. An exact 30-second tick-boundary control accepted both disjoint contacts and deferred merged movement until the next tick. A finish-boundary control confirmed that contact at rider finish remains excluded. Independent negative controls rejected forged membership, contact time, energy and movement duration, plus omitted, duplicated and incorrectly ordered contacts.
+
+Only the focused BK6 bundle and short offline controls were run: esbuild succeeded; `node .bk6-test-build\bk6-shared.mjs --offline-only` exited **0**. The suite retained the existing short BK6 natural split/contact control and the 48-rider group-cap audit. No full-distance, Grand Tour, broad regression matrix, or build/TypeScript work was run. The naturally formed full-race two-contact requirement and chained contacts remain open. Owner acceptance remains **330/330**; checklist remains **49/60**.
+
+Windows CMD reproduction from the isolated BK6 worktree:
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-shared.mjs
+node .bk6-test-build\bk6-shared.mjs --offline-only
+```

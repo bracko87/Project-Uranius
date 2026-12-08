@@ -723,6 +723,92 @@ export function solveCombinedGroupContactSeconds(a:readonly CombinedGroupContact
 function bk2FindContact(a:readonly BK2Slice[],b:readonly BK2Slice[],_tickSecond:number,horizon:number){
  return solveCombinedGroupContactSeconds(a,b,horizon)
 }
+type BK2ContactPath=Readonly<{group:BK2Group;movement:any;work:any;opening?:Readonly<Record<string,number>>}>
+type BK2DisjointContact=Readonly<{follower:BK2ContactPath;target:BK2ContactPath;at:number;position:number}>
+/** Shared candidate detector for production race ticks and controlled BK6 acceptance components. */
+function detectDisjointContactCandidates(paths:readonly BK2ContactPath[],tickSecond:number,tickSeconds:number):BK2DisjointContact[]{
+ const contacts:BK2DisjointContact[]=[]
+ for(let i=0;i<paths.length;i++)for(let j=i+1;j<paths.length;j++){
+  const x=paths[i],y=paths[j];let follower:BK2ContactPath|null=null,target:BK2ContactPath|null=null
+  if(x.group.targetGroupId===y.group.groupId){follower=x;target=y}
+  else if(y.group.targetGroupId===x.group.groupId){follower=y;target=x}else continue
+  if(follower.group.position>=target.group.position-1e-9)continue
+  const at=bk2FindContact(follower.movement.slices,target.movement.slices,tickSecond,
+   Math.min(follower.movement.elapsedSeconds,target.movement.elapsedSeconds))
+  const sharedHorizon=Math.min(follower.movement.elapsedSeconds,target.movement.elapsedSeconds)
+  const followerFinishesAtContact=follower.movement.finished&&close(at??-Infinity,follower.movement.elapsedSeconds)
+  const targetFinishesAtContact=target.movement.finished&&close(at??-Infinity,target.movement.elapsedSeconds)
+  if(at!==null&&at>1e-9&&at<=sharedHorizon&&at<=tickSeconds+1e-9&&!followerFinishesAtContact&&!targetFinishesAtContact){
+   const position=bk2PathAt([{fromKm:follower.group.position,toKm:0,fromSecond:tickSecond,toSecond:tickSecond+at,slices:follower.movement.slices}],tickSecond+at)
+   contacts.push({follower,target,at,position})
+  }
+ }
+ return contacts.sort((a,b)=>a.at-b.at||a.follower.group.groupId.localeCompare(b.follower.group.groupId)||
+  a.target.group.groupId.localeCompare(b.target.group.groupId))
+}
+/** Shared disjoint contact processor. Runner-specific row/audit wiring stays at the call site. */
+function executeDisjointContactPair(candidate:BK2DisjointContact,options:{base:CombinedSurfaceEvidence;caps:ReadonlyMap<string,number>;
+ weather:DynamicRaceWeather;combined:DynamicRaceWeather;tickSecond:number;tickSeconds:number;boundaries:readonly number[];
+ context?:BK3Context;extension?:BK4Runtime;compactWorkloadRefs:boolean;usedIds:Set<string>;terminalEnergy:Record<string,number>;
+ finishedAt:Record<string,number>;tickIncidentEvents:any[]}):any{
+ const {base,caps,weather,combined,tickSecond,tickSeconds,boundaries,context,extension,compactWorkloadRefs,usedIds,terminalEnergy,finishedAt,tickIncidentEvents}=options
+ const {follower,target,at,position}=candidate
+ const fPrefix=bk2Truncate(follower.movement.slices,at),tPrefix=bk2Truncate(target.movement.slices,at)
+ const fWork=bk2Work(base,caps,follower.group.riderIds,follower.group.energy,fPrefix,compactWorkloadRefs)
+ const tWork=bk2Work(base,caps,target.group.riderIds,target.group.energy,tPrefix,compactWorkloadRefs)
+ Object.assign(terminalEnergy,fWork.after,tWork.after)
+ const joinedIds=[...follower.group.riderIds,...target.group.riderIds].sort(),joinedEnergy={...fWork.after,...tWork.after}
+ const mergeId=`merge:${tickSecond+at}:${[follower.group.groupId,target.group.groupId].sort().join(':')}`
+ bk2Fail(!usedIds.has(mergeId),'generated merge identifier collision');usedIds.add(mergeId)
+ const joinedExposure:Record<string,number>={}
+ const followerCrosswindAfter:Record<string,number>={},targetCrosswindAfter:Record<string,number>={},joinedCrosswindExposure:Record<string,number>={}
+ for(const id of follower.group.riderIds)joinedExposure[id]=follower.group.exposure[id]??0
+ for(const id of target.group.riderIds)joinedExposure[id]=target.group.exposure[id]??0
+ for(const [memberIds,path,crosswindState] of [[follower.group.riderIds,fPrefix,followerCrosswindAfter],[target.group.riderIds,tPrefix,targetCrosswindAfter]] as const){
+  const openingCrosswind=memberIds===follower.group.riderIds?follower.group.crosswindExposure:target.group.crosswindExposure
+  for(const id of memberIds)crosswindState[id]=openingCrosswind?.[id]??0
+  for(const s of path)for(const id of memberIds){
+   joinedExposure[id]=s.materialSurface==='asphalt'?0:(joinedExposure[id]??0)+s.seconds
+   if(context)crosswindState[id]=crosswindExposureStep(context,s,id,crosswindState[id]??0)
+  }
+  Object.assign(joinedCrosswindExposure,crosswindState)
+ }
+ let mergedTarget:string|null=null
+ const isHelperPickup=extension?.phase==='pickup'&&follower.group.groupId===extension.affectedGroupId&&target.group.groupId===extension.helperGroupId
+ const isParentRejoin=extension?.phase==='pursuit'&&follower.group.groupId===extension.affectedGroupId&&target.group.groupId===extension.parentGroupId
+ if(isHelperPickup)mergedTarget=extension!.parentGroupId??null
+ const merged:BK2Group={groupId:mergeId,riderIds:joinedIds,position,energy:joinedEnergy,exposure:joinedExposure,
+  crosswindExposure:context?joinedCrosswindExposure:undefined,targetGroupId:mergedTarget,finished:false}
+ if(extension&&isHelperPickup){extension.phase='pursuit';extension.affectedGroupId=mergeId
+  tickIncidentEvents.push({kind:'helper_pickup',incidentId:extension.card.incidentId,raceSecond:tickSecond+at,kilometre:position,
+   affectedGroupId:follower.group.groupId,helperGroupId:target.group.groupId,mergedGroupId:mergeId,riderIds:joinedIds})}
+ else if(extension&&isParentRejoin){extension.phase='complete';extension.affectedGroupId=mergeId
+  tickIncidentEvents.push({kind:'parent_rejoin',incidentId:extension.card.incidentId,raceSecond:tickSecond+at,kilometre:position,
+   affectedGroupId:follower.group.groupId,parentGroupId:target.group.groupId,mergedGroupId:mergeId,riderIds:joinedIds})}
+ const remainder=tickSeconds-at
+ bk2Fail(remainder>=-1e-9,'contact cannot occur after the world tick boundary')
+ const mergedMove=remainder>1e-9?bk2Movement(base,caps,merged,weather,combined,tickSecond+at,remainder,boundaries,context,extension,compactWorkloadRefs):null
+ const tickOpeningEnergy={...follower.group.energy,...target.group.energy},totalUncapped:Record<string,number>={}
+ for(const id of joinedIds){
+  const prefix=(fWork.rows.find(row=>row.riderId===id)?.uncappedCost??0)+(tWork.rows.find(row=>row.riderId===id)?.uncappedCost??0)
+  const suffix=mergedMove?.work.rows.find(row=>row.riderId===id)?.uncappedCost??0,total=prefix+suffix
+  totalUncapped[id]=total
+  const terminal=Math.max(0,tickOpeningEnergy[id]-total)
+  terminalEnergy[id]=terminal;if(mergedMove)mergedMove.work.after[id]=terminal
+  const row=mergedMove?.work.rows.find(row=>row.riderId===id)
+  if(row){row.tickOpeningEnergy=tickOpeningEnergy[id];row.tickUncappedCost=total;row.tickTerminalEnergy=terminal}
+ }
+ if(mergedMove)for(const s of mergedMove.movement.slices)for(const id of joinedIds){
+  merged.exposure[id]=s.materialSurface==='asphalt'?0:(merged.exposure[id]??0)+s.seconds
+  if(context)merged.crosswindExposure![id]=crosswindExposureStep(context,s,id,merged.crosswindExposure![id]??0)
+ }
+ if(mergedMove?.movement.finished)for(const id of joinedIds)finishedAt[id]=tickSecond+at+mergedMove.movement.elapsedSeconds
+ return {follower,target,at,position,fPrefix,tPrefix,fWork,tWork,joinedIds,joinedEnergy,mergeId,merged,mergedMove,
+  followerCrosswindAfter,targetCrosswindAfter,totalUncapped,isHelperPickup,isParentRejoin,
+  contactEvent:{atSecond:tickSecond+at,atKm:position,followerGroupId:follower.group.groupId,targetGroupId:target.group.groupId,
+   mergedGroupId:mergeId,riderIds:joinedIds,...(context?{pursuitEligibility:follower.group.pursuitEligibility??null,
+    contactKind:follower.group.pursuitEligibility?.eligible?'eligible_pursuit_rejoin':'incidental_physical_contact'}:{})}}
+}
 function bk2Truncate(slices:readonly BK2Slice[],seconds:number){
  let left=seconds;const out:BK2Slice[]=[]
  for(const slice of slices){if(left<=1e-10)break;const used=Math.min(left,slice.seconds),distance=slice.speedKmh*used/3600
@@ -795,23 +881,7 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
   const cooldownAtOpening=new Map(active.map(group=>[group.groupId,crosswindCooldown.get(group.groupId)??0]))
   if(context)for(const group of active)group.pursuitEligibility=pursuitEligibilityAt(base,weather,active,group,second,context)
    const pre=active.map(g=>({group:g,...bk2Movement(base,caps,g,weather,combined,second,e.stage.settings.tickSeconds,boundaries,context,extension,compactWorkloadRefs)}))
-  let contacts:any[]=[]
-  for(let i=0;i<pre.length;i++)for(let j=i+1;j<pre.length;j++){
-   const x=pre[i],y=pre[j];let follower:any,target:any
-   if(x.group.targetGroupId===y.group.groupId){follower=x;target=y}else if(y.group.targetGroupId===x.group.groupId){follower=y;target=x}else continue
-   if(follower.group.position>=target.group.position-1e-9)continue
-   const at=bk2FindContact(follower.movement.slices,target.movement.slices,second,
-    Math.min(follower.movement.elapsedSeconds,target.movement.elapsedSeconds))
-   const sharedHorizon=Math.min(follower.movement.elapsedSeconds,target.movement.elapsedSeconds)
-   const followerFinishesAtContact=follower.movement.finished&&close(at??-Infinity,follower.movement.elapsedSeconds)
-   const targetFinishesAtContact=target.movement.finished&&close(at??-Infinity,target.movement.elapsedSeconds)
-   if(at!==null&&at>1e-9&&at<=sharedHorizon&&!followerFinishesAtContact&&!targetFinishesAtContact){
-    const position=bk2PathAt([{fromKm:follower.group.position,toKm:0,fromSecond:second,toSecond:second+at,slices:follower.movement.slices}],second+at)
-    contacts.push({follower,target,at,position})
-   }
-  }
-  contacts.sort((a:any,b:any)=>a.at-b.at||a.follower.group.groupId.localeCompare(b.follower.group.groupId)||
-   a.target.group.groupId.localeCompare(b.target.group.groupId))
+   const contacts=detectDisjointContactCandidates(pre,second,e.stage.settings.tickSeconds)
    bk2Fail(contacts.length<=topology.maximumContactsPerTick,'contact count exceeds the explicitly admitted per-tick topology')
   const contactParticipants=new Set<string>()
   for(const candidate of contacts){
@@ -823,56 +893,10 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
   const rows:any[]=[];const next:BK2Group[]=[];const tickElapsed=e.stage.settings.tickSeconds
   const consumedByContact=new Set<string>(),targetAliases=new Map<string,string>()
   for(const contact of contacts){
-   const {follower,target,at,position}=contact
-   const fPrefix=bk2Truncate(follower.movement.slices,at),tPrefix=bk2Truncate(target.movement.slices,at)
-    const fWork=bk2Work(base,caps,follower.group.riderIds,follower.group.energy,fPrefix,compactWorkloadRefs),tWork=bk2Work(base,caps,target.group.riderIds,target.group.energy,tPrefix,compactWorkloadRefs)
-   Object.assign(terminalEnergy,fWork.after,tWork.after)
-   const joinedIds=[...follower.group.riderIds,...target.group.riderIds].sort(),joinedEnergy={...fWork.after,...tWork.after}
-   const mergeId=`merge:${second+at}:${[follower.group.groupId,target.group.groupId].sort().join(':')}`
-   bk2Fail(!usedIds.has(mergeId),'generated merge identifier collision');usedIds.add(mergeId)
-   const joinedExposure:Record<string,number>={}
-   const followerCrosswindAfter:Record<string,number>={},targetCrosswindAfter:Record<string,number>={},joinedCrosswindExposure:Record<string,number>={}
-   for(const id of follower.group.riderIds)joinedExposure[id]=follower.group.exposure[id]??0
-   for(const id of target.group.riderIds)joinedExposure[id]=target.group.exposure[id]??0
-   for(const [memberIds,path,crosswindState] of [[follower.group.riderIds,fPrefix,followerCrosswindAfter],[target.group.riderIds,tPrefix,targetCrosswindAfter]] as const){
-    const openingCrosswind=memberIds===follower.group.riderIds?follower.group.crosswindExposure:target.group.crosswindExposure
-    for(const id of memberIds)crosswindState[id]=openingCrosswind?.[id]??0
-    for(const s of path)for(const id of memberIds){
-     joinedExposure[id]=s.materialSurface==='asphalt'?0:(joinedExposure[id]??0)+s.seconds
-     if(context)crosswindState[id]=crosswindExposureStep(context,s,id,crosswindState[id]??0)
-    }
-    Object.assign(joinedCrosswindExposure,crosswindState)
-   }
-   let mergedTarget:string|null=null
-   const isHelperPickup=extension?.phase==='pickup'&&follower.group.groupId===extension.affectedGroupId&&target.group.groupId===extension.helperGroupId
-   const isParentRejoin=extension?.phase==='pursuit'&&follower.group.groupId===extension.affectedGroupId&&target.group.groupId===extension.parentGroupId
-   if(isHelperPickup)mergedTarget=extension!.parentGroupId??null
-   const merged:BK2Group={groupId:mergeId,riderIds:joinedIds,position,energy:joinedEnergy,exposure:joinedExposure,crosswindExposure:context?joinedCrosswindExposure:undefined,targetGroupId:mergedTarget,finished:false}
-   if(extension&&isHelperPickup){extension.phase='pursuit';extension.affectedGroupId=mergeId
-    tickIncidentEvents.push({kind:'helper_pickup',incidentId:extension.card.incidentId,raceSecond:second+at,kilometre:position,
-     affectedGroupId:follower.group.groupId,helperGroupId:target.group.groupId,mergedGroupId:mergeId,riderIds:joinedIds})}
-   else if(extension&&isParentRejoin){extension.phase='complete';extension.affectedGroupId=mergeId
-    tickIncidentEvents.push({kind:'parent_rejoin',incidentId:extension.card.incidentId,raceSecond:second+at,kilometre:position,
-     affectedGroupId:follower.group.groupId,parentGroupId:target.group.groupId,mergedGroupId:mergeId,riderIds:joinedIds})}
-   const remainder=tickElapsed-at
-   bk2Fail(remainder>=-1e-9,'contact cannot occur after the world tick boundary')
-   // Boundary contact changes membership at the next tick opening. Never
-   // manufacture a zero-duration movement slice for a just-merged group.
-    const mergedMove=remainder>1e-9?bk2Movement(base,caps,merged,weather,combined,second+at,remainder,boundaries,context,extension,compactWorkloadRefs):null
-   const tickOpeningEnergy={...follower.group.energy,...target.group.energy},totalUncapped:Record<string,number>={}
-   for(const id of joinedIds){
-    const prefix=(fWork.rows.find(row=>row.riderId===id)?.uncappedCost??0)+(tWork.rows.find(row=>row.riderId===id)?.uncappedCost??0)
-    const suffix=mergedMove?.work.rows.find(row=>row.riderId===id)?.uncappedCost??0,total=prefix+suffix
-    totalUncapped[id]=total
-    const terminal=Math.max(0,tickOpeningEnergy[id]-total)
-    terminalEnergy[id]=terminal;if(mergedMove)mergedMove.work.after[id]=terminal
-    const row=mergedMove?.work.rows.find(row=>row.riderId===id)
-    if(row){row.tickOpeningEnergy=tickOpeningEnergy[id];row.tickUncappedCost=total;row.tickTerminalEnergy=terminal}
-   }
-   if(mergedMove)for(const s of mergedMove.movement.slices)for(const id of joinedIds){
-    merged.exposure[id]=s.materialSurface==='asphalt'?0:(merged.exposure[id]??0)+s.seconds
-    if(context)merged.crosswindExposure![id]=crosswindExposureStep(context,s,id,merged.crosswindExposure![id]??0)
-   }
+   const processed=executeDisjointContactPair(contact,{base,caps,weather,combined,tickSecond:second,tickSeconds:tickElapsed,boundaries,
+    context,extension,compactWorkloadRefs,usedIds,terminalEnergy,finishedAt,tickIncidentEvents})
+   const {follower,target,at,position,fPrefix,tPrefix,fWork,tWork,joinedIds,merged,mergedMove,mergeId,
+    followerCrosswindAfter,targetCrosswindAfter,joinedEnergy,contactEvent}=processed
    const rowsBefore=[{group:follower.group,fromSecond:second,toSecond:second+at,slices:fPrefix,work:fWork},
     {group:target.group,fromSecond:second,toSecond:second+at,slices:tPrefix,work:tWork}]
    rows.push(...rowsBefore.map(x=>({groupId:x.group.groupId,riderIds:x.group.riderIds,pursuitTargetGroupId:x.group.targetGroupId,fromSecond:x.fromSecond,toSecond:x.toSecond,
@@ -883,11 +907,7 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
     fromKm:position,toKm:mergedMove.movement.nextDistanceKm,slices:mergedMove.movement.slices,riders:mergedMove.work.rows,finished:mergedMove.movement.finished,
     ...(context?{pursuitEligibility:null,crosswindCooldownUntilSecond:0,crosswindExposureAfterByRider:{...merged.crosswindExposure}}:{})})
     Object.assign(terminalEnergy,mergedMove.work.after)}
-   if(mergedMove?.movement.finished){for(const id of joinedIds)finishedAt[id]=second+at+mergedMove.movement.elapsedSeconds}
    next.push({...merged,position:mergedMove?.movement.nextDistanceKm??position,energy:mergedMove?.work.after??joinedEnergy,exposure:merged.exposure,finished:mergedMove?.movement.finished??false})
-   const contactEvent={atSecond:second+at,atKm:position,followerGroupId:follower.group.groupId,targetGroupId:target.group.groupId,mergedGroupId:mergeId,riderIds:joinedIds,
-    ...(context?{pursuitEligibility:follower.group.pursuitEligibility??null,
-     contactKind:follower.group.pursuitEligibility?.eligible?'eligible_pursuit_rejoin':'incidental_physical_contact'}:{})}
    consumedByContact.add(follower.group.groupId);consumedByContact.add(target.group.groupId)
    targetAliases.set(follower.group.groupId,mergeId);targetAliases.set(target.group.groupId,mergeId)
    ;(contact as any).event=contactEvent
@@ -1128,39 +1148,24 @@ export function runBK6DisjointContactComponentForAcceptance(e:CombinedFullScaleE
  bk2Fail(groups.every(g=>g.targetGroupId===null||groups.some(t=>t.groupId===g.targetGroupId&&t.groupId!==g.groupId&&t.position>g.position))&&
   groups.every(g=>g.targetGroupId===null||groups.find(t=>t.groupId===g.targetGroupId)?.targetGroupId===null),
   'controlled pursuit targets must be directed, ahead and frontmost')
+ for(const group of groups)group.pursuitEligibility=pursuitEligibilityAt(base,weather,groups,group,tickSecond,context)
  const combined=combineTimelines(base,weather,context?.echelonPolicy.rotationDurationSeconds,2048),boundaries=allSpatialBoundaries(base,context?.roadWidths)
  const paths=groups.map(group=>({group,...bk2Movement(base,caps,group,weather,combined,tickSecond,tickSeconds,boundaries,context,undefined,true)}))
- const candidates:any[]=[]
- for(let i=0;i<paths.length;i++)for(let j=i+1;j<paths.length;j++){
-  const a=paths[i],b=paths[j],f=a.group.targetGroupId===b.group.groupId?a:b.group.targetGroupId===a.group.groupId?b:null
-  if(!f)continue
-  const t=f===a?b:a,at=bk2FindContact(f.movement.slices,t.movement.slices,tickSecond,Math.min(f.movement.elapsedSeconds,t.movement.elapsedSeconds))
-  if(at===null||at<=1e-9||at>=f.movement.elapsedSeconds-1e-9||at>=t.movement.elapsedSeconds-1e-9||f.movement.finished&&close(at,f.movement.elapsedSeconds)||
-   t.movement.finished&&close(at,t.movement.elapsedSeconds))continue
-  const position=bk2PositionAt(f.movement.slices,f.group.position,at)
-  bk2Fail(close(position,bk2PositionAt(t.movement.slices,t.group.position,at)),'piecewise trajectories did not physically intersect')
-  candidates.push({f,t,at,position})
- }
- candidates.sort((a,b)=>a.at-b.at||a.f.group.groupId.localeCompare(b.f.group.groupId)||a.t.group.groupId.localeCompare(b.t.group.groupId))
- bk2Fail(candidates.length===2&&new Set(candidates.flatMap(c=>[c.f.group.groupId,c.t.group.groupId])).size===4,
+ const candidates=detectDisjointContactCandidates(paths,tickSecond,tickSeconds)
+ bk2Fail(candidates.length===2&&new Set(candidates.flatMap(c=>[c.follower.group.groupId,c.target.group.groupId])).size===4,
   'controlled fixture must produce exactly two disjoint physical contacts in the tick')
  const energyByRider:Record<string,number>={},uncappedEnergyCostByRider:Record<string,number>={},movementSecondsByRider:Record<string,number>={},memberships:any[]=[],contacts:any[]=[]
+ const usedIds=new Set<string>(),terminalEnergy:Record<string,number>={},finishedAt:Record<string,number>={},tickIncidentEvents:any[]=[]
  for(const candidate of candidates){
-  const {f,t,at,position}=candidate,fp=bk2Truncate(f.movement.slices,at),tp=bk2Truncate(t.movement.slices,at)
-  const fw=bk2Work(base,caps,f.group.riderIds,f.group.energy,fp,true),tw=bk2Work(base,caps,t.group.riderIds,t.group.energy,tp,true)
-  const riderIds=[...f.group.riderIds,...t.group.riderIds].sort(),joinedEnergy={...fw.after,...tw.after}
-  const merged:BK2Group={groupId:`component-merge:${tickSecond+at}:${[f.group.groupId,t.group.groupId].sort().join(':')}`,riderIds,
-   position,energy:joinedEnergy,exposure:{...f.group.exposure,...t.group.exposure},crosswindExposure:{...f.group.crosswindExposure,...t.group.crosswindExposure},
-   targetGroupId:null,finished:false}
-  const remainder=tickSeconds-at,tail=remainder>1e-9?bk2Movement(base,caps,merged,weather,combined,tickSecond+at,remainder,boundaries,context,undefined,true):null
-  const event={atSecond:tickSecond+at,atKm:position,followerGroupId:f.group.groupId,targetGroupId:t.group.groupId,
-   mergedGroupId:merged.groupId,riderIds}
-  contacts.push(event)
-  for(const id of riderIds){const prefixWork=fw.rows.find(x=>x.riderId===id)??tw.rows.find(x=>x.riderId===id)!
-   const suffixCost=tail?.work.rows.find(x=>x.riderId===id)?.uncappedCost??0,total=prefixWork.uncappedCost+suffixCost
-   const opening=initial.riders[id].energy,terminal=Math.max(0,opening-total)
-   uncappedEnergyCostByRider[id]=total;energyByRider[id]=terminal
-   movementSecondsByRider[id]=fp.reduce((sum,s)=>sum+s.seconds,0)+(tail?.movement.slices.reduce((sum,s)=>sum+s.seconds,0)??0)
+  const processed=executeDisjointContactPair(candidate,{base,caps,weather,combined,tickSecond,tickSeconds,boundaries,context,
+   compactWorkloadRefs:true,usedIds,terminalEnergy,finishedAt,tickIncidentEvents})
+  const {follower,target,at,position,merged,mergedMove,fPrefix,tPrefix,totalUncapped,contactEvent}=processed
+  const riderIds=merged.riderIds,tail=mergedMove
+  contacts.push(contactEvent)
+  for(const id of riderIds){
+   const prefixPath=follower.group.riderIds.includes(id)?fPrefix:tPrefix
+   uncappedEnergyCostByRider[id]=totalUncapped[id];energyByRider[id]=terminalEnergy[id]
+   movementSecondsByRider[id]=prefixPath.reduce((sum:number,s:BK2Slice)=>sum+s.seconds,0)+(tail?.movement.slices.reduce((sum:number,s:BK2Slice)=>sum+s.seconds,0)??0)
   }
   memberships.push({groupId:merged.groupId,riderIds,finishPositionKm:tail?.movement.nextDistanceKm??position,
    remainingSlices:tail?.movement.slices??[]})
@@ -1174,26 +1179,29 @@ export function auditBK6DisjointContactComponentForAcceptance(e:CombinedFullScal
  const {initial,weather,caps}=validateBK2(bk3AsBK2(base),BK6_TOPOLOGY),ids=e.stage.riders.map(r=>r.riderId).sort()
  bk2Fail(Array.isArray(openingGroups)&&openingGroups.length===4&&new Set(openingGroups.flatMap(g=>g.riderIds)).size===ids.length&&
   eq(openingGroups.flatMap(g=>g.riderIds).sort(),ids),'independent component audit opening roster is incomplete or duplicated')
- const states=openingGroups.map(g=>({group:{groupId:g.groupId,riderIds:[...g.riderIds].sort(),position:g.positionKm,
+  const states=openingGroups.map(g=>({group:{groupId:g.groupId,riderIds:[...g.riderIds].sort(),position:g.positionKm,
    energy:Object.fromEntries(g.riderIds.map(id=>[id,initial.riders[id].energy])),exposure:Object.fromEntries(g.riderIds.map(id=>[id,0])),
    crosswindExposure:Object.fromEntries(g.riderIds.map(id=>[id,0])),targetGroupId:g.targetGroupId,finished:false} as BK2Group,
    movement:bk2Movement(base,caps,{groupId:g.groupId,riderIds:[...g.riderIds],position:g.positionKm,
     energy:Object.fromEntries(g.riderIds.map(id=>[id,initial.riders[id].energy])),exposure:Object.fromEntries(g.riderIds.map(id=>[id,0])),
     crosswindExposure:Object.fromEntries(g.riderIds.map(id=>[id,0])),targetGroupId:g.targetGroupId,finished:false},weather,
     combineTimelines(base,weather,context?.echelonPolicy.rotationDurationSeconds,2048),tickSecond,tickSeconds,
-    allSpatialBoundaries(base,context?.roadWidths),context,undefined,true).movement}))
+     allSpatialBoundaries(base,context?.roadWidths),context,undefined,true).movement}))
+ for(const state of states)state.group.pursuitEligibility=pursuitEligibilityAt(base,weather,states.map(x=>x.group),state.group,tickSecond,context)
  const expectedContacts:any[]=[]
  for(let i=0;i<states.length;i++)for(let j=i+1;j<states.length;j++){
   const a=states[i],b=states[j],f=a.group.targetGroupId===b.group.groupId?a:b.group.targetGroupId===a.group.groupId?b:null
   if(!f)continue
   const t=f===a?b:a,offset=solveCombinedGroupContactSeconds(f.movement.slices,t.movement.slices,
    Math.min(f.movement.elapsedSeconds,t.movement.elapsedSeconds))
-  if(offset===null||offset<=1e-9||offset>=f.movement.elapsedSeconds-1e-9||offset>=t.movement.elapsedSeconds-1e-9)continue
+  if(offset===null||offset<=1e-9||f.movement.finished&&close(offset,f.movement.elapsedSeconds)||t.movement.finished&&close(offset,t.movement.elapsedSeconds))continue
   const km=bk2PositionAt(f.movement.slices,f.group.position,offset)
   bk2Fail(close(km,bk2PositionAt(t.movement.slices,t.group.position,offset)),'independent contact trajectories do not intersect')
   const riderIds=[...f.group.riderIds,...t.group.riderIds].sort()
   expectedContacts.push({atSecond:tickSecond+offset,atKm:km,followerGroupId:f.group.groupId,targetGroupId:t.group.groupId,
-   mergedGroupId:`component-merge:${tickSecond+offset}:${[f.group.groupId,t.group.groupId].sort().join(':')}`,riderIds})
+   mergedGroupId:`merge:${tickSecond+offset}:${[f.group.groupId,t.group.groupId].sort().join(':')}`,riderIds,
+   pursuitEligibility:f.group.pursuitEligibility??null,
+   contactKind:f.group.pursuitEligibility?.eligible?'eligible_pursuit_rejoin':'incidental_physical_contact'})
  }
  expectedContacts.sort((a,b)=>a.atSecond-b.atSecond||a.followerGroupId.localeCompare(b.followerGroupId)||a.targetGroupId.localeCompare(b.targetGroupId))
  bk2Fail(observed&&Array.isArray(observed.contacts)&&eq(observed.contacts,expectedContacts),
@@ -1205,13 +1213,15 @@ export function auditBK6DisjointContactComponentForAcceptance(e:CombinedFullScal
    idsForGroup=[...f.group.riderIds,...t.group.riderIds].sort(),energy={...fw.after,...tw.after},merged:BK2Group={groupId:contact.mergedGroupId,
     riderIds:idsForGroup,position:contact.atKm,energy,exposure:{...f.group.exposure,...t.group.exposure},
     crosswindExposure:{...f.group.crosswindExposure,...t.group.crosswindExposure},targetGroupId:null,finished:false},
-   combined=combineTimelines(base,weather,context?.echelonPolicy.rotationDurationSeconds,2048),tail=bk2Movement(base,caps,merged,weather,combined,
-    contact.atSecond,tickSeconds-offset,allSpatialBoundaries(base,context?.roadWidths),context,undefined,true)
-  expectedMemberships.push({groupId:merged.groupId,riderIds:idsForGroup,finishPositionKm:tail.movement.nextDistanceKm,remainingSlices:tail.movement.slices})
+    combined=combineTimelines(base,weather,context?.echelonPolicy.rotationDurationSeconds,2048),remainder=tickSeconds-offset,
+    tail=remainder>1e-9?bk2Movement(base,caps,merged,weather,combined,contact.atSecond,remainder,
+     allSpatialBoundaries(base,context?.roadWidths),context,undefined,true):null
+  expectedMemberships.push({groupId:merged.groupId,riderIds:idsForGroup,finishPositionKm:tail?.movement.nextDistanceKm??contact.atKm,remainingSlices:tail?.movement.slices??[]})
   for(const id of idsForGroup){const prefix=fw.rows.find(x=>x.riderId===id)?.uncappedCost??tw.rows.find(x=>x.riderId===id)!.uncappedCost,
-   suffix=tail.work.rows.find(x=>x.riderId===id)?.uncappedCost??0,total=prefix+suffix
+    suffix=tail?.work.rows.find(x=>x.riderId===id)?.uncappedCost??0,total=prefix+suffix
     expectedCosts[id]=total;expectedEnergy[id]=Math.max(0,initial.riders[id].energy-total)
-    expectedSeconds[id]=fp.reduce((sum,s)=>sum+s.seconds,0)+tail.movement.slices.reduce((sum,s)=>sum+s.seconds,0)}
+    const riderPrefix=f.group.riderIds.includes(id)?fp:tp
+    expectedSeconds[id]=riderPrefix.reduce((sum,s)=>sum+s.seconds,0)+(tail?.movement.slices.reduce((sum,s)=>sum+s.seconds,0)??0)}
  }
  bk2Fail(eq(observed.memberships,expectedMemberships),'independent component membership or remaining movement audit failed')
   bk2Fail(eq(observed.energyByRider,expectedEnergy)&&eq(observed.uncappedEnergyCostByRider,expectedCosts)&&eq(observed.movementSecondsByRider,expectedSeconds)&&

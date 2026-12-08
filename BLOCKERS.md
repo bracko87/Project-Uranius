@@ -240,3 +240,7 @@ Still blocking full BK6 package acceptance: multiple contacts in one tick and se
 ### BK6-B contact verification step 1 (2026-12-08)
 
 A controlled opening-state component now demonstrates two disjoint physical contacts in one tick using the real movement and contact solver. Independent component verification rejects omitted, duplicated, and reordered contacts and reconciles pair membership, remaining movement and energy. This is not a complete naturally formed race fixture and does not close the BK6 same-tick multi-contact acceptance requirement. Chained contacts remain unimplemented and out of scope for this step. Owner baseline remains 330/330; checklist remains 49/60.
+
+### BK6-B contact verification step 2A (2026-12-08)
+
+The production runner and controlled component now share candidate detection and disjoint-contact pair execution. The controlled two-contact result, exact tick-boundary behavior, finish exclusion, and forged membership/time/energy/duration/omission/duplicate/order controls pass the focused acceptance bundle and short BK6 controls. Independent auditing remains separately implemented. No full-race multiple-contact fixture is claimed; chained contacts remain out of scope. Owner baseline stays 330/330; formal checklist stays 49/60.
