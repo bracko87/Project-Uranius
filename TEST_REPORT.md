@@ -1283,6 +1283,16 @@ node .bk6-test-build\legacy-step2d3.mjs
 git diff --check
 ```
 
+## BK6-B Step 2D.4 — full-race chained contact attempt (2026-12-08; incomplete)
+
+The production scheduler remains fail-closed for chained contacts. The receipt auditors and deterministic replay were not bypassed. A bounded set of 20 deliberately constructed short-route variants (24 riders, fixed 30-second world ticks, 6 km) was tested through the actual BK6 runner. Nine variants passed evidence validation; none formed a physical contact, so none could produce a chained receipt. Eleven variants were rejected by evidence validation during fixture setup. The existing valid 6 km race remains single-contact: three natural splits and one contact at `288.45332321957073` seconds / `2.143899210124686 km`; the required chain was not observed.
+
+The focused BK4 suite exposed two audit compatibility defects on its real helper-pickup/rejoin race. First, the BK3 merged-row validation treated an incident helper-pickup merge's inherited parent target as null. The independent audit now uses the controlled incident parent's identity for that transition. Second, BK2 geometry differed from the physical helper-pickup contact by a floating residual of `-5.551115123125783e-17 km` at the recorded endpoint (`180.46391752577318 s`, `0.38536315994140624 km`); opening gap was `-0.00334830468749997 km`. Both independent contact auditors now permit only an endpoint residual within `1e-12 km`, with the event time at that exact endpoint and both positions rechecked. Interior near misses remain rejected.
+
+**Verification:** BK6 focused offline controls exited 0; BK3 **4/4**; BK4 **4/4**, including natural helper pickup, parent rejoin, and the depleted no-catch case; legacy hash harness **3/3** with exact values BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. No full-race chained receipt was constructed, independently audited, or replayed. Full-distance benchmarks and broader regressions were not run.
+
+**Blocker:** the runner still passes `allowSequential:false` at `combinedSurfacePhysicalStage.ts:1068`. If a contact candidate uses a merge-created group, the scheduler refuses it at `combinedSurfacePhysicalStage.ts:887` with `overlapping connected contacts require sequential independent audit support and remain fail-closed`. Since the bounded fixture attempts did not produce such a candidate, the actual full-race chained BK2/BK3 audit-and-replay path remains unverified. Keep sequential contacts disabled. Owner acceptance remains 330/330; formal checklist remains 49/60.
+
 ## BK6-B Step 2D.3 — outer BK2/BK3 chronological integration (2026-12-08)
 
 The outer BK2 receipt audit now checks contacts across the actual overlap of each source row's absolute `[fromSecond,toSecond]` interval. Its independent piecewise intersection solver uses absolute slice weather boundaries, resolves pursuit aliases created by earlier contacts, validates exact memberships and merge identities, and checks the in-tick merged suffix or tick-boundary next-tick continuation. It no longer derives a merged follower's horizon from the original tick opening. The final-tick boundary case accepts a boundary merge without requiring a nonexistent next tick.
@@ -1292,3 +1302,18 @@ The BK3 merged-row audit now checks a later-participating intermediate merge's i
 **Verification:** focused BK6 offline acceptance exited 0, including sequential and alias components, nonzero-time weather changes, creation-time merged eligibility and consumed topology controls. BK3 offline acceptance exited 0 (**4/4** groups), including the natural single-contact rejoin fixture. Committed legacy hash harness exited 0 (**3/3**): BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. Pre-commit and committed-tree whitespace checks passed. No full-distance test was run.
 
 **Full-race chain gate remains closed:** the actual BK6 runner still passes `allowSequential:false`, so it refuses a connected same-tick contact chain before receipt construction. The BK3 natural-race acceptance exercised one physical contact, not a chain. A complete chained BK6 BK3 race receipt with independent audit and mandatory deterministic replay was therefore not demonstrated, and sequential contacts remain disabled. BK4 incident-related chains remain fail-closed. Owner acceptance remains 330/330 and formal checklist remains 49/60.
+
+**Step 2D.4 reproduction (Windows CMD):**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2d4.mjs
+node .bk6-test-build\bk6-step2d4.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-step2d4.mjs
+node .bk6-test-build\bk3-step2d4.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-step2d4.mjs
+node .bk6-test-build\bk4-step2d4.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-step2d4.mjs
+node .bk6-test-build\legacy-step2d4.mjs
+git show --check --oneline HEAD
+```

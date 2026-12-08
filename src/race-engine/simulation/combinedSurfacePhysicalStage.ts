@@ -1769,9 +1769,16 @@ function auditBK2ChronologicalContactRows(opening:ReadonlyMap<string,BK2AuditGro
    if(slice.weather.toSecond>start+1e-9&&slice.weather.toSecond<event.atSecond-1e-9)bounds.add(slice.weather.toSecond)}
   const times=[...bounds].sort((a,b)=>a-b);let intersects=false
   for(let i=1;i<times.length;i++){const lo=times[i-1],hi=times[i],g0=positionAt(f,lo)-positionAt(t,lo),g1=positionAt(f,hi)-positionAt(t,hi)
-   if(g0<0&&g1>=-1e-10){const fraction=g0/(g0-g1),at=lo+(hi-lo)*fraction
-    intersects=fraction>=0&&fraction<=1&&close(at,event.atSecond)&&close(positionAt(f,at),event.atKm)&&close(positionAt(t,at),event.atKm);break}}
-  bk2Fail(intersects,'BK2 contact chronology audit could not independently solve the contact intersection')
+    if(g0<0&&g1>=0){const fraction=g0/(g0-g1),at=lo+(hi-lo)*fraction
+     intersects=fraction>=0&&fraction<=1&&close(at,event.atSecond)&&close(positionAt(f,at),event.atKm)&&close(positionAt(t,at),event.atKm)
+     if(intersects)break
+    }else if(g0<0&&g1>=-1e-12&&close(hi,event.atSecond)){
+     // Endpoint-only ULP accommodation: keep a sub-nanometre spatial residual
+     // at the exact recorded slice boundary, but never turn an interior near miss into contact.
+     intersects=close(positionAt(f,hi),event.atKm)&&close(positionAt(t,hi),event.atKm);if(intersects)break
+    }
+   }
+   bk2Fail(intersects,'BK2 contact chronology audit could not independently solve the contact intersection')
   bk2Fail(event.mergedGroupId===`merge:${event.atSecond}:${[event.followerGroupId,event.targetGroupId].sort().join(':')}`,
    'BK2 contact chronology audit found a forged generated group identity')
   const merged=byId.get(event.mergedGroupId),prefixEnergy:Record<string,number>={}
@@ -1862,15 +1869,19 @@ function auditBK2ChronologicalContactRows(opening:ReadonlyMap<string,BK2AuditGro
    bk2Fail(event.mergedGroupId===expectedId&&pathsEndAtContact&&(mergedInTick||mergedAtNextTick),
     'outer BK2 contact source rows or merged continuation do not match exact absolute-time boundaries')
    bk2Fail(overlapEnd>overlapStart,'outer BK2 contact trajectories have no positive absolute-time overlap')
-   const times=new Set<number>([overlapStart,overlapEnd])
+   const times=new Set<number>([overlapStart,overlapEnd,event.atSecond])
    for(const row of [follower,target])for(const slice of row.slices)
     for(const boundary of [slice.weather.fromSecond,slice.weather.toSecond])
      if(boundary>overlapStart+1e-9&&boundary<overlapEnd-1e-9)times.add(boundary)
    const ordered=[...times].sort((a,b)=>a-b);let solved:number|null=null
    for(let index=1;index<ordered.length;index++){
     const lo=ordered[index-1],hi=ordered[index],gap0=positionAt(follower,lo)-positionAt(target,lo),gap1=positionAt(follower,hi)-positionAt(target,hi)
-    if(gap0<0&&gap1>=-1e-10){const denominator=gap0-gap1,fraction=gap0/denominator,candidate=lo+(hi-lo)*fraction
+    if(gap0<0&&gap1>=0){const denominator=gap0-gap1,fraction=gap0/denominator,candidate=lo+(hi-lo)*fraction
      if(denominator<0&&fraction>=0&&fraction<=1&&candidate>=lo&&candidate<=hi)solved=candidate
+     break
+    }else if(gap0<0&&gap1>=-1e-12&&close(hi,event.atSecond)){
+     // Match the exact endpoint operation order with a strictly bounded ULP allowance.
+     if(close(positionAt(follower,hi),event.atKm)&&close(positionAt(target,hi),event.atKm))solved=hi
      break
     }
    }
@@ -2566,7 +2577,9 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
    const follower=rowById.get(contact.followerGroupId),target=rowById.get(contact.targetGroupId)
    const joinedCross={...endById.get(contact.followerGroupId)!.crosswindExposure,...endById.get(contact.targetGroupId)!.crosswindExposure}
    const joinedCobble={...endById.get(contact.followerGroupId)!.cobbleExposure,...endById.get(contact.targetGroupId)!.cobbleExposure}
-    const inheritedTarget=bk3Chronology?.expectedMergedTarget.get(contact)??null,
+    const incidentPickup=!!extension&&extension.phase==='pickup'&&contact.followerGroupId===extension.affectedGroupId&&
+     contact.targetGroupId===extension.helperGroupId,
+     inheritedTarget=bk3Chronology?.expectedMergedTarget.get(contact)??(incidentPickup?extension!.parentGroupId??null:null),
      creationEligibility=bk3Chronology?.expectedMergedEligibility.get(contact)??null
    const mergedStart:State={riderIds:row.riderIds,position:contact.atKm,energy:Object.fromEntries([...follower.riders,...target.riders].map((w:any)=>[w.riderId,w.energy])),
      targetGroupId:inheritedTarget,crosswindExposure:joinedCross,cobbleExposure:joinedCobble}

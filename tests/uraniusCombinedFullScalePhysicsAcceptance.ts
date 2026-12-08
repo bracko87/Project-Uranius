@@ -575,7 +575,7 @@ forgedReserve.classification[0].energy+=1;forgedReserve.terminalEnergy[reserveId
 forgedReserve.classificationSha256=createCanonicalHashedValue(forgedReserve.classification).hash;rehashTopology(forgedReserve)
 assert.throws(()=>auditCombinedFullScaleReceipt(topologyEvidence,forgedReserve),/terminal|energy|reserve|classification/i,
  'the independent audit must reject a rehashed internally consistent terminal-reserve forgery')
-console.log(`INFO BK6 physical topology: splits=${topologySplitEvents.length}, contacts=${topologyContacts.length}, splitEdges=${topologySplitEvents.map((e:any)=>`${e.sourceGroupId}->${e.droppedGroupId}@${e.raceSecond}`).join('|')}, contactEdges=${topologyContacts.map((e:any)=>`${e.followerGroupId}->${e.targetGroupId}@${e.atSecond}`).join('|')}, activeGroups=${Math.max(...topologyReceipt.ticks.map((t:any)=>t.groups.filter((g:any)=>!g.finished).length))}, runtime=${topologyElapsed.toFixed(1)}ms`)
+console.log(`INFO BK6 physical topology: splits=${topologySplitEvents.length}, contacts=${topologyContacts.length}, splitEdges=${topologySplitEvents.map((e:any)=>`${e.sourceGroupId}->${e.droppedGroupId}@${e.raceSecond}`).join('|')}, contactEdges=${topologyContacts.map((e:any)=>`${e.followerGroupId}->${e.targetGroupId}@${e.atSecond}/${e.atKm}km`).join('|')}, activeGroups=${Math.max(...topologyReceipt.ticks.map((t:any)=>t.groups.filter((g:any)=>!g.finished).length))}, runtime=${topologyElapsed.toFixed(1)}ms`)
 console.log('PASS BK6 natural eight-group cap with independent audit; no multiple-contact tick has yet been demonstrated')
 
 // Exercise the actual eight-group cap with a heterogeneous full-size field.
