@@ -761,8 +761,13 @@ function detectDisjointContactCandidates(paths:readonly BK2ContactPath[],tickSec
   const followerFinishesAtContact=at!==null&&follower.movement.finished&&close(at,fStart+follower.movement.elapsedSeconds)
   const targetFinishesAtContact=at!==null&&target.movement.finished&&close(at,tStart+target.movement.elapsedSeconds)
   if(at!==null&&offset!==null&&offset>1e-9&&at<=tickSeconds+1e-9&&!followerFinishesAtContact&&!targetFinishesAtContact){
-   const origin=overlapStart===fStart?follower.group.position:fPath[0].fromKm
-   const position=bk2PositionAt(fPath,origin,offset)
+   const openingTrajectory=fStart===0&&tStart===0&&overlapStart===0
+   const position=openingTrajectory?
+    // Preserve the pre-refactor floating-point operation order: absolute
+    // race time is converted back to a relative movement offset by bk2PathAt.
+    bk2PathAt([{fromKm:follower.group.position,toKm:0,fromSecond:tickSecond,
+     toSecond:tickSecond+at,slices:fPath}],tickSecond+at):
+    bk2PositionAt(fPath,overlapStart===fStart?follower.group.position:fPath[0].fromKm,offset)
    contacts.push({follower,target,at,position})
   }
  }
