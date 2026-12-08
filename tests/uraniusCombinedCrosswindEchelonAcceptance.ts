@@ -235,7 +235,7 @@ for(const [i,tick] of forged.ticks.entries()){
 const hashValue={evidenceSha256:forged.evidenceSha256,ticks:forged.ticks,classification:forged.classification,classificationSha256:forged.classificationSha256,
  terminalEnergy:forged.terminalEnergy,echelonTicks:forged.echelonTicks,official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
 forged.hash=createCanonicalHashedValue(hashValue).hash
-assert.throws(()=>auditCombinedCrosswindEchelonReceipt(evidence,forged),/independent exact-width|canonical/,
+assert.throws(()=>auditCombinedCrosswindEchelonReceipt(evidence,forged),/independent exact-width|canonical|shelter factor/,
  'rehashing aligned slot and shelter witnesses cannot bypass the independent physical formation audit')
 const forge=(change:(candidate:any)=>void)=>{
  const candidate=structuredClone(race) as any;change(candidate)
@@ -252,7 +252,7 @@ const reserveForgery=forge((candidate)=>{const id=Object.keys(candidate.terminal
 assert.throws(()=>auditCombinedCrosswindEchelonReceipt(evidence,reserveForgery),/classification|terminal|canonical/)
 const exposureForgery=forge((candidate)=>{const row=candidate.ticks.flatMap((t:any)=>t.groups).find((g:any)=>g.crosswindExposureAfterByRider);
  const id=Object.keys(row.crosswindExposureAfterByRider)[0];row.crosswindExposureAfterByRider[id]+=.25})
-assert.throws(()=>auditCombinedCrosswindEchelonReceipt(evidence,exposureForgery),/independent per-rider crosswind exposure/,
+assert.throws(()=>auditCombinedCrosswindEchelonReceipt(evidence,exposureForgery),/independent per-rider crosswind exposure|forged per-rider crosswind or cobble exposure/,
  'rehashed exposure counters are independently recalculated from wind and shelter slots')
 const cooldownForgery=forge((candidate)=>{const event=candidate.ticks.flatMap((t:any)=>t.separations).find((x:any)=>x.trigger==='crosswind');
  event.crosswindDecision.cooldownUntilSecond+=30})

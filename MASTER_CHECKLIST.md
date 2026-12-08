@@ -139,3 +139,5 @@ Latest BK6-B review note (2026-12-08): Step 2D.2A now builds full-runner contact
 
 
 Latest BK6-B review note (2026-12-08): Step 2D.2B adds the receipt-only BK2 chronological transition audit and exercises it on controlled sequential and alias component receipt rows. Focused tests and exact legacy hashes pass. Full-race sequential contacts remain disabled pending the BK3 crosswind chronology audit. Owner acceptance remains 330/330; formal checklist remains 49/60.
+
+Latest BK6-B review note (2026-12-08): Step 2D.2C adds independent BK3 chronological exposure and pursuit validation across controlled sequential merges, including absolute weather boundaries, alias resolution, shelter and cooldown evidence. Forged exposure, shelter, eligibility, cooldown, weather timestamps, split state and consumed-group state are rejected. The focused BK6 tests and exact legacy hashes pass. Full-race sequential contacts remain fail-closed because the outer BK2 contact-position check still uses tick-opening-relative offsets for merged-source rows, and same-tick split transitions on merged rows are not admitted. Owner baseline remains 330/330; formal checklist remains 49/60.

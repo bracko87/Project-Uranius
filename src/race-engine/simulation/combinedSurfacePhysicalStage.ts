@@ -1397,6 +1397,8 @@ export function auditBK6SequentialContactComponentForAcceptance(e:CombinedFullSc
   bk2Fail(eq([...bk2Chronology.active].map(([groupId,state])=>({groupId,riderIds:state.riderIds.slice().sort(),position:state.position})).sort((a,b)=>a.groupId.localeCompare(b.groupId)),
    observed.memberships.map(group=>({groupId:group.groupId,riderIds:group.riderIds.slice().sort(),position:group.finishPositionKm})).sort((a,b)=>a.groupId.localeCompare(b.groupId))),
    'independent BK2 chronological topology does not match the controlled final membership and position')
+  auditBK3ChronologicalExposureRows(groupById as unknown as ReadonlyMap<string,BK3ChronologyState>,observed.chronologicalGroups,
+   observed.contacts,weather,context,tickSecond,tickSecond+tickSeconds,base.stage.distanceKm,BK6_TOPOLOGY.maximumGroups)
  const combined=combineTimelines(base,weather,context?.echelonPolicy.rotationDurationSeconds,2048),boundaries=allSpatialBoundaries(base,context?.roadWidths)
  type AuditPath={group:BK2Group;movement:any;start:number}
  let active:AuditPath[]=[...groupById.values()].map(group=>({group,movement:bk2Movement(base,caps,group,weather,combined,tickSecond,tickSeconds,boundaries,context,undefined,true).movement,start:0}))
@@ -2298,10 +2300,140 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
    bk2Fail(eq(receipt,replay),'independent topology, movement, contact, workload or classification replay differs')}
  return true
 }
-function auditCombinedCrosswindChronology(e:CombinedCrosswindEchelonEvidence,r:CombinedCrosswindEchelonReceipt,context:BK3Context,extension?:BK4Runtime,topology:BK2Topology=BK2_LEGACY_TOPOLOGY){
- const {initial,weather,caps,base}=validateBK2(bk3AsBK2(e),topology),ids=initial.groups[Object.keys(initial.groups)[0]].riderIds.slice().sort()
- type State={riderIds:string[];position:number;energy:Record<string,number>;targetGroupId:string|null;
+ type BK3ChronologyState={riderIds:string[];position:number;energy:Record<string,number>;targetGroupId:string|null;
   crosswindExposure:Record<string,number>;cobbleExposure:Record<string,number>}
+ /** Independent receipt-only reconstruction of exposure and pursuit state through chronological group creation.
+  * This deliberately consumes receipt rows and events; it never invokes the production contact scheduler. */
+ function auditBK3ChronologicalExposureRows(opening:ReadonlyMap<string,BK3ChronologyState>,rows:readonly any[],contacts:readonly any[],
+  weather:readonly any[],context:BK3Context,tickStart:number,tickEnd:number,stageDistance:number,maximumGroups:number){
+  const rowById=new Map<string,any>(),active=new Map([...opening].map(([id,state])=>[id,{...state,riderIds:[...state.riderIds],
+   energy:{...state.energy},crosswindExposure:{...state.crosswindExposure},cobbleExposure:{...state.cobbleExposure}}])),
+   history=new Map([...opening].map(([id,state])=>[id,{...state,riderIds:[...state.riderIds],targetGroupId:state.targetGroupId}])),
+   aliases=new Map<string,string>(),createdAt=new Map([...opening.keys()].map(id=>[id,tickStart])),
+   endById=new Map<string,{crosswindExposure:Record<string,number>;cobbleExposure:Record<string,number>}>(),
+   expectedEligibility=new Map<any,BK2PursuitEligibility>(),expectedMergedTarget=new Map<any,string|null>(),consumed=new Set<string>()
+  for(const row of rows){bk2Fail(!rowById.has(row.groupId),'BK3 chronology audit found duplicate group-segment identity');rowById.set(row.groupId,row)}
+  const advance=(row:any,start:BK3ChronologyState)=>{
+   const cross={...start.crosswindExposure},cobble={...start.cobbleExposure};let second=row.fromSecond
+   for(const slice of row.slices){
+    bk2Fail(close(slice.weather?.fromSecond,second)&&close(slice.weather?.toSecond,second+slice.seconds),
+     'BK3 chronology audit found a malformed absolute weather interval')
+    const positions=slice.echelonFormation?.positions
+    const positionByRider=new Map<string,any>(positions?.map((position:any)=>[position.riderId,position])??[])
+    bk2Fail(positionByRider.size===row.riderIds.length&&row.riderIds.every((id:string)=>positionByRider.has(id)),
+     'BK3 chronology audit requires complete formation and shelter witnesses for each active rider')
+    const shelter=Object.fromEntries(row.riderIds.map((id:string)=>[id,positionByRider.get(id)?.shelterEnergyMultiplier]))
+    bk2Fail(eq(slice.echelonShelterMultiplierByRider,shelter)&&Object.values(shelter).every((factor:any)=>Number.isFinite(factor)&&factor>0&&factor<=1),
+     'BK3 chronology audit found an incorrect per-rider aerodynamic shelter factor')
+    const source=sourceWeatherAt(weather,slice.weather.fromSecond).weather
+    for(const id of row.riderIds){
+     const position=positionByRider.get(id),independentWind=calculateDirectionalWindEffects(weatherAtCourseKm(source,slice.fromKm))
+     bk2Fail(close(position.lateralFromRightKmh,independentWind.lateralFromRightKmh),
+      'BK3 chronology audit found a forged local wind or shelter-position witness')
+     const exposed=Math.abs(independentWind.lateralFromRightKmh)>=context.crosswindPolicy.minimumLateralWindKmh
+     cross[id]=exposed?cross[id]+slice.seconds*position.exposureRate:
+      Math.max(0,cross[id]-slice.seconds*context.crosswindPolicy.belowThresholdRecoverySecondsPerSecond)
+     cobble[id]=slice.materialSurface==='asphalt'?0:cobble[id]+slice.seconds
+    }
+    second=slice.weather.toSecond
+   }
+   bk2Fail(close(second,row.toSecond)&&eq(row.crosswindExposureAfterByRider,cross),
+    'BK3 chronology audit found forged per-rider crosswind or cobble exposure')
+   return {crosswindExposure:cross,cobbleExposure:cobble}
+  }
+  const resolve=(value:string|null)=>{let id=value;const seen=new Set<string>();while(id&&aliases.has(id)){
+   bk2Fail(!seen.has(id),'BK3 chronology audit found a pursuit-alias cycle');seen.add(id);id=aliases.get(id)??null}return id}
+  const positionAt=(id:string,second:number)=>{const row=rowById.get(id);if(!row)return active.get(id)?.position??NaN
+   if(second<=row.fromSecond)return row.fromKm
+   let left=Math.min(second,row.toSecond)-row.fromSecond
+   for(const slice of row.slices){if(left<=slice.seconds+1e-10)return slice.fromKm+slice.speedKmh*Math.max(0,left)/3600;left-=slice.seconds}
+   return row.toKm
+  }
+  for(const [id,state] of active){const row=rowById.get(id)
+   bk2Fail(row&&close(row.fromSecond,tickStart)&&close(row.fromKm,state.position)&&eq(row.riderIds,state.riderIds),
+    'BK3 chronology opening group does not match reconstructed state')
+   endById.set(id,advance(row,state))
+  }
+  const ordered=contacts.slice().sort((a:any,b:any)=>a.atSecond-b.atSecond||a.followerGroupId.localeCompare(b.followerGroupId)||a.targetGroupId.localeCompare(b.targetGroupId))
+  bk2Fail(eq(contacts,ordered),'BK3 chronology audit found reordered contacts')
+  let prior=tickStart-1e-8
+  for(const contact of contacts){
+   bk2Fail(Number.isFinite(contact.atSecond)&&contact.atSecond>=prior&&contact.atSecond<=tickEnd+1e-8&&contact.atKm<stageDistance-1e-9,
+    'BK3 chronology audit found an invalid absolute contact timestamp');prior=contact.atSecond
+   const follower=active.get(contact.followerGroupId),target=active.get(contact.targetGroupId),followerRow=rowById.get(contact.followerGroupId),
+    targetRow=rowById.get(contact.targetGroupId)
+   bk2Fail(follower&&target&&followerRow&&targetRow&&!consumed.has(contact.followerGroupId)&&!consumed.has(contact.targetGroupId)&&
+    eq(follower.riderIds,followerRow.riderIds)&&eq(target.riderIds,targetRow.riderIds)&&
+    followerRow.splitAfter==null&&targetRow.splitAfter==null,
+    'BK3 chronology contact uses a missing, consumed or stale group identity')
+   const evaluatedAt=createdAt.get(contact.followerGroupId)??tickStart,eligibilityTarget=follower.targetGroupId,
+    followerTarget=resolve(eligibilityTarget),targetAtCreation=eligibilityTarget?history.get(eligibilityTarget):undefined
+   bk2Fail(followerTarget===contact.targetGroupId,'BK3 chronology pursuit target does not resolve through current aliases')
+   const local=calculateDirectionalWindEffects(weatherAtCourseKm(sourceWeatherAt(weather,evaluatedAt).weather,
+    positionAt(contact.followerGroupId,evaluatedAt))).crosswindKmh
+   const targetPosition=eligibilityTarget?positionAt(eligibilityTarget,evaluatedAt):NaN,
+    targetHasTarget=targetAtCreation?.targetGroupId!==null&&targetAtCreation?.targetGroupId!==undefined
+   const reason:BK2PursuitEligibility['reason']=!eligibilityTarget?'no_target':!targetAtCreation?'target_missing':
+    targetPosition<=positionAt(contact.followerGroupId,evaluatedAt)+1e-9?'target_not_ahead':
+    targetHasTarget?'target_not_front':local<=context.crosswindPolicy.pursuitWindKmh?'weakening_wind':'strong_crosswind'
+   const eligibility:BK2PursuitEligibility={evaluatedAtSecond:evaluatedAt,targetGroupId:eligibilityTarget,localCrosswindKmh:eligibilityTarget?local:null,
+    thresholdKmh:context.crosswindPolicy.pursuitWindKmh,eligible:reason==='weakening_wind',reason}
+   bk2Fail(eq(contact.pursuitEligibility,eligibility)&&contact.contactKind===
+    (eligibility.eligible?'eligible_pursuit_rejoin':'incidental_physical_contact'),
+    'BK3 chronology pursuit eligibility differs at the group creation time and absolute weather snapshot')
+   expectedEligibility.set(contact,eligibility)
+   const aliasesAtMerge=new Map(aliases);aliasesAtMerge.set(contact.followerGroupId,contact.mergedGroupId);aliasesAtMerge.set(contact.targetGroupId,contact.mergedGroupId)
+   const resolveAtMerge=(value:string|null)=>{let id=value;const seen=new Set<string>();while(id&&aliasesAtMerge.has(id)){
+    bk2Fail(!seen.has(id),'BK3 chronology merge target aliases contain a cycle');seen.add(id);id=aliasesAtMerge.get(id)??null}return id}
+   let inherited=target.targetGroupId&&target.targetGroupId!==contact.followerGroupId?target.targetGroupId:
+    follower.targetGroupId&&follower.targetGroupId!==contact.targetGroupId?follower.targetGroupId:null
+   inherited=resolveAtMerge(inherited)
+   const targetPositionAfter=inherited?positionAt(inherited,contact.atSecond):NaN
+   if(!inherited||consumed.has(inherited)||inherited===contact.followerGroupId||inherited===contact.targetGroupId||
+    targetPositionAfter<=contact.atKm+1e-9)inherited=null
+   expectedMergedTarget.set(contact,inherited)
+   const joinedCross={...endById.get(contact.followerGroupId)!.crosswindExposure,...endById.get(contact.targetGroupId)!.crosswindExposure}
+   const joinedCobble={...endById.get(contact.followerGroupId)!.cobbleExposure,...endById.get(contact.targetGroupId)!.cobbleExposure}
+   const mergedRow=rowById.get(contact.mergedGroupId)
+   if(mergedRow){
+    const laterContact=contacts.find((candidate:any)=>candidate.followerGroupId===contact.mergedGroupId||candidate.targetGroupId===contact.mergedGroupId)
+    let mergedEligibility:BK2PursuitEligibility|null=null
+    if(laterContact){
+     if(!inherited)mergedEligibility={evaluatedAtSecond:contact.atSecond,targetGroupId:null,localCrosswindKmh:null,
+      thresholdKmh:context.crosswindPolicy.pursuitWindKmh,eligible:false,reason:'no_target'}
+     else{
+      const mergedLocal=calculateDirectionalWindEffects(weatherAtCourseKm(sourceWeatherAt(weather,contact.atSecond).weather,contact.atKm)).crosswindKmh,
+       inheritedTarget=active.get(inherited),targetInFront=resolve(inheritedTarget?.targetGroupId??null)===null,
+       targetAhead=positionAt(inherited,contact.atSecond)>contact.atKm+1e-9,
+       mergedReason:BK2PursuitEligibility['reason']=!targetAhead?'target_not_ahead':!targetInFront?'target_not_front':
+        mergedLocal<=context.crosswindPolicy.pursuitWindKmh?'weakening_wind':'strong_crosswind'
+      mergedEligibility={evaluatedAtSecond:contact.atSecond,targetGroupId:inherited,localCrosswindKmh:mergedLocal,
+       thresholdKmh:context.crosswindPolicy.pursuitWindKmh,eligible:mergedReason==='weakening_wind',reason:mergedReason}
+     }
+    }
+    bk2Fail(close(mergedRow.fromSecond,contact.atSecond)&&close(mergedRow.fromKm,contact.atKm)&&
+     eq(mergedRow.pursuitEligibility,mergedEligibility)&&mergedRow.crosswindCooldownUntilSecond===0&&
+     mergedRow.pursuitTargetGroupId===inherited&&eq(mergedRow.riderIds,contact.riderIds)&&mergedRow.splitAfter==null,
+     'BK3 chronology merged row has invalid creation-time eligibility, target, membership or cooldown state')
+   }else bk2Fail(close(contact.atSecond,tickEnd),'BK3 chronology missing merged movement before tick end')
+   active.delete(contact.followerGroupId);active.delete(contact.targetGroupId);consumed.add(contact.followerGroupId);consumed.add(contact.targetGroupId)
+   aliases.set(contact.followerGroupId,contact.mergedGroupId);aliases.set(contact.targetGroupId,contact.mergedGroupId)
+   createdAt.set(contact.mergedGroupId,contact.atSecond)
+   if(mergedRow){
+    const mergedStart:BK3ChronologyState={riderIds:[...contact.riderIds],position:contact.atKm,
+     energy:Object.fromEntries(mergedRow.riders.map((work:any)=>[work.riderId,work.openingEnergy])),targetGroupId:inherited,
+     crosswindExposure:joinedCross,cobbleExposure:joinedCobble}
+    history.set(contact.mergedGroupId,{...mergedStart,riderIds:[...mergedStart.riderIds],targetGroupId:inherited})
+    active.set(contact.mergedGroupId,mergedStart)
+    endById.set(contact.mergedGroupId,advance(mergedRow,mergedStart))
+   }
+  }
+  bk2Fail(active.size<=maximumGroups,'BK3 chronology active topology exceeds the supported bound')
+  return {endById,expectedEligibility,expectedMergedTarget,active,aliases,createdAt}
+ }
+ function auditCombinedCrosswindChronology(e:CombinedCrosswindEchelonEvidence,r:CombinedCrosswindEchelonReceipt,context:BK3Context,extension?:BK4Runtime,topology:BK2Topology=BK2_LEGACY_TOPOLOGY){
+ const {initial,weather,caps,base}=validateBK2(bk3AsBK2(e),topology),ids=initial.groups[Object.keys(initial.groups)[0]].riderIds.slice().sort()
+  type State=BK3ChronologyState
  let states=new Map<string,State>([['g0',{riderIds:ids,position:0,energy:Object.fromEntries(ids.map(id=>[id,initial.riders[id].energy])),
   targetGroupId:null,crosswindExposure:Object.fromEntries(ids.map(id=>[id,0])),cobbleExposure:Object.fromEntries(ids.map(id=>[id,0]))}]])
  const cooldowns=new Map<string,number>()
@@ -2393,11 +2525,10 @@ function auditCombinedCrosswindChronology(e:CombinedCrosswindEchelonEvidence,r:C
    bk2Fail(row&&same(row.pursuitEligibility,expectedPursuit),'pursuit eligibility does not follow BF weakening-wind semantics at the tick opening')
    bk2Fail(row.crosswindCooldownUntilSecond===cooldown,'per-group split cooldown opening witness is incorrect')
   }
-  const endById=new Map<string,{crosswindExposure:Record<string,number>;cobbleExposure:Record<string,number>}>()
-  for(const [groupId,state] of states){
-   const row=rowById.get(groupId)
-   endById.set(groupId,advance(row,state))
-  }
+   const bk3Chronology=extension?undefined:auditBK3ChronologicalExposureRows(states,tick.groups,tick.contacts,weather,context,
+    tick.raceSecond,tick.raceSecond+tick.elapsedSeconds,e.stage.distanceKm,topology.maximumGroups)
+   const endById=bk3Chronology?.endById??new Map<string,{crosswindExposure:Record<string,number>;cobbleExposure:Record<string,number>}>()
+   if(extension){for(const [groupId,state] of states){const row=rowById.get(groupId);endById.set(groupId,advance(row,state))}}
   const contactSources=new Set<string>()
   for(const contact of tick.contacts){contactSources.add(contact.followerGroupId);contactSources.add(contact.targetGroupId)}
   for(const row of tick.groups.filter((candidate:any)=>!states.has(candidate.groupId))){
@@ -2473,11 +2604,14 @@ function auditCombinedCrosswindChronology(e:CombinedCrosswindEchelonEvidence,r:C
    }
    splitCountBefore.set(row.groupId,acceptedSplits)
   }
-  const next=new Map<string,State>(),aliases=new Map<string,string>()
-  for(const contact of tick.contacts){
-   const follower=states.get(contact.followerGroupId)!,target=states.get(contact.targetGroupId)!,followerRow=rowById.get(contact.followerGroupId)
-   const expectedKind=followerRow.pursuitEligibility.eligible?'eligible_pursuit_rejoin':'incidental_physical_contact'
-   bk2Fail(contact.contactKind===expectedKind&&same(contact.pursuitEligibility,followerRow.pursuitEligibility),
+   const next=new Map<string,State>(),aliases=new Map<string,string>(),chronologicalContactState=new Map(states)
+   for(const contact of tick.contacts){
+    const follower=chronologicalContactState.get(contact.followerGroupId)!,target=chronologicalContactState.get(contact.targetGroupId)!,
+     followerRow=rowById.get(contact.followerGroupId),contactEligibility=bk3Chronology?.expectedEligibility.get(contact)??followerRow.pursuitEligibility,
+     contactMergedTarget=bk3Chronology?.expectedMergedTarget.get(contact)
+    bk2Fail(follower&&target&&followerRow,'crosswind chronology contact has a consumed or missing source identity')
+    const expectedKind=contactEligibility?.eligible?'eligible_pursuit_rejoin':'incidental_physical_contact'
+    bk2Fail(contact.contactKind===expectedKind&&same(contact.pursuitEligibility,contactEligibility),
     'physical contact was not distinguished from weakening-wind pursuit eligibility')
    const incidentPickup=!!extension&&extension.phase==='pickup'&&contact.followerGroupId===extension.affectedGroupId&&
     contact.targetGroupId===extension.helperGroupId
@@ -2489,9 +2623,9 @@ function auditCombinedCrosswindChronology(e:CombinedCrosswindEchelonEvidence,r:C
     bk2Fail(!touchesIncident||incidentPickup||incidentRejoin,
      'unsupported physical contact would change an active incident/helper target lifecycle')
    }
-   aliases.set(contact.followerGroupId,contact.mergedGroupId);aliases.set(contact.targetGroupId,contact.mergedGroupId)
+    aliases.set(contact.followerGroupId,contact.mergedGroupId);aliases.set(contact.targetGroupId,contact.mergedGroupId)
    const mergedRow=rowById.get(contact.mergedGroupId)
-   let mergedTarget:string|null=null
+    let mergedTarget:string|null=contactMergedTarget??null
    if(incidentPickup){
     mergedTarget=extension!.parentGroupId??null
     expectedIncidentEvents.push({kind:'helper_pickup',incidentId:extension!.card.incidentId,raceSecond:contact.atSecond,kilometre:contact.atKm,
@@ -2502,13 +2636,18 @@ function auditCombinedCrosswindChronology(e:CombinedCrosswindEchelonEvidence,r:C
      affectedGroupId:contact.followerGroupId,parentGroupId:contact.targetGroupId,mergedGroupId:contact.mergedGroupId,riderIds:contact.riderIds})
     extension!.phase='complete';extension!.affectedGroupId=contact.mergedGroupId
    }
-   if(mergedRow?.finished)continue
+    chronologicalContactState.delete(contact.followerGroupId);chronologicalContactState.delete(contact.targetGroupId)
+    if(mergedRow?.finished)continue
    const exposure=mergedRow?endById.get(contact.mergedGroupId)!:{crosswindExposure:{...endById.get(contact.followerGroupId)!.crosswindExposure,...endById.get(contact.targetGroupId)!.crosswindExposure},
     cobbleExposure:{...endById.get(contact.followerGroupId)!.cobbleExposure,...endById.get(contact.targetGroupId)!.cobbleExposure}}
    next.set(contact.mergedGroupId,{riderIds:contact.riderIds.slice(),position:mergedRow?.toKm??contact.atKm,
     energy:mergedRow?Object.fromEntries(mergedRow.riders.map((w:any)=>[w.riderId,w.tickTerminalEnergy??w.energy])):
      Object.fromEntries([...rowById.get(contact.followerGroupId).riders,...rowById.get(contact.targetGroupId).riders].map((w:any)=>[w.riderId,w.energy])),
     targetGroupId:mergedTarget,crosswindExposure:exposure.crosswindExposure,cobbleExposure:exposure.cobbleExposure})
+    chronologicalContactState.set(contact.mergedGroupId,{riderIds:contact.riderIds.slice(),position:mergedRow?.toKm??contact.atKm,
+     energy:mergedRow?Object.fromEntries(mergedRow.riders.map((w:any)=>[w.riderId,w.tickTerminalEnergy??w.energy])):
+      Object.fromEntries([...rowById.get(contact.followerGroupId).riders,...rowById.get(contact.targetGroupId).riders].map((w:any)=>[w.riderId,w.energy])),
+     targetGroupId:mergedTarget,crosswindExposure:exposure.crosswindExposure,cobbleExposure:exposure.cobbleExposure})
   }
   for(const [groupId,state] of states){
    if(contactSources.has(groupId))continue

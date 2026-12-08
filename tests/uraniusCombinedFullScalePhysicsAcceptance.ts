@@ -311,6 +311,14 @@ const timeBoundaryEvidence:CombinedFullScaleEvidence={...sequentialEvidence,weat
 const timeBoundaryChain=runBK6SequentialContactComponentForAcceptance(timeBoundaryEvidence,sequentialGroups,120,30)
 assert.equal(auditBK6SequentialContactComponentForAcceptance(timeBoundaryEvidence,sequentialGroups,timeBoundaryChain,120,30),true,
  'nonzero race-time contact chronology and weather must be audited using absolute timestamps')
+const sequentialCobbleEvidence:CombinedFullScaleEvidence={...sequentialEvidence,materialSegments:[
+ {fromKm:0,toKm:1.02,surface:'asphalt'},{fromKm:1.02,toKm:6,surface:'severe_cobble'}]}
+const sequentialCobble=runBK6SequentialContactComponentForAcceptance(sequentialCobbleEvidence,sequentialGroups,0,30)
+assert.equal(sequentialCobble.contacts.length,2,'mixed-surface sequential fixture must retain both physical contacts')
+assert.ok(sequentialCobble.chronologicalGroups.some((row:any)=>row.slices.some((slice:any)=>slice.materialSurface==='severe_cobble')),
+ 'recomputed post-contact movement must cross the severe-cobble boundary')
+assert.equal(auditBK6SequentialContactComponentForAcceptance(sequentialCobbleEvidence,sequentialGroups,sequentialCobble,0,30),true,
+ 'the independent BK3 audit must carry reconstructed surface exposure through the sequential merge')
 assert.ok(timeBoundaryChain.contacts[0].atSecond>122&&timeBoundaryChain.contacts[1].atSecond>timeBoundaryChain.contacts[0].atSecond&&
  timeBoundaryChain.contacts[1].atSecond<150,
  'weather-adjusted contact event timestamps must be chronological absolute race times within the nonzero tick')
@@ -324,6 +332,40 @@ assert.ok(timeBoundaryChain.memberships.flatMap(group=>group.remainingSlices).ev
  !(slice.weather.fromSecond<122-1e-9&&slice.weather.toSecond>122+1e-9)),
  'movement must split exactly at the changing-weather boundary')
 console.log('PASS BK6 nonzero-time sequential contacts use absolute weather snapshots, eligibility timestamps and exact boundary movement')
+const forgedBK3Exposure=structuredClone(timeBoundaryChain) as any
+const exposureRow=forgedBK3Exposure.chronologicalGroups.find((row:any)=>row.groupId===timeBoundaryChain.contacts[0].followerGroupId)
+exposureRow.crosswindExposureAfterByRider[exposureRow.riderIds[0]]+=0.25
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(timeBoundaryEvidence,sequentialGroups,forgedBK3Exposure,120,30),/exposure/i,
+ 'the independent BK3 auditor must reject forged exposure carried through a contact prefix')
+const forgedBK3Shelter=structuredClone(timeBoundaryChain) as any
+const shelterSlice=forgedBK3Shelter.chronologicalGroups.flatMap((row:any)=>row.slices).find((slice:any)=>slice.echelonShelterMultiplierByRider)
+assert.ok(shelterSlice,'controlled echelon receipt must contain shelter evidence')
+const shelterId=Object.keys(shelterSlice.echelonShelterMultiplierByRider)[0]
+shelterSlice.echelonShelterMultiplierByRider[shelterId]=shelterSlice.echelonShelterMultiplierByRider[shelterId]===1 ? .9 : 1
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(timeBoundaryEvidence,sequentialGroups,forgedBK3Shelter,120,30),/formation|shelter|receipt rows/i,
+ 'the independent receipt path must reject incorrect shelter factors')
+const forgedBK3Eligibility=structuredClone(timeBoundaryChain) as any
+forgedBK3Eligibility.contacts[1].pursuitEligibility.evaluatedAtSecond=120
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(timeBoundaryEvidence,sequentialGroups,forgedBK3Eligibility,120,30),/eligibility|chronology/i,
+ 'the independent BK3 auditor must reject stale creation-time pursuit eligibility')
+const forgedBK3Cooldown=structuredClone(timeBoundaryChain) as any
+forgedBK3Cooldown.chronologicalGroups.find((row:any)=>row.groupId===timeBoundaryChain.contacts[0].mergedGroupId).crosswindCooldownUntilSecond=1
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(timeBoundaryEvidence,sequentialGroups,forgedBK3Cooldown,120,30),/cooldown|chronology|receipt rows/i,
+ 'the independent BK3 auditor must reject an invalid merged-group cooldown')
+const forgedBK3Split=structuredClone(timeBoundaryChain) as any
+forgedBK3Split.chronologicalGroups.find((row:any)=>row.groupId===timeBoundaryChain.contacts[0].mergedGroupId).splitAfter={kind:'split',riderIds:[uid(100)]}
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(timeBoundaryEvidence,sequentialGroups,forgedBK3Split,120,30),/creation|split|chronology|receipt rows/i,
+ 'the independent BK3 auditor must refuse an unverified split transition on a consumed intermediate merge')
+const forgedBK3Weather=structuredClone(timeBoundaryChain) as any
+const changedWeatherSlice=forgedBK3Weather.chronologicalGroups.flatMap((row:any)=>row.slices).find((slice:any)=>slice.weather.fromSecond>=122)
+changedWeatherSlice.weather.fromSecond+=.01
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(timeBoundaryEvidence,sequentialGroups,forgedBK3Weather,120,30),/weather|chronology|receipt rows/i,
+ 'the independent BK3 auditor must reject incorrect absolute weather timestamps')
+const forgedConsumedLeak=structuredClone(timeBoundaryChain) as any
+forgedConsumedLeak.groupLifecycle.find((group:any)=>group.groupId===timeBoundaryChain.contacts[0].mergedGroupId).consumedAtSecond=null
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(timeBoundaryEvidence,sequentialGroups,forgedConsumedLeak,120,30),/lifecycle|consumed|chronology/i,
+ 'a consumed intermediate group must not leak into the final topology')
+console.log('PASS BK6 BK3 chronology adversaries reject forged exposure, shelter, eligibility, cooldown, weather timestamps and consumed-group state')
 const forgedSequentialOmission=structuredClone(sequential) as any;forgedSequentialOmission.contacts.splice(1,1)
 assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialOmission,0,30),/chronology|membership/i)
 const forgedSequentialOrder=structuredClone(sequential) as any;forgedSequentialOrder.contacts.reverse()
@@ -339,7 +381,7 @@ forgedSequentialTrajectory.memberships[0].remainingSlices[0].toKm+=.00001
 assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialTrajectory,0,30),/receipt rows|trajectory/i)
 const forgedSequentialDuplicateInterval=structuredClone(sequential) as any
 forgedSequentialDuplicateInterval.memberships[0].remainingSlices.push(structuredClone(forgedSequentialDuplicateInterval.memberships[0].remainingSlices[0]))
-assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialDuplicateInterval,0,30),/receipt rows|trajectory/i)
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialDuplicateInterval,0,30),/receipt rows|trajectory|chronology/i)
 const forgedSequentialShortTick=structuredClone(sequential) as any;forgedSequentialShortTick.movementSecondsByRider[uid(100)]-=.5
 assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialShortTick,0,30),/duration|workload|movement/i)
 const forgedSequentialWork=structuredClone(sequential) as any;forgedSequentialWork.uncappedEnergyCostByRider[uid(100)]*=2

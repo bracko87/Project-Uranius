@@ -1259,3 +1259,24 @@ call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptanc
 node .bk6-test-build\legacy-hashes.mjs
 git diff --check
 ```
+
+## BK6-B Step 2D.2C - independent BK3 crosswind chronology (2026-12-08)
+
+Added the receipt-only `auditBK3ChronologicalExposureRows` reconstruction and wired it into the full BK3 crosswind chronology audit and the existing controlled sequential-component audit. It follows each rider's crosswind recovery/exposure and cobble exposure across source prefixes, merge creation and any later contact; rejects consumed identities; checks absolute weather intervals; and independently derives contact eligibility at the group's actual creation time. For opening groups, eligibility retains the originally evaluated target while the contact target must resolve through current aliases. For intermediate merged rows, creation-time eligibility is recomputed from the then-current target, position and weather. It verifies formation slot wind, complete per-rider shelter factors, and zero cooldown/no split transition on merge rows. The auditor does not call the production scheduler.
+
+Controlled sequential, alias and nonzero-time weather fixtures pass this BK3 audit. A mixed-surface sequential fixture crosses severe cobbles after the chain. Adversarial component receipts are rejected for forged exposure, shelter, stale eligibility, cooldown, absolute weather time, split state and consumed-group lifecycle. Existing BK2 chronology adversaries and the short natural-topology/eight-group controls also pass.
+
+**Verification:** focused `uraniusCombinedFullScalePhysicsAcceptance.ts --offline-only` exited 0. Directly affected `uraniusCombinedCrosswindEchelonAcceptance.ts --offline-only` exited 0 (**4/4** groups). Legacy hash harness exited 0, 3/3 exact values: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. Focused control reports 330/330 owner-verified acceptance unchanged; formal checklist remains 49/60. No full-distance, full regression matrix, app build, hosted tests, or full-race chained receipt was attempted.
+
+**Remaining full-race audit gate:** `runCombinedGroupPursuitCore` still passes `allowSequential:false`. An outer BK2 contact check in `auditCombinedGroupPursuitCore` continues to solve contact offsets relative to the tick opening, although a later merged source row starts at its creation time; the independent BK2 chronology helper separately handles this correctly, but the outer check must be adapted before full-race chains can pass. BK3 same-tick split processing remains limited to tick-opening groups; merged-row split transitions are explicitly rejected. Mandatory full-race deterministic replay for a chained receipt has therefore not been demonstrated. BK4 incident-related chains remain fail-closed.
+
+**Windows CMD reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2d2c.mjs
+node .bk6-test-build\bk6-step2d2c.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-step2d2c.mjs
+node .bk6-test-build\legacy-step2d2c.mjs
+git diff --check
+```
