@@ -131,4 +131,6 @@ Implemented the independent event-by-event audit for the controlled BK3 chained-
 
 ### BK6-B contact verification Step 2D (2026-12-08; partial improvement only)
 
-Fixed and tested absolute race-time weather/eligibility reconstruction in the controlled BK3 sequential auditor. The nonzero-time weather-boundary component and focused short BK6 suite pass. Legacy BK2/BK3/BK4 receipt hashes now match the required pre-refactor baseline exactly (see TEST_REPORT.md). Full-race sequential receipt integration was not enabled: `allowSequential:false` and BK4 fail-closed behavior remain. The BK6 task is not passed; owner acceptance stays 330/330 and formal checklist stays 49/60. See TEST_REPORT.md and BLOCKERS.md.
+Fixed and tested absolute race-time weather/eligibility reconstruction in the controlled BK3 sequential auditor. The nonzero-time weather-boundary component and focused short BK6 suite pass. Legacy BK2/BK3/BK4 receipt hashes match the required pre-refactor baseline exactly (see TEST_REPORT.md).
+
+Step 2D.1 adds shared chronological contact-row construction for the runner's disjoint mode and controlled chained component, with independent row/lifecycle/workload audit and adversarial suffix, creation-time, missing-movement and cumulative-energy checks. Full-race sequential receipt integration was not enabled: `allowSequential:false` and BK4 fail-closed behavior remain. The BK6 task is not passed; owner acceptance stays 330/330 and formal checklist stays 49/60. See TEST_REPORT.md and BLOCKERS.md.

@@ -263,6 +263,38 @@ assert.ok(sequentialRiders.every(r=>sequential.energyByRider[r.riderId]>=0&&
  Math.abs(sequential.energyByRider[r.riderId]-((r.condition?.startingEnergy??100)-sequential.uncappedEnergyCostByRider[r.riderId]))<1e-8),
  'each rider energy must deduct finalized intervals once from original tick opening')
 assert.ok(Object.values(sequential.uncappedEnergyCostByRider).every(cost=>cost>0))
+ assert.deepEqual(sequential.memberships.map(group=>group.groupId).sort(),[sequential.contacts[1].mergedGroupId],
+  'consumed intermediate group identities must not appear in the final topology')
+ const intermediateLifecycle=sequential.groupLifecycle.find((group:any)=>group.groupId===sequential.contacts[0].mergedGroupId)
+ assert.deepEqual(intermediateLifecycle,{groupId:sequential.contacts[0].mergedGroupId,createdAtSecond:sequential.contacts[0].atSecond,
+  consumedAtSecond:sequential.contacts[1].atSecond,endedAtSecond:sequential.contacts[1].atSecond,finished:false,final:false},
+  'the intermediate merge must record its physical creation and subsequent consumption times')
+ const finalLifecycle=sequential.groupLifecycle.find((group:any)=>group.groupId===sequential.contacts[1].mergedGroupId)
+ assert.equal(finalLifecycle.createdAtSecond,sequential.contacts[1].atSecond)
+ assert.equal(finalLifecycle.consumedAtSecond,null);assert.equal(finalLifecycle.final,true)
+ assert.ok(sequential.chronologicalGroups.some((row:any)=>row.groupId===sequential.contacts[0].mergedGroupId&&
+  row.fromSecond===sequential.contacts[0].atSecond&&row.toSecond===sequential.contacts[1].atSecond),
+  'the actual receipt-shaped intermediate movement row must span merge creation to later contact')
+ assert.ok(!sequential.chronologicalGroups.some((row:any)=>row.groupId===sequential.contacts[0].mergedGroupId&&
+  row.fromSecond===sequential.contacts[0].atSecond&&row.toSecond===30),
+  'the provisional suffix superseded by the second contact must be excluded')
+ for(const rider of sequentialRiders){
+  const rows=sequential.chronologicalGroups.filter((row:any)=>row.riderIds.includes(rider.riderId)).sort((a:any,b:any)=>a.fromSecond-b.fromSecond)
+  assert.ok(rows.length>=2&&Math.abs(rows[0].fromSecond)<1e-10&&Math.abs(rows.at(-1).toSecond-30)<1e-8,
+   `receipt rows must cover the tick for ${rider.riderId}`)
+  for(let i=1;i<rows.length;i++)assert.ok(Math.abs(rows[i-1].toSecond-rows[i].fromSecond)<1e-8,
+   `receipt rows must be continuous and non-overlapping for ${rider.riderId}`)
+  for(let i=1;i<rows.length;i++){
+   const before=rows[i-1].riders.find((entry:any)=>entry.riderId===rider.riderId),after=rows[i].riders.find((entry:any)=>entry.riderId===rider.riderId)
+   assert.ok(before&&after&&Math.abs(before.energy-after.openingEnergy)<1e-8,
+    `receipt workload energy must continue exactly across group transitions for ${rider.riderId}`)
+  }
+  const finalWork=rows.at(-1).riders.find((entry:any)=>entry.riderId===rider.riderId)
+  assert.equal(finalWork.tickOpeningEnergy,rider.condition?.startingEnergy??100)
+  assert.ok(Math.abs(finalWork.tickTerminalEnergy-sequential.energyByRider[rider.riderId])<1e-8&&
+   Math.abs(finalWork.tickUncappedCost-sequential.uncappedEnergyCostByRider[rider.riderId])<1e-8,
+   `receipt must carry cumulative tick workload and terminal energy for ${rider.riderId}`)
+ }
 assert.equal(auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,sequential,0,30),true,
  'the independent event-by-event auditor must accept the controlled chain without calling the scheduler')
 const timeBoundaryEvidence:CombinedFullScaleEvidence={...sequentialEvidence,weatherIntervals:[
@@ -289,23 +321,41 @@ assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvid
 const forgedSequentialOrder=structuredClone(sequential) as any;forgedSequentialOrder.contacts.reverse()
 assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialOrder,0,30),/chronology/i)
 const forgedSequentialMembership=structuredClone(sequential) as any;forgedSequentialMembership.contacts[1].riderIds.pop()
-assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialMembership,0,30),/chronology|membership/i)
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialMembership,0,30),/receipt rows|chronology|membership/i)
 const forgedSequentialStale=structuredClone(sequential) as any;forgedSequentialStale.contacts[1].followerGroupId='sequence-b'
 assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialStale,0,30),/chronology|membership/i)
 const forgedSequentialPosition=structuredClone(sequential) as any;forgedSequentialPosition.contacts[1].atKm+=.00001
 assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialPosition,0,30),/chronology|position/i)
 const forgedSequentialTrajectory=structuredClone(sequential) as any
 forgedSequentialTrajectory.memberships[0].remainingSlices[0].toKm+=.00001
-assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialTrajectory,0,30),/trajectory/i)
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialTrajectory,0,30),/receipt rows|trajectory/i)
 const forgedSequentialDuplicateInterval=structuredClone(sequential) as any
 forgedSequentialDuplicateInterval.memberships[0].remainingSlices.push(structuredClone(forgedSequentialDuplicateInterval.memberships[0].remainingSlices[0]))
-assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialDuplicateInterval,0,30),/trajectory/i)
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialDuplicateInterval,0,30),/receipt rows|trajectory/i)
 const forgedSequentialShortTick=structuredClone(sequential) as any;forgedSequentialShortTick.movementSecondsByRider[uid(100)]-=.5
 assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialShortTick,0,30),/duration|workload|movement/i)
 const forgedSequentialWork=structuredClone(sequential) as any;forgedSequentialWork.uncappedEnergyCostByRider[uid(100)]*=2
 assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialWork,0,30),/workload|reserve/i)
 const forgedSequentialReserve=structuredClone(sequential) as any;forgedSequentialReserve.energyByRider[uid(100)]-=.01
 assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialReserve,0,30),/workload|reserve/i)
+ const forgedProvisionalSuffix=structuredClone(sequential) as any
+ const intermediateReceiptPrefix=forgedProvisionalSuffix.chronologicalGroups.find((row:any)=>row.groupId===sequential.contacts[0].mergedGroupId)
+ forgedProvisionalSuffix.chronologicalGroups.push({...structuredClone(intermediateReceiptPrefix),toSecond:30})
+ assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedProvisionalSuffix,0,30),/receipt rows|lifecycle/i,
+  'a duplicated provisional merge suffix must be rejected')
+ const forgedCreationTime=structuredClone(sequential) as any
+ forgedCreationTime.groupLifecycle.find((group:any)=>group.groupId===sequential.contacts[0].mergedGroupId).createdAtSecond-=.1
+ assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedCreationTime,0,30),/lifecycle/i,
+  'a forged group creation time must be rejected')
+ const missingIntermediate=structuredClone(sequential) as any
+ missingIntermediate.chronologicalGroups=missingIntermediate.chronologicalGroups.filter((row:any)=>row.groupId!==sequential.contacts[0].mergedGroupId)
+ assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,missingIntermediate,0,30),/receipt rows/i,
+  'missing movement between sequential contacts must be rejected')
+ const forgedCumulative=structuredClone(sequential) as any
+ const lastReceiptRow=forgedCumulative.chronologicalGroups.at(-1),lastReceiptWork=lastReceiptRow.riders[0]
+ lastReceiptWork.tickUncappedCost+=.25;lastReceiptWork.tickTerminalEnergy=Math.max(0,lastReceiptWork.tickOpeningEnergy-lastReceiptWork.tickUncappedCost)
+ assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedCumulative,0,30),/receipt rows/i,
+  'an internally adjusted but incorrect cumulative workload and reserve must be rejected')
 console.log('PASS BK6 independent sequential chronology audit rejects omitted/reordered contacts, forged membership/identity/position/trajectory, duplicated workload and false terminal reserves')
 const aliasEvidence:CombinedFullScaleEvidence={...sequentialEvidence,stage:{...sequentialEvidence.stage,riders:sequentialEvidence.stage.riders.map((r,i)=>i>=4?{...r,
  attributes:{...r.attributes,flat:96,sprint:96,climbing:96,stamina:96,resistance:96,recovery:96,acceleration:96,timeTrial:96}}:r)}}

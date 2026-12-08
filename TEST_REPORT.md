@@ -1186,7 +1186,7 @@ git diff --check
 
 **Required pre-refactor hash comparison (same synthetic fixtures run at `3563cbe2f95d1afa3fb911e85a9b0f53e0f89607` and the corrected review tree).** All required hashes match exactly: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. The first divergence before correction was the BK2 contact position: historical `2.8179567238616428` km versus `2.817956723861643` km at the same `380.24577643659666` s contact time. Restoring the historical absolute-time-to-relative-offset operation order in `bk2PathAt` eliminated the one-ULP difference and restored the downstream BK2 and BK4 receipt hashes. No rounding, reference receipt edits or assertion weakening was used.
 
-**Full-race sequential integration is not enabled.** No runner or BK2/BK3 full-receipt audit changes were made. The BK2 auditor indexes one group row per ID, requires opening active-state identities for both contact sources, and forbids source reuse. A correct chained receipt needs an ordered transition ledger containing finalized prefixes for consumed groups, a merged group’s later prefix, a final suffix, and continuous per-rider energy from tick opening with one terminal cap. The BK3 audit separately has a one-row-per-group lookup and reconstructs exposure, cobble duration, formation, cooldown and split state only from tick-opening groups; it cannot safely carry those state witnesses through a newly merged group and a later contact. Receipt construction currently exposes provisional merged suffixes for scheduler search and would need to emit only finalized rows. Therefore `allowSequential:false` remains in the full race runner, deterministic replay is not treated as a substitute for these independent audits, and BK4 sequential incidents remain fail-closed. Ambiguous connected simultaneous contacts also remain refused.
+**Full-race sequential integration is not enabled.** The race runner now shares the chronological receipt-row constructor for its currently admitted disjoint-contact mode. The controlled BK3 component also uses it to emit source prefixes and only final surviving suffixes, omitting superseded provisional suffixes and recording lifecycle times. However the full BK2/BK3 auditors still do not accept or independently reconstruct the chained row ledger: BK2 indexes one group row per ID and expects opening-state contact sources; BK3 reconstructs exposure, formation, cooldown and splits from tick-opening groups. `allowSequential:false` remains in the full race runner; deterministic replay is not a substitute for those audits, and BK4 sequential incidents remain fail-closed. Ambiguous connected simultaneous contacts also remain refused.
 
 ### BK6-B Step 2D legacy contact arithmetic correction (2026-12-08)
 
@@ -1206,3 +1206,24 @@ git diff --check
 ```
 
 Owner acceptance remains **330/330**; formal checklist remains **49/60**. No full-race chained receipt was accepted.
+
+## BK6-B Step 2D.1 â€“ chronological contact receipt construction (2026-12-08)
+
+Added `constructChronologicalContactReceiptRows`, shared by the full race runner and controlled sequential component. It emits each consumed group's finalized prefix from its actual creation time through consumption, and emits suffix movement only for merge identities that remain in the scheduler's final paths. Provisional merged suffixes used to search for later contacts are never copied. The builder retains compact V2 workload references, movement slices and BK3 pursuit/exposure witnesses; chained component rows also carry the original tick opening reserve, cumulative uncapped cost and actual terminal reserve on each rider's last row. Lifecycle evidence records creation, consumption, end/finish and final-topology membership. The runner still calls the scheduler with `allowSequential:false`.
+
+The independent controlled auditor separately reconstructs each expected chronological row and lifecycle from its own contact solve and workload arithmetic. It checks row membership/timing, compact slice references, per-segment energy continuity, one tick-terminal reserve, no superseded suffix, final topology and full per-rider interval coverage. Tests reject a provisional duplicate suffix, a forged creation time, missing intermediate movement and a mutually adjusted but incorrect cumulative workload/reserve. The alias fixture is included.
+
+**Verification:** rebuilt and ran `tests/uraniusCombinedFullScalePhysicsAcceptance.ts` with `--offline-only`; exit **0**. Disjoint exact tick-boundary contacts, chained contacts at 3.5087719298 s / 1.0249512671 km and 3.5789473684 s / 1.0255502924 km, the nonzero-time weather transition and independent adversarial controls passed. Exact synthetic legacy fixture hash comparison against the pre-contact baseline: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`; all equal the approved values. Full-distance tests, broad regression matrix, app build, TypeScript comparison and full-race sequential receipt acceptance were not run.
+
+**Windows CMD reproduction.**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2d1.mjs
+node .bk6-test-build\bk6-step2d1.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd .bk6-test-build\legacy-hashes-current.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\current-legacy-hashes.mjs
+node .bk6-test-build\current-legacy-hashes.mjs
+git diff --check
+```
+
+The hash harness and three JSON fixtures are local untracked artifacts under `.bk6-test-build`; the hash values and provenance are recorded here. They are not part of the application or published source. Owner acceptance remains **330/330** and formal checklist remains **49/60**.

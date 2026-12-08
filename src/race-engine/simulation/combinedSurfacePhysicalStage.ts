@@ -909,6 +909,70 @@ function scheduleChronologicalContactPairs(paths:readonly BK2ContactPath[],optio
  }
  return {processed,finalPaths:active,aliases,chained}
 }
+type BK2ChronologicalReceiptRows=Readonly<{contactRows:readonly any[];groupLifecycle:readonly any[];finalGroupIds:readonly string[]}>
+/** Construct receipt rows only from finalized contact prefixes and the scheduler's surviving paths.
+ * Provisional merged suffixes are deliberately never copied from processed contacts. */
+function constructChronologicalContactReceiptRows(schedule:BK2ChronologicalSchedule,tickSecond:number,context?:BK3Context,
+ cooldownAtOpening:ReadonlyMap<string,number>=new Map()):BK2ChronologicalReceiptRows{
+ const rows:any[]=[],lifecycle=new Map<string,{groupId:string;createdAtSecond:number;consumedAtSecond:number|null;
+  endedAtSecond:number|null;finished:boolean;final:boolean}>(),mergedIds=new Set(schedule.processed.map(item=>item.mergeId))
+ const ensure=(path:BK2ContactPath)=>{
+  const groupId=path.group.groupId,createdAtSecond=tickSecond+(path.startOffset??0)
+  let state=lifecycle.get(groupId)
+  if(!state){state={groupId,createdAtSecond,consumedAtSecond:null,endedAtSecond:null,finished:false,final:false};lifecycle.set(groupId,state)}
+  else bk2Fail(close(state.createdAtSecond,createdAtSecond),'chronological receipt group creation time changed')
+  return state
+ }
+ for(const item of schedule.processed){
+  const contactSecond=tickSecond+item.at
+  for(const [path,slices,work,crosswindAfter] of [
+   [item.follower,item.fPrefix,item.fWork,item.followerCrosswindAfter],
+   [item.target,item.tPrefix,item.tWork,item.targetCrosswindAfter]
+  ] as const){
+   const state=ensure(path)
+   bk2Fail(state.consumedAtSecond===null,'chronological receipt consumes a group more than once')
+   state.consumedAtSecond=contactSecond;state.endedAtSecond=contactSecond
+   rows.push({groupId:path.group.groupId,riderIds:path.group.riderIds,pursuitTargetGroupId:path.group.targetGroupId,
+    fromSecond:tickSecond+(path.startOffset??0),toSecond:contactSecond,
+    fromKm:slices[0]?.fromKm??path.group.position,toKm:slices.at(-1)?.toKm??path.group.position,
+    slices,riders:work.rows,finished:false,...(context?{pursuitEligibility:path.group.pursuitEligibility??null,
+     crosswindCooldownUntilSecond:cooldownAtOpening.get(path.group.groupId)??0,
+     crosswindExposureAfterByRider:{...crosswindAfter}}:{})})
+  }
+  const mergedState=ensure({group:item.merged, movement:item.mergedMove?.movement,work:item.mergedMove?.work,
+   startOffset:item.at,opening:item.joinedEnergy} as BK2ContactPath)
+  bk2Fail(mergedState.createdAtSecond===contactSecond,'merged receipt group must begin at its physical creation time')
+ }
+ for(const path of schedule.finalPaths){
+  const state=ensure(path)
+  bk2Fail(state.consumedAtSecond===null,'consumed intermediate group leaked into final receipt topology')
+  state.final=true;state.finished=!!path.movement.finished
+  state.endedAtSecond=tickSecond+(path.startOffset??0)+path.movement.elapsedSeconds
+  if(mergedIds.has(path.group.groupId)&&path.movement.elapsedSeconds>1e-9){
+   rows.push({groupId:path.group.groupId,riderIds:path.group.riderIds,pursuitTargetGroupId:path.group.targetGroupId,
+    fromSecond:tickSecond+(path.startOffset??0),toSecond:tickSecond+(path.startOffset??0)+path.movement.elapsedSeconds,
+    fromKm:path.group.position,toKm:path.movement.nextDistanceKm,slices:path.movement.slices,riders:path.work.rows,
+    finished:path.movement.finished,...(context?{pursuitEligibility:null,crosswindCooldownUntilSecond:0,
+     crosswindExposureAfterByRider:{...(path.group.crosswindExposure??{})}}:{})})
+  }
+ }
+ if(schedule.chained){
+  const lastWorkByRider=new Map<string,any>()
+  for(const row of rows)for(const work of row.riders)lastWorkByRider.set(work.riderId,work)
+  const openingByRider=new Map<string,number>(),costByRider=new Map<string,number>()
+  for(const item of schedule.processed)for(const [work,path] of [[item.fWork,item.follower],[item.tWork,item.target]] as const)
+   for(const row of work.rows){if(!openingByRider.has(row.riderId))openingByRider.set(row.riderId,row.openingEnergy)
+    costByRider.set(row.riderId,(costByRider.get(row.riderId)??0)+row.uncappedCost)}
+  for(const path of schedule.finalPaths)for(const row of path.work.rows){if(!openingByRider.has(row.riderId))openingByRider.set(row.riderId,row.openingEnergy)
+   costByRider.set(row.riderId,(costByRider.get(row.riderId)??0)+row.uncappedCost)}
+  for(const [riderId,row] of lastWorkByRider){const opening=openingByRider.get(riderId),cost=costByRider.get(riderId)
+   bk2Fail(opening!==undefined&&cost!==undefined,'chronological receipt is missing cumulative rider workload')
+   row.tickOpeningEnergy=opening;row.tickUncappedCost=cost;row.tickTerminalEnergy=row.energy
+  }
+ }
+ return {contactRows:rows,groupLifecycle:[...lifecycle.values()].sort((a,b)=>a.createdAtSecond-b.createdAtSecond||a.groupId.localeCompare(b.groupId)),
+  finalGroupIds:schedule.finalPaths.map(path=>path.group.groupId).sort()}
+}
 function bk2Truncate(slices:readonly BK2Slice[],seconds:number){
  let left=seconds;const out:BK2Slice[]=[]
  for(const slice of slices){if(left<=1e-10)break;const used=Math.min(left,slice.seconds),distance=slice.speedKmh*used/3600
@@ -986,20 +1050,14 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
    const contacts=schedule.processed
   const rows:any[]=[];const next:BK2Group[]=[];const tickElapsed=e.stage.settings.tickSeconds
   const consumedByContact=new Set<string>(),targetAliases=new Map<string,string>()
+   const finalContactGroups=new Set(schedule.finalPaths.map(path=>path.group.groupId))
+   for(const processed of contacts)if(finalContactGroups.has(processed.mergeId))
+    finalizeDisjointContactSuffix(processed,{tickSecond:second,terminalEnergy,finishedAt,context})
+   const chronologicalRows=constructChronologicalContactReceiptRows(schedule,second,context,cooldownAtOpening)
+   rows.push(...chronologicalRows.contactRows)
   for(const processed of contacts){
-   const {follower,target,at,position,fPrefix,tPrefix,fWork,tWork,joinedIds,merged,mergedMove,mergeId,
-    followerCrosswindAfter,targetCrosswindAfter,joinedEnergy,contactEvent}=processed
-   finalizeDisjointContactSuffix(processed,{tickSecond:second,terminalEnergy,finishedAt,context})
-   const rowsBefore=[{group:follower.group,fromSecond:second,toSecond:second+at,slices:fPrefix,work:fWork},
-    {group:target.group,fromSecond:second,toSecond:second+at,slices:tPrefix,work:tWork}]
-   rows.push(...rowsBefore.map(x=>({groupId:x.group.groupId,riderIds:x.group.riderIds,pursuitTargetGroupId:x.group.targetGroupId,fromSecond:x.fromSecond,toSecond:x.toSecond,
-    fromKm:x.slices[0]?.fromKm??x.group.position,toKm:x.slices.at(-1)?.toKm??x.group.position,slices:x.slices,riders:x.work.rows,finished:false,
-    ...(context?{pursuitEligibility:x.group.pursuitEligibility??null,crosswindCooldownUntilSecond:cooldownAtOpening.get(x.group.groupId)??0,
-     crosswindExposureAfterByRider:x.group===follower.group?followerCrosswindAfter:targetCrosswindAfter}:{})})))
-  if(mergedMove){rows.push({groupId:mergeId,riderIds:joinedIds,pursuitTargetGroupId:merged.targetGroupId,fromSecond:second+at,toSecond:second+at+mergedMove.movement.elapsedSeconds,
-    fromKm:position,toKm:mergedMove.movement.nextDistanceKm,slices:mergedMove.movement.slices,riders:mergedMove.work.rows,finished:mergedMove.movement.finished,
-    ...(context?{pursuitEligibility:null,crosswindCooldownUntilSecond:0,crosswindExposureAfterByRider:{...merged.crosswindExposure}}:{})})
-    Object.assign(terminalEnergy,mergedMove.work.after)}
+    const {follower,target,at,position,joinedIds,merged,mergedMove,mergeId,joinedEnergy,contactEvent}=processed
+   if(mergedMove)Object.assign(terminalEnergy,mergedMove.work.after)
    next.push({...merged,position:mergedMove?.movement.nextDistanceKm??position,energy:mergedMove?.work.after??joinedEnergy,exposure:merged.exposure,finished:mergedMove?.movement.finished??false})
    consumedByContact.add(follower.group.groupId);consumedByContact.add(target.group.groupId)
    targetAliases.set(follower.group.groupId,mergeId);targetAliases.set(target.group.groupId,mergeId)
@@ -1224,7 +1282,8 @@ export function runCombinedFullScalePhysicalStage(e:CombinedFullScaleEvidence):C
 }
 export type BK6ContactComponentOpeningGroup=Readonly<{groupId:string;riderIds:readonly string[];positionKm:number;targetGroupId:string|null}>
 type BK6ContactComponentResult=Readonly<{contacts:readonly any[];memberships:readonly {groupId:string;riderIds:readonly string[];finishPositionKm:number;remainingSlices:readonly BK2Slice[]}[];
- energyByRider:Readonly<Record<string,number>>;uncappedEnergyCostByRider:Readonly<Record<string,number>>;movementSecondsByRider:Readonly<Record<string,number>>}>
+ chronologicalGroups:readonly any[];groupLifecycle:readonly any[];energyByRider:Readonly<Record<string,number>>;
+ uncappedEnergyCostByRider:Readonly<Record<string,number>>;movementSecondsByRider:Readonly<Record<string,number>>}>
 /** @internal Controlled three-group chronology fixture. Reuses the same scheduler as the race runner; chained outputs are component evidence only. */
 export function runBK6SequentialContactComponentForAcceptance(e:CombinedFullScaleEvidence,openingGroups:readonly BK6ContactComponentOpeningGroup[],tickSecond=0,tickSeconds=30):BK6ContactComponentResult{
  const validated=validateFullScale(e),base=validated.base,{context}=validated
@@ -1249,9 +1308,14 @@ export function runBK6SequentialContactComponentForAcceptance(e:CombinedFullScal
  const combined=combineTimelines(base,weather,context?.echelonPolicy.rotationDurationSeconds,2048),boundaries=allSpatialBoundaries(base,context?.roadWidths)
  const paths=groups.map(group=>({group,...bk2Movement(base,caps,group,weather,combined,tickSecond,tickSeconds,boundaries,context,undefined,true)}))
  const originalEnergy=Object.fromEntries(groups.flatMap(g=>g.riderIds.map(id=>[id,g.energy[id]]))) as Record<string,number>
- const schedule=scheduleChronologicalContactPairs(paths,{base,caps,weather,combined,tickSecond,tickSeconds,boundaries,context,compactWorkloadRefs:true,
-  usedIds:new Set(groups.map(g=>g.groupId)),terminalEnergy:{},finishedAt:{},tickIncidentEvents:[],maximumContacts:BK6_TOPOLOGY.maximumContactsPerTick,allowSequential:true})
+  const componentTerminalEnergy:Record<string,number>={},componentFinishedAt:Record<string,number>={}
+  const schedule=scheduleChronologicalContactPairs(paths,{base,caps,weather,combined,tickSecond,tickSeconds,boundaries,context,compactWorkloadRefs:true,
+   usedIds:new Set(groups.map(g=>g.groupId)),terminalEnergy:componentTerminalEnergy,finishedAt:componentFinishedAt,tickIncidentEvents:[],maximumContacts:BK6_TOPOLOGY.maximumContactsPerTick,allowSequential:true})
  bk2Fail(schedule.processed.length>=2&&schedule.chained,'controlled scheduler must recompute a merged trajectory for a subsequent contact')
+  const finalIds=new Set(schedule.finalPaths.map(path=>path.group.groupId))
+  for(const contact of schedule.processed)if(finalIds.has(contact.mergeId))
+   finalizeDisjointContactSuffix(contact,{tickSecond,terminalEnergy:componentTerminalEnergy,finishedAt:componentFinishedAt,context})
+  const chronological=constructChronologicalContactReceiptRows(schedule,tickSecond,context)
  const costs:Record<string,number>={},durations:Record<string,number>={}
  const addWork=(rows:readonly any[])=>{for(const row of rows){costs[row.riderId]=(costs[row.riderId]??0)+row.uncappedCost
   const seconds=row.workloadSlices?.length?row.workloadSlices.reduce((sum:number,slice:any)=>{
@@ -1269,7 +1333,8 @@ export function runBK6SequentialContactComponentForAcceptance(e:CombinedFullScal
   finishPositionKm:path.movement.nextDistanceKm,remainingSlices:path.movement.slices}))
  const movementSecondsByRider=Object.fromEntries(ids.map(id=>[id,durations[id]??0]))
  const contacts=schedule.processed.map(result=>result.contactEvent)
- return {contacts,memberships,energyByRider:energy,uncappedEnergyCostByRider:costs,movementSecondsByRider}
+  return {contacts,memberships,chronologicalGroups:chronological.contactRows,groupLifecycle:chronological.groupLifecycle,
+   energyByRider:energy,uncappedEnergyCostByRider:costs,movementSecondsByRider}
 }
 /** @internal Independent event-by-event auditor. It does not call the chronological scheduler or pair processor. */
 export function auditBK6SequentialContactComponentForAcceptance(e:CombinedFullScaleEvidence,openingGroups:readonly BK6ContactComponentOpeningGroup[],
@@ -1282,8 +1347,8 @@ export function auditBK6SequentialContactComponentForAcceptance(e:CombinedFullSc
   g.positionKm<e.stage.distanceKm&&Array.isArray(g.riderIds)&&g.riderIds.length>0&&g.riderIds.every(id=>initial.riders[id]))&&
   new Set(openingGroups.map(g=>g.groupId)).size===3&&new Set(openingGroups.flatMap(g=>g.riderIds)).size===ids.length&&
   eq(openingGroups.flatMap(g=>g.riderIds).sort(),ids),'independent sequential audit opening roster is incomplete or duplicated')
- const originals:Record<string,number>=Object.fromEntries(ids.map(id=>[id,initial.riders[id].energy])),costs:Record<string,number>={},
-  ranges:Record<string,Array<[number,number]>>=Object.fromEntries(ids.map(id=>[id,[]]))
+  const originals:Record<string,number>=Object.fromEntries(ids.map(id=>[id,initial.riders[id].energy])),energyState:Record<string,number>={...originals},costs:Record<string,number>={},
+   ranges:Record<string,Array<[number,number]>>=Object.fromEntries(ids.map(id=>[id,[]]))
  const groupById=new Map<string,BK2Group>()
  for(const opening of openingGroups){
   const group:BK2Group={groupId:opening.groupId,riderIds:[...opening.riderIds].sort(),position:opening.positionKm,
@@ -1301,7 +1366,11 @@ export function auditBK6SequentialContactComponentForAcceptance(e:CombinedFullSc
  const combined=combineTimelines(base,weather,context?.echelonPolicy.rotationDurationSeconds,2048),boundaries=allSpatialBoundaries(base,context?.roadWidths)
  type AuditPath={group:BK2Group;movement:any;start:number}
  let active:AuditPath[]=[...groupById.values()].map(group=>({group,movement:bk2Movement(base,caps,group,weather,combined,tickSecond,tickSeconds,boundaries,context,undefined,true).movement,start:0}))
- const aliases=new Map<string,string>(),usedIds=new Set(groupById.keys()),expectedContacts:any[]=[]
+  const aliases=new Map<string,string>(),usedIds=new Set(groupById.keys()),expectedContacts:any[]=[],expectedReceiptRows:any[]=[],
+   expectedLifecycle=new Map<string,{groupId:string;createdAtSecond:number;consumedAtSecond:number|null;endedAtSecond:number|null;finished:boolean;final:boolean}>(),
+   contactMergedIds=new Set<string>()
+  for(const group of groupById.values())expectedLifecycle.set(group.groupId,{groupId:group.groupId,createdAtSecond:tickSecond,
+   consumedAtSecond:null,endedAtSecond:null,finished:false,final:false})
  const resolve=(value:string|null)=>{let id=value;const seen=new Set<string>();while(id&&aliases.has(id)){bk2Fail(!seen.has(id),'independent sequential audit found a pursuit alias cycle');seen.add(id);id=aliases.get(id)??null}return id}
  const pathPosition=(path:AuditPath,offset:number)=>{
   const local=Math.max(0,offset-path.start);let elapsed=0
@@ -1386,26 +1455,56 @@ export function auditBK6SequentialContactComponentForAcceptance(e:CombinedFullSc
    mergedGroupId:mergedId,riderIds:mergedIds,pursuitEligibility:followerEligibility,
    contactKind:followerEligibility.eligible?'eligible_pursuit_rejoin':'incidental_physical_contact'}
   expectedContacts.push(event)
+   for(const path of [follower,target]){
+    const life=expectedLifecycle.get(path.group.groupId)
+    bk2Fail(!!life&&life.consumedAtSecond===null,'independent receipt lifecycle found a duplicate or unknown consumed group')
+    life!.consumedAtSecond=event.atSecond;life!.endedAtSecond=event.atSecond
+   }
+   expectedLifecycle.set(mergedId,{groupId:mergedId,createdAtSecond:event.atSecond,consumedAtSecond:null,endedAtSecond:null,finished:false,final:false})
+   contactMergedIds.add(mergedId)
   const mergedExposure:Record<string,number>={...follower.group.exposure,...target.group.exposure},
    mergedCross:Record<string,number>={...follower.group.crosswindExposure,...target.group.crosswindExposure}
   const addPrefixWork=(path:AuditPath,slices:readonly BK2Slice[])=>{
-   for(const id of path.group.riderIds){let accumulated=costs[id]??0
+    const workloadRows:any[]=[]
+    for(const id of path.group.riderIds){
+     const openingEnergy=path.group.energy[id],workloadSlices:any[]=[];let intervalCost=0
     for(const slice of slices){
-     const rider=bk2Rider(base,caps,id),canonical=calculateRiderEnergyCost({currentEnergy:Math.max(0,originals[id]-accumulated),
+      const rider=bk2Rider(base,caps,id),canonical=calculateRiderEnergyCost({currentEnergy:Math.max(0,openingEnergy-intervalCost),
       baseSpeedKmh:slice.terrainReferenceSpeedKmh,gradientPercent:slice.roadConstraint.gradientPercent,
       stamina:rider.attributes.stamina,resistance:rider.attributes.resistance,recovery:rider.attributes.recovery,
       speedKmh:slice.speedKmh,tickSeconds:1})
      const gross=canonical.grossEnergyCost*slice.seconds,shelter=slice.echelonShelterMultiplierByRider?.[id]??1
      const amount=gross*canonical.efficiencyMultiplier*slice.energyMultiplier*slice.surfaceEnergyMultiplierByRider[id]*base.supply[id]*shelter
-     bk2Fail(Number.isFinite(amount)&&amount>=0,'independent contact workload calculation is invalid');accumulated+=amount
+      bk2Fail(Number.isFinite(amount)&&amount>=0,'independent contact workload calculation is invalid');intervalCost+=amount
+      workloadSlices.push({sliceRef:{raceSecond:slice.raceSecond,groupId:slice.groupId,riderId:id,sliceIndex:workloadSlices.length,
+       fromSecond:slice.weather!.fromSecond,toSecond:slice.weather!.toSecond},grossCost:gross,
+       efficiencyMultiplier:canonical.efficiencyMultiplier,uncappedCost:amount})
      mergedExposure[id]=slice.materialSurface==='asphalt'?0:(mergedExposure[id]??0)+slice.seconds
      if(context)mergedCross[id]=crosswindExposureStep(context,slice,id,mergedCross[id]??0)
     }
-    costs[id]=accumulated;ranges[id].push([path.start,at])
+     costs[id]=(costs[id]??0)+intervalCost;ranges[id].push([path.start,at])
+     const energy=Math.max(0,openingEnergy-intervalCost)
+     energyState[id]=energy
+     workloadRows.push({riderId:id,openingEnergy,energy,energyCost:openingEnergy-energy,uncappedCost:intervalCost,
+      supplyMultiplier:base.supply[id],workloadSlices})
    }
+    return workloadRows
   }
-  addPrefixWork(follower,followerPrefix);addPrefixWork(target,targetPrefix)
-  const energy=Object.fromEntries(mergedIds.map(id=>[id,Math.max(0,originals[id]-costs[id])]))
+   const followerWorkRows=addPrefixWork(follower,followerPrefix),targetWorkRows=addPrefixWork(target,targetPrefix)
+   const crosswindAfter=(path:AuditPath,slices:readonly BK2Slice[])=>{
+    const after={...(path.group.crosswindExposure??{})}
+    if(context)for(const slice of slices)for(const id of path.group.riderIds)
+     after[id]=crosswindExposureStep(context,slice,id,after[id]??0)
+    return after
+   }
+   const receiptRow=(path:AuditPath,slices:readonly BK2Slice[],riders:readonly any[],crossAfter:Readonly<Record<string,number>>)=>({
+    groupId:path.group.groupId,riderIds:path.group.riderIds,pursuitTargetGroupId:path.group.targetGroupId,
+    fromSecond:tickSecond+path.start,toSecond:event.atSecond,fromKm:slices[0]?.fromKm??path.group.position,
+    toKm:slices.at(-1)?.toKm??path.group.position,slices,riders,finished:false,
+    pursuitEligibility:path.group.pursuitEligibility??null,crosswindCooldownUntilSecond:0,crosswindExposureAfterByRider:{...crossAfter}})
+   expectedReceiptRows.push(receiptRow(follower,followerPrefix,followerWorkRows,crosswindAfter(follower,followerPrefix)),
+    receiptRow(target,targetPrefix,targetWorkRows,crosswindAfter(target,targetPrefix)))
+   const energy=Object.fromEntries(mergedIds.map(id=>[id,energyState[id]]))
   const merge:BK2Group={groupId:mergedId,riderIds:mergedIds,position,energy,exposure:mergedExposure,crosswindExposure:mergedCross,
    targetGroupId:inherited,finished:false}
   const projected=[...rest, {group:merge,movement:{slices:[],elapsedSeconds:0,finished:false,nextDistanceKm:position},start:at} as AuditPath]
@@ -1423,18 +1522,39 @@ export function auditBK6SequentialContactComponentForAcceptance(e:CombinedFullSc
  for(const path of active){
   memberships.push({groupId:path.group.groupId,riderIds:path.group.riderIds.slice().sort(),finishPositionKm:path.movement.nextDistanceKm,
    remainingSlices:path.movement.slices})
-  const end=path.start+path.movement.elapsedSeconds
-  for(const id of path.group.riderIds){const slices=clipPath(path,path.start,end);let accumulated=costs[id]??0
-   for(const slice of slices){
-    const rider=bk2Rider(base,caps,id),canonical=calculateRiderEnergyCost({currentEnergy:Math.max(0,originals[id]-accumulated),
+   const end=path.start+path.movement.elapsedSeconds,suffixSlices=clipPath(path,path.start,end),suffixRows:any[]=[]
+   for(const id of path.group.riderIds){
+    const openingEnergy=path.group.energy[id],workloadSlices:any[]=[];let intervalCost=0
+    for(const slice of suffixSlices){
+     const rider=bk2Rider(base,caps,id),canonical=calculateRiderEnergyCost({currentEnergy:Math.max(0,openingEnergy-intervalCost),
      baseSpeedKmh:slice.terrainReferenceSpeedKmh,gradientPercent:slice.roadConstraint.gradientPercent,
      stamina:rider.attributes.stamina,resistance:rider.attributes.resistance,recovery:rider.attributes.recovery,
      speedKmh:slice.speedKmh,tickSeconds:1})
     const gross=canonical.grossEnergyCost*slice.seconds,shelter=slice.echelonShelterMultiplierByRider?.[id]??1
-    accumulated+=gross*canonical.efficiencyMultiplier*slice.energyMultiplier*slice.surfaceEnergyMultiplierByRider[id]*base.supply[id]*shelter
+     const amount=gross*canonical.efficiencyMultiplier*slice.energyMultiplier*slice.surfaceEnergyMultiplierByRider[id]*base.supply[id]*shelter
+     intervalCost+=amount
+     workloadSlices.push({sliceRef:{raceSecond:slice.raceSecond,groupId:slice.groupId,riderId:id,sliceIndex:workloadSlices.length,
+      fromSecond:slice.weather!.fromSecond,toSecond:slice.weather!.toSecond},grossCost:gross,
+      efficiencyMultiplier:canonical.efficiencyMultiplier,uncappedCost:amount})
    }
-   costs[id]=accumulated;ranges[id].push([path.start,end])
+    costs[id]=(costs[id]??0)+intervalCost;ranges[id].push([path.start,end])
+    const energy=Math.max(0,openingEnergy-intervalCost)
+    energyState[id]=energy
+    suffixRows.push({riderId:id,openingEnergy,energy,energyCost:openingEnergy-energy,uncappedCost:intervalCost,
+     supplyMultiplier:base.supply[id],workloadSlices})
   }
+   const life=expectedLifecycle.get(path.group.groupId)
+   bk2Fail(!!life&&life.consumedAtSecond===null,'independent receipt final topology contains an already-consumed group')
+   life!.final=true;life!.finished=!!path.movement.finished;life!.endedAtSecond=tickSecond+end
+   if(contactMergedIds.has(path.group.groupId)&&path.movement.elapsedSeconds>1e-9){
+    const crossAfter={...(path.group.crosswindExposure??{})}
+    if(context)for(const slice of suffixSlices)for(const id of path.group.riderIds)
+     crossAfter[id]=crosswindExposureStep(context,slice,id,crossAfter[id]??0)
+    expectedReceiptRows.push({groupId:path.group.groupId,riderIds:path.group.riderIds,pursuitTargetGroupId:path.group.targetGroupId,
+     fromSecond:tickSecond+path.start,toSecond:tickSecond+end,fromKm:path.group.position,toKm:path.movement.nextDistanceKm,
+     slices:suffixSlices,riders:suffixRows,finished:path.movement.finished,pursuitEligibility:null,crosswindCooldownUntilSecond:0,
+     crosswindExposureAfterByRider:crossAfter})
+   }
  }
  const durations:Record<string,number>={},expectedDurations:Record<string,number>={}
  for(const id of ids){const ordered=ranges[id].slice().sort((a,b)=>a[0]-b[0]);
@@ -1446,13 +1566,28 @@ export function auditBK6SequentialContactComponentForAcceptance(e:CombinedFullSc
   bk2Fail(!!finalPath,'independent sequential audit lost a rider from the final active/finished topology')
   expectedDurations[id]=Math.min(tickSeconds,finalPath!.start+finalPath!.movement.elapsedSeconds)
  }
- const expectedEnergy=Object.fromEntries(ids.map(id=>[id,Math.max(0,originals[id]-(costs[id]??0))]))
+  const expectedEnergy=Object.fromEntries(ids.map(id=>[id,Math.max(0,originals[id]-(costs[id]??0))]))
+  const lastWorkByRider=new Map<string,any>()
+  for(const row of expectedReceiptRows)for(const work of row.riders)lastWorkByRider.set(work.riderId,work)
+  const receiptCosts=new Map<string,number>()
+  for(const row of expectedReceiptRows)for(const work of row.riders)
+   receiptCosts.set(work.riderId,(receiptCosts.get(work.riderId)??0)+work.uncappedCost)
+  for(const [id,row] of lastWorkByRider){row.tickOpeningEnergy=originals[id];row.tickUncappedCost=receiptCosts.get(id);row.tickTerminalEnergy=row.energy}
+  const expectedLifecycleRows=[...expectedLifecycle.values()].sort((a,b)=>a.createdAtSecond-b.createdAtSecond||a.groupId.localeCompare(b.groupId))
+  const finalIds=[...active].map(path=>path.group.groupId).sort()
+  const receiptRowMismatch=(observed.chronologicalGroups??[]).findIndex((row:any,index:number)=>!eq(row,expectedReceiptRows[index]))
+  bk2Fail(eq(observed.chronologicalGroups,expectedReceiptRows),
+   `independent chronological receipt rows have provisional suffixes, missing movement, stale creation times or forged workload (actual=${observed.chronologicalGroups?.length}; expected=${expectedReceiptRows.length}; firstMismatch=${receiptRowMismatch})`)
+  bk2Fail(eq(observed.groupLifecycle,expectedLifecycleRows)&&eq(observed.memberships.map(group=>group.groupId).sort(),finalIds)&&
+   expectedLifecycleRows.every(group=>group.final==finalIds.includes(group.groupId)&&
+    (group.consumedAtSecond===null?group.final:!group.final)),
+   'independent chronological receipt lifecycle does not match final active group topology')
  const durationMatches=eq(Object.keys(observed.movementSecondsByRider??{}).sort(),ids)&&
   ids.every(id=>close(observed.movementSecondsByRider[id],durations[id])&&close(durations[id],expectedDurations[id]))
  bk2Fail(observed&&eq(observed.contacts,expectedContacts),'independent sequential contact chronology, order, membership, position, alias or eligibility mismatch')
  bk2Fail(eq(observed.memberships,memberships),'independent sequential merged membership or recomputed trajectory mismatch')
  bk2Fail(eq(observed.uncappedEnergyCostByRider,costs)&&eq(observed.energyByRider,expectedEnergy)&&durationMatches,
-  'independent sequential workload, once-only reserve or movement-duration mismatch')
+    `independent sequential workload, once-only reserve or movement-duration mismatch (costs=${eq(observed.uncappedEnergyCostByRider,costs)}; energy=${eq(observed.energyByRider,expectedEnergy)}; duration=${durationMatches})`)
  return true
 }
 /** @internal Controlled-opening-state acceptance component. Uses the production movement, workload and piecewise contact primitives; it does not mint a race receipt or bypass a receipt audit. */
