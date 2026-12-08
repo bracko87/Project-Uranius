@@ -1397,6 +1397,7 @@ export function auditBK6SequentialContactComponentForAcceptance(e:CombinedFullSc
   bk2Fail(eq([...bk2Chronology.active].map(([groupId,state])=>({groupId,riderIds:state.riderIds.slice().sort(),position:state.position})).sort((a,b)=>a.groupId.localeCompare(b.groupId)),
    observed.memberships.map(group=>({groupId:group.groupId,riderIds:group.riderIds.slice().sort(),position:group.finishPositionKm})).sort((a,b)=>a.groupId.localeCompare(b.groupId))),
    'independent BK2 chronological topology does not match the controlled final membership and position')
+  auditBK2ReceiptContactIntersections(observed.chronologicalGroups,observed.contacts,tickSecond,tickSecond+tickSeconds,e.stage.distanceKm)
   auditBK3ChronologicalExposureRows(groupById as unknown as ReadonlyMap<string,BK3ChronologyState>,observed.chronologicalGroups,
    observed.contacts,weather,context,tickSecond,tickSecond+tickSeconds,base.stage.distanceKm,BK6_TOPOLOGY.maximumGroups)
  const combined=combineTimelines(base,weather,context?.echelonPolicy.rotationDurationSeconds,2048),boundaries=allSpatialBoundaries(base,context?.roadWidths)
@@ -1827,6 +1828,59 @@ function auditBK2ChronologicalContactRows(opening:ReadonlyMap<string,BK2AuditGro
  }
  return {active,created,consumedAt,finished}
 }
+ /** Independent absolute-time contact geometry shared by full receipts and receipt-shaped acceptance components. */
+ function auditBK2ReceiptContactIntersections(rows:readonly any[],contacts:readonly any[],tickStart:number,tickEnd:number,
+  stageDistance:number,nextTickRows?:readonly any[]){
+  const byId=new Map<string,any>(),aliases=new Map<string,string>()
+  for(const row of rows){bk2Fail(!byId.has(row.groupId),'outer BK2 contact audit found duplicate movement identity');byId.set(row.groupId,row)}
+  const resolve=(value:string|null)=>{let id=value;const seen=new Set<string>();while(id&&aliases.has(id)){
+   bk2Fail(!seen.has(id),'outer BK2 contact audit found an alias cycle');seen.add(id);id=aliases.get(id)??null}return id}
+  const positionAt=(row:any,second:number)=>{
+   if(second<=row.fromSecond)return row.fromKm
+   if(second>=row.toSecond)return row.toKm
+   for(const slice of row.slices){const start=slice.weather.fromSecond,end=slice.weather.toSecond
+    if(second<=end+1e-10)return slice.fromKm+slice.speedKmh*Math.max(0,Math.min(slice.seconds,second-start))/3600}
+   return row.toKm
+  }
+  let prior=tickStart-1e-8
+  for(const event of contacts){
+   bk2Fail(Number.isFinite(event.atSecond)&&event.atSecond>=prior&&event.atSecond<=tickEnd+1e-8,
+    'outer BK2 contact timestamp is outside chronological tick bounds');prior=event.atSecond
+   const follower=byId.get(event.followerGroupId),target=byId.get(event.targetGroupId),merged=byId.get(event.mergedGroupId),
+    overlapStart=follower&&target?Math.max(follower.fromSecond,target.fromSecond):NaN,
+    overlapEnd=follower&&target?Math.min(follower.toSecond,target.toSecond):NaN,
+    boundaryContact=close(event.atSecond,tickEnd),nextMerged=nextTickRows?.find(row=>row.groupId===event.mergedGroupId)
+   const pathsEndAtContact=follower&&target&&resolve(follower.pursuitTargetGroupId)===target.groupId&&
+    close(follower.toSecond,event.atSecond)&&close(target.toSecond,event.atSecond)&&close(follower.toKm,event.atKm)&&
+    close(target.toKm,event.atKm)&&eq(event.riderIds,[...follower.riderIds,...target.riderIds].sort())&&
+    event.atSecond>=overlapStart-1e-8&&event.atSecond<=overlapEnd+1e-8&&event.atKm<stageDistance-1e-9
+   const mergedInTick=merged&&close(merged.fromSecond,event.atSecond)&&close(merged.fromKm,event.atKm)&&
+    eq(merged.riderIds,event.riderIds)&&merged.slices[0]?.seconds>0
+   const mergedAtNextTick=boundaryContact&&!merged&&(!nextTickRows||nextMerged)&&(!nextMerged||
+    close(nextMerged.fromSecond,event.atSecond)&&close(nextMerged.fromKm,event.atKm)&&eq(nextMerged.riderIds,event.riderIds))
+   const expectedId=`merge:${event.atSecond}:${[event.followerGroupId,event.targetGroupId].sort().join(':')}`
+   bk2Fail(event.mergedGroupId===expectedId&&pathsEndAtContact&&(mergedInTick||mergedAtNextTick),
+    'outer BK2 contact source rows or merged continuation do not match exact absolute-time boundaries')
+   bk2Fail(overlapEnd>overlapStart,'outer BK2 contact trajectories have no positive absolute-time overlap')
+   const times=new Set<number>([overlapStart,overlapEnd])
+   for(const row of [follower,target])for(const slice of row.slices)
+    for(const boundary of [slice.weather.fromSecond,slice.weather.toSecond])
+     if(boundary>overlapStart+1e-9&&boundary<overlapEnd-1e-9)times.add(boundary)
+   const ordered=[...times].sort((a,b)=>a-b);let solved:number|null=null
+   for(let index=1;index<ordered.length;index++){
+    const lo=ordered[index-1],hi=ordered[index],gap0=positionAt(follower,lo)-positionAt(target,lo),gap1=positionAt(follower,hi)-positionAt(target,hi)
+    if(gap0<0&&gap1>=-1e-10){const denominator=gap0-gap1,fraction=gap0/denominator,candidate=lo+(hi-lo)*fraction
+     if(denominator<0&&fraction>=0&&fraction<=1&&candidate>=lo&&candidate<=hi)solved=candidate
+     break
+    }
+   }
+   bk2Fail(solved!==null&&close(solved,event.atSecond)&&close(positionAt(follower,solved),event.atKm)&&
+    close(positionAt(target,solved),event.atKm)&&follower.finished===false&&target.finished===false,
+    'outer BK2 independent absolute-time intersection or fractional-finish guard failed')
+   aliases.set(event.followerGroupId,event.mergedGroupId);aliases.set(event.targetGroupId,event.mergedGroupId)
+  }
+  return true
+ }
 function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:CombinedGroupPursuitReceipt,context?:BK3Context,extension?:BK4Runtime,
  topology:BK2Topology=BK2_LEGACY_TOPOLOGY,outerDigestBound=false,compactWorkloadRefs=false):true{
  const {initial,weather,caps,base}=validateBK2(e,topology);bk2Fail(receipt&&receipt.official===false&&receipt.hostedWriteAllowed===false&&receipt.sportingAllowed===false&&receipt.accountingAllowed===false,'authority flags are invalid')
@@ -2010,36 +2064,9 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
   }
   const openingRiderIds=openingRows.flatMap((row:any)=>row.riderIds) as string[]
   for(const id of new Set(openingRiderIds))bk2Fail(intervals.has(id),'active rider has no chronological movement row')
-  for(const event of tick.contacts){
-   const follower=tick.groups.find((g:any)=>g.groupId===event.followerGroupId),target=tick.groups.find((g:any)=>g.groupId===event.targetGroupId)
-   const merged=tick.groups.find((g:any)=>g.groupId===event.mergedGroupId)
-   const boundaryContact=close(event.atSecond,tick.raceSecond+tick.elapsedSeconds)
-   const nextMerged=receipt.ticks.find((candidate:any)=>close(candidate.raceSecond,event.atSecond))?.groups.find((g:any)=>g.groupId===event.mergedGroupId)
-   const pathEndsAtContact=follower&&target&&follower.pursuitTargetGroupId===target.groupId&&
-    close(follower.toSecond,event.atSecond)&&close(target.toSecond,event.atSecond)&&close(follower.toKm,event.atKm)&&
-    close(target.toKm,event.atKm)&&event.atKm<e.stage.distanceKm&&
-    eq(event.riderIds,[...follower.riderIds,...target.riderIds].sort())
-   const mergedAtContact=merged&&close(merged.fromSecond,event.atSecond)&&close(merged.fromKm,event.atKm)&&
-    eq(merged.riderIds,[...follower.riderIds,...target.riderIds].sort())&&merged.slices[0]?.seconds>0
-   const mergedAtNextTick=boundaryContact&&!merged&&nextMerged&&close(nextMerged.fromSecond,event.atSecond)&&close(nextMerged.fromKm,event.atKm)&&
-    eq(nextMerged.riderIds,[...follower.riderIds,...target.riderIds].sort())
-   const expectedMergedId=`merge:${event.atSecond}:${[event.followerGroupId,event.targetGroupId].sort().join(':')}`
-   bk2Fail(event.mergedGroupId===expectedMergedId&&pathEndsAtContact&&(mergedAtContact||mergedAtNextTick),
-    'contact must reconcile exact moving paths and continue at the in-tick remainder or next tick opening')
-   const pathPosition=(row:any,offset:number)=>{let left=offset;for(const s of row.slices){if(left<=s.seconds+1e-10)return s.fromKm+s.speedKmh*Math.max(0,left)/3600;left-=s.seconds}return row.toKm}
-   const horizon=event.atSecond-tick.raceSecond,offsets=new Set<number>([0,horizon])
-   for(const row of [follower,target]){let t=0;for(const s of row.slices){t+=s.seconds;offsets.add(t)}}
-   const ordered=[...offsets].filter(x=>x>=0&&x<=horizon+1e-8).sort((a,b)=>a-b);let independentlySolved:number|null=null
-   for(let i=1;i<ordered.length;i++){
-    const lo=ordered[i-1],hi=ordered[i],gap0=pathPosition(follower,lo)-pathPosition(target,lo),gap1=pathPosition(follower,hi)-pathPosition(target,hi)
-    if(gap0<0&&gap1>=0){const denominator=gap0-gap1,fraction=gap0/denominator,solution=lo+(hi-lo)*fraction
-     if(denominator<0&&fraction>=0&&fraction<=1&&solution>=lo&&solution<=hi)independentlySolved=solution
-     break}
-   }
-   bk2Fail(independentlySolved!==null&&close(tick.raceSecond+independentlySolved,event.atSecond)&&
-    close(pathPosition(follower,independentlySolved),event.atKm)&&close(pathPosition(target,independentlySolved),event.atKm)&&
-    follower.finished===false&&target.finished===false,'independent piecewise contact solve or finish-boundary guard failed')
-  }
+   const nextTickRows=receipt.ticks.find((candidate:any)=>close(candidate.raceSecond,tick.raceSecond+tick.elapsedSeconds))?.groups
+   auditBK2ReceiptContactIntersections(tick.groups,tick.contacts,tick.raceSecond,tick.raceSecond+tick.elapsedSeconds,
+    e.stage.distanceKm,nextTickRows)
   bk2Fail(close(Math.max(...tick.groups.map((g:any)=>g.toSecond))-tick.raceSecond,tick.elapsedSeconds),'world tick elapsed summary is invalid')
   for(const event of tick.separations){
    const parent=tick.groups.find((g:any)=>g.groupId===event.sourceGroupId),dropped=event.droppedGroupId
@@ -2311,7 +2338,8 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
    history=new Map([...opening].map(([id,state])=>[id,{...state,riderIds:[...state.riderIds],targetGroupId:state.targetGroupId}])),
    aliases=new Map<string,string>(),createdAt=new Map([...opening.keys()].map(id=>[id,tickStart])),
    endById=new Map<string,{crosswindExposure:Record<string,number>;cobbleExposure:Record<string,number>}>(),
-   expectedEligibility=new Map<any,BK2PursuitEligibility>(),expectedMergedTarget=new Map<any,string|null>(),consumed=new Set<string>()
+   expectedEligibility=new Map<any,BK2PursuitEligibility>(),expectedMergedTarget=new Map<any,string|null>(),
+   expectedMergedEligibility=new Map<any,BK2PursuitEligibility|null>(),consumed=new Set<string>()
   for(const row of rows){bk2Fail(!rowById.has(row.groupId),'BK3 chronology audit found duplicate group-segment identity');rowById.set(row.groupId,row)}
   const advance=(row:any,start:BK3ChronologyState)=>{
    const cross={...start.crosswindExposure},cobble={...start.cobbleExposure};let second=row.fromSecond
@@ -2411,6 +2439,7 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
        thresholdKmh:context.crosswindPolicy.pursuitWindKmh,eligible:mergedReason==='weakening_wind',reason:mergedReason}
      }
     }
+    expectedMergedEligibility.set(contact,mergedEligibility)
     bk2Fail(close(mergedRow.fromSecond,contact.atSecond)&&close(mergedRow.fromKm,contact.atKm)&&
      eq(mergedRow.pursuitEligibility,mergedEligibility)&&mergedRow.crosswindCooldownUntilSecond===0&&
      mergedRow.pursuitTargetGroupId===inherited&&eq(mergedRow.riderIds,contact.riderIds)&&mergedRow.splitAfter==null,
@@ -2429,7 +2458,7 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
    }
   }
   bk2Fail(active.size<=maximumGroups,'BK3 chronology active topology exceeds the supported bound')
-  return {endById,expectedEligibility,expectedMergedTarget,active,aliases,createdAt}
+  return {endById,expectedEligibility,expectedMergedTarget,expectedMergedEligibility,active,aliases,createdAt}
  }
  function auditCombinedCrosswindChronology(e:CombinedCrosswindEchelonEvidence,r:CombinedCrosswindEchelonReceipt,context:BK3Context,extension?:BK4Runtime,topology:BK2Topology=BK2_LEGACY_TOPOLOGY){
  const {initial,weather,caps,base}=validateBK2(bk3AsBK2(e),topology),ids=initial.groups[Object.keys(initial.groups)[0]].riderIds.slice().sort()
@@ -2537,9 +2566,13 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
    const follower=rowById.get(contact.followerGroupId),target=rowById.get(contact.targetGroupId)
    const joinedCross={...endById.get(contact.followerGroupId)!.crosswindExposure,...endById.get(contact.targetGroupId)!.crosswindExposure}
    const joinedCobble={...endById.get(contact.followerGroupId)!.cobbleExposure,...endById.get(contact.targetGroupId)!.cobbleExposure}
+    const inheritedTarget=bk3Chronology?.expectedMergedTarget.get(contact)??null,
+     creationEligibility=bk3Chronology?.expectedMergedEligibility.get(contact)??null
    const mergedStart:State={riderIds:row.riderIds,position:contact.atKm,energy:Object.fromEntries([...follower.riders,...target.riders].map((w:any)=>[w.riderId,w.energy])),
-    targetGroupId:null,crosswindExposure:joinedCross,cobbleExposure:joinedCobble}
-   bk2Fail(row.pursuitEligibility===null&&row.crosswindCooldownUntilSecond===0,'newly merged row must not inherit stale pursuit or split cooldown')
+     targetGroupId:inheritedTarget,crosswindExposure:joinedCross,cobbleExposure:joinedCobble}
+    bk2Fail(same(row.pursuitEligibility,creationEligibility)&&row.crosswindCooldownUntilSecond===0&&
+     row.pursuitTargetGroupId===inheritedTarget&&row.splitAfter==null,
+     'newly merged row has invalid creation-time pursuit eligibility, target, cooldown or split state')
    endById.set(row.groupId,advance(row,mergedStart))
   }
   const splitCountBefore=new Map<string,number>()
@@ -2636,6 +2669,7 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
      affectedGroupId:contact.followerGroupId,parentGroupId:contact.targetGroupId,mergedGroupId:contact.mergedGroupId,riderIds:contact.riderIds})
     extension!.phase='complete';extension!.affectedGroupId=contact.mergedGroupId
    }
+    next.delete(contact.followerGroupId);next.delete(contact.targetGroupId)
     chronologicalContactState.delete(contact.followerGroupId);chronologicalContactState.delete(contact.targetGroupId)
     if(mergedRow?.finished)continue
    const exposure=mergedRow?endById.get(contact.mergedGroupId)!:{crosswindExposure:{...endById.get(contact.followerGroupId)!.crosswindExposure,...endById.get(contact.targetGroupId)!.crosswindExposure},

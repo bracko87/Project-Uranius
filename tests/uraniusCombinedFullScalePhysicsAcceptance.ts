@@ -255,6 +255,9 @@ assert.ok(Math.abs(sequential.contacts[0].atSecond-3.5087719298)<1e-8&&Math.abs(
 assert.ok(Math.abs(sequential.contacts[1].atSecond-3.5789473684)<1e-8&&Math.abs(sequential.contacts[1].atKm-1.0255502924)<1e-8,
  `unexpected second contact ${sequential.contacts[1].atSecond}/${sequential.contacts[1].atKm}`)
 assert.ok(sequential.contacts[1].atKm>sequential.contacts[0].atKm,'second contact must use recomputed post-contact movement')
+const sequentialIntermediateRow=sequential.chronologicalGroups.find((row:any)=>row.groupId===sequential.contacts[0].mergedGroupId)
+assert.deepEqual(sequentialIntermediateRow.pursuitEligibility,sequential.contacts[1].pursuitEligibility,
+ 'the intermediate merged row must retain independently reconstructed creation-time eligibility for its later pursuit')
 assert.deepEqual(sequential.memberships.map(group=>group.riderIds.length),[8])
 assert.deepEqual(sequential.memberships[0].riderIds,[...sequentialRiders.map(r=>r.riderId)].sort())
 assert.ok(sequential.memberships[0].remainingSlices.length>0&&
@@ -311,6 +314,13 @@ const timeBoundaryEvidence:CombinedFullScaleEvidence={...sequentialEvidence,weat
 const timeBoundaryChain=runBK6SequentialContactComponentForAcceptance(timeBoundaryEvidence,sequentialGroups,120,30)
 assert.equal(auditBK6SequentialContactComponentForAcceptance(timeBoundaryEvidence,sequentialGroups,timeBoundaryChain,120,30),true,
  'nonzero race-time contact chronology and weather must be audited using absolute timestamps')
+const timeBoundaryIntermediateRow=timeBoundaryChain.chronologicalGroups.find((row:any)=>row.groupId===timeBoundaryChain.contacts[0].mergedGroupId)
+assert.deepEqual(timeBoundaryIntermediateRow.pursuitEligibility,timeBoundaryChain.contacts[1].pursuitEligibility,
+ 'the absolute-time merged-row eligibility must match the independent creation-time weather evaluation')
+const forgedMergedCreationEligibility=structuredClone(timeBoundaryChain) as any
+forgedMergedCreationEligibility.chronologicalGroups.find((row:any)=>row.groupId===timeBoundaryChain.contacts[0].mergedGroupId).pursuitEligibility=null
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(timeBoundaryEvidence,sequentialGroups,forgedMergedCreationEligibility,120,30),
+ /eligibility|chronology/i,'the independent audit must reject null eligibility on an intermediate group that later pursues')
 const sequentialCobbleEvidence:CombinedFullScaleEvidence={...sequentialEvidence,materialSegments:[
  {fromKm:0,toKm:1.02,surface:'asphalt'},{fromKm:1.02,toKm:6,surface:'severe_cobble'}]}
 const sequentialCobble=runBK6SequentialContactComponentForAcceptance(sequentialCobbleEvidence,sequentialGroups,0,30)

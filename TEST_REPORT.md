@@ -1274,9 +1274,21 @@ Controlled sequential, alias and nonzero-time weather fixtures pass this BK3 aud
 
 ```cmd
 cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
-call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2d2c.mjs
-node .bk6-test-build\bk6-step2d2c.mjs --offline-only
-call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-step2d2c.mjs
-node .bk6-test-build\legacy-step2d2c.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2d3.mjs
+node .bk6-test-build\bk6-step2d3.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-step2d3.mjs
+node .bk6-test-build\bk3-step2d3.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-step2d3.mjs
+node .bk6-test-build\legacy-step2d3.mjs
 git diff --check
 ```
+
+## BK6-B Step 2D.3 — outer BK2/BK3 chronological integration (2026-12-08)
+
+The outer BK2 receipt audit now checks contacts across the actual overlap of each source row's absolute `[fromSecond,toSecond]` interval. Its independent piecewise intersection solver uses absolute slice weather boundaries, resolves pursuit aliases created by earlier contacts, validates exact memberships and merge identities, and checks the in-tick merged suffix or tick-boundary next-tick continuation. It no longer derives a merged follower's horizon from the original tick opening. The final-tick boundary case accepts a boundary merge without requiring a nonexistent next tick.
+
+The BK3 merged-row audit now checks a later-participating intermediate merge's independently reconstructed eligibility at its creation time; historical one-contact merges continue to require null eligibility. A targeted tamper test rejects clearing an intermediate row's creation eligibility. BK3 state reconstruction removes both contact inputs before adding the new merge, preventing a consumed intermediate identity from surviving into the reconstructed next-tick topology. The existing runner policy only evaluates splits on tick-opening groups; merged rows are required to have no same-tick split witness, and are eligible for a new split decision on the following tick. This preserves current policy without adding split mechanics.
+
+**Verification:** focused BK6 offline acceptance exited 0, including sequential and alias components, nonzero-time weather changes, creation-time merged eligibility and consumed topology controls. BK3 offline acceptance exited 0 (**4/4** groups), including the natural single-contact rejoin fixture. Committed legacy hash harness exited 0 (**3/3**): BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. Pre-commit and committed-tree whitespace checks passed. No full-distance test was run.
+
+**Full-race chain gate remains closed:** the actual BK6 runner still passes `allowSequential:false`, so it refuses a connected same-tick contact chain before receipt construction. The BK3 natural-race acceptance exercised one physical contact, not a chain. A complete chained BK6 BK3 race receipt with independent audit and mandatory deterministic replay was therefore not demonstrated, and sequential contacts remain disabled. BK4 incident-related chains remain fail-closed. Owner acceptance remains 330/330 and formal checklist remains 49/60.
