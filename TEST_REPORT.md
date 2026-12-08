@@ -1243,3 +1243,19 @@ call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptanc
 node .bk6-test-build\legacy-hashes.mjs
 git diff --check
 ```
+## BK6-B Step 2D.2B - BK2 independent chronological race audit (2026-12-08)
+
+Implemented the receipt-only `auditBK2ChronologicalContactRows` transition auditor. It reconstructs active identities from frozen tick-opening groups and chronological rows, independently solves each physical intersection, follows target aliases, records creation/consumption, rejects a reused consumed identity, and checks local and cumulative energy. It is called by the full `auditCombinedGroupPursuitCore` and by the controlled BK6 sequential component auditor. The component and alias fixtures therefore exercise the same independent BK2 audit with their actual chronological receipt rows, without calling the production scheduler from the audit.
+
+The full runner still uses `allowSequential:false`. BK3 crosswind/exposure chronology integration remains the required next gate before full-race sequential contacts can be enabled; BK4 chained incidents remain excluded. Focused offline BK6 acceptance passed, including sequential and alias receipts, omission/order/stale-identity/membership/workload/reserve attacks, full short-race audit controls and disjoint/nonzero-time weather tests. The committed legacy harness passed 3/3 with exact hashes: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. Whitespace check passed. No full-distance, broad regression, deployment or hosted test was run.
+
+Windows CMD reproduction from the isolated worktree:
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2d2b.mjs
+node .bk6-test-build\bk6-step2d2b.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes.mjs
+node .bk6-test-build\legacy-hashes.mjs
+git diff --check
+```

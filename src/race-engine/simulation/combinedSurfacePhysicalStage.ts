@@ -1392,6 +1392,11 @@ export function auditBK6SequentialContactComponentForAcceptance(e:CombinedFullSc
   const seen=new Set<string>();let cursor:BK2Group|undefined=group
   while(cursor?.targetGroupId){bk2Fail(!seen.has(cursor.groupId),'independent sequential audit found a pursuit cycle');seen.add(cursor.groupId);cursor=groupById.get(cursor.targetGroupId)}
  }
+  const bk2Chronology=auditBK2ChronologicalContactRows(groupById as unknown as ReadonlyMap<string,BK2AuditGroup>,observed.chronologicalGroups,observed.contacts,
+   tickSecond,tickSecond+tickSeconds)
+  bk2Fail(eq([...bk2Chronology.active].map(([groupId,state])=>({groupId,riderIds:state.riderIds.slice().sort(),position:state.position})).sort((a,b)=>a.groupId.localeCompare(b.groupId)),
+   observed.memberships.map(group=>({groupId:group.groupId,riderIds:group.riderIds.slice().sort(),position:group.finishPositionKm})).sort((a,b)=>a.groupId.localeCompare(b.groupId))),
+   'independent BK2 chronological topology does not match the controlled final membership and position')
  const combined=combineTimelines(base,weather,context?.echelonPolicy.rotationDurationSeconds,2048),boundaries=allSpatialBoundaries(base,context?.roadWidths)
  type AuditPath={group:BK2Group;movement:any;start:number}
  let active:AuditPath[]=[...groupById.values()].map(group=>({group,movement:bk2Movement(base,caps,group,weather,combined,tickSecond,tickSeconds,boundaries,context,undefined,true).movement,start:0}))
@@ -1727,6 +1732,99 @@ export function auditBK6DisjointContactComponentForAcceptance(e:CombinedFullScal
   'independent component once-only energy audit failed')
  return true
 }
+type BK2AuditGroup={riderIds:string[];position:number;energy:Record<string,number>;targetGroupId:string|null;finished:boolean}
+/** Receipt-only chronological topology audit. It is intentionally independent
+ * of the scheduler and shared by the full receipt audit and controlled tests. */
+function auditBK2ChronologicalContactRows(opening:ReadonlyMap<string,BK2AuditGroup>,rows:readonly any[],contacts:readonly any[],
+ tickSecond:number,tickEnd:number,allowIncidentTargetOverride=false){
+ const byId=new Map<string,any>(),active=new Map([...opening].map(([id,state])=>[id,{...state,riderIds:state.riderIds.slice(),energy:{...state.energy}}])),
+  aliases=new Map<string,string>(),consumed=new Set<string>(),created=new Map<string,number>(),consumedAt=new Map<string,number>(),
+  finished=new Set<string>(),openingEnergy:Record<string,number>={},costs:Record<string,number>={}
+ for(const [id,state] of opening){void id;for(const riderId of state.riderIds)openingEnergy[riderId]=state.energy[riderId]}
+ for(const row of rows){bk2Fail(!byId.has(row.groupId),'BK2 contact chronology audit found duplicate receipt rows movement identity');byId.set(row.groupId,row)
+  for(const work of row.riders??[])costs[work.riderId]=(costs[work.riderId]??0)+work.uncappedCost}
+ const resolve=(value:string|null)=>{let id=value;const seen=new Set<string>();while(id&&aliases.has(id)){
+  bk2Fail(!seen.has(id),'BK2 contact chronology audit found a pursuit alias cycle');seen.add(id);id=aliases.get(id)??null}return id}
+ const positionAt=(row:any,second:number)=>{if(second<=row.fromSecond)return row.fromKm;let left=Math.min(second,row.toSecond)-row.fromSecond
+  for(const slice of row.slices){if(left<=slice.seconds+1e-10)return slice.fromKm+slice.speedKmh*Math.max(0,left)/3600;left-=slice.seconds}return row.toKm}
+ const ordered=contacts.slice().sort((a:any,b:any)=>a.atSecond-b.atSecond||a.followerGroupId.localeCompare(b.followerGroupId)||a.targetGroupId.localeCompare(b.targetGroupId))
+ bk2Fail(eq(contacts,ordered),'BK2 contact chronology audit found reordered contact events')
+ let prior=tickSecond-1e-8
+ for(const event of contacts){
+  bk2Fail(Number.isFinite(event.atSecond)&&event.atSecond>=prior&&event.atSecond<=tickEnd+1e-8,'BK2 contact chronology audit found invalid contact time')
+  prior=event.atSecond
+  bk2Fail(active.has(event.followerGroupId)&&active.has(event.targetGroupId)&&event.followerGroupId!==event.targetGroupId&&
+   !consumed.has(event.followerGroupId)&&!consumed.has(event.targetGroupId),'BK2 contact chronology audit found a stale or reused source identity')
+  const follower=active.get(event.followerGroupId)!,target=active.get(event.targetGroupId)!,f=byId.get(event.followerGroupId),t=byId.get(event.targetGroupId)
+  bk2Fail(f&&t&&eq(f.riderIds,follower.riderIds)&&eq(t.riderIds,target.riderIds)&&
+   close(f.fromSecond,created.get(event.followerGroupId)??tickSecond)&&close(t.fromSecond,created.get(event.targetGroupId)??tickSecond)&&
+   resolve(follower.targetGroupId)===event.targetGroupId&&close(f.toSecond,event.atSecond)&&close(t.toSecond,event.atSecond)&&
+   close(f.toKm,event.atKm)&&close(t.toKm,event.atKm)&&eq(event.riderIds,[...follower.riderIds,...target.riderIds].sort()),
+   'BK2 contact chronology audit found invalid source creation, target alias, position or membership')
+  const start=Math.max(f.fromSecond,t.fromSecond),bounds=new Set<number>([start,event.atSecond])
+  for(const row of [f,t])for(const slice of row.slices){if(slice.weather.fromSecond>start+1e-9&&slice.weather.fromSecond<event.atSecond-1e-9)bounds.add(slice.weather.fromSecond)
+   if(slice.weather.toSecond>start+1e-9&&slice.weather.toSecond<event.atSecond-1e-9)bounds.add(slice.weather.toSecond)}
+  const times=[...bounds].sort((a,b)=>a-b);let intersects=false
+  for(let i=1;i<times.length;i++){const lo=times[i-1],hi=times[i],g0=positionAt(f,lo)-positionAt(t,lo),g1=positionAt(f,hi)-positionAt(t,hi)
+   if(g0<0&&g1>=-1e-10){const fraction=g0/(g0-g1),at=lo+(hi-lo)*fraction
+    intersects=fraction>=0&&fraction<=1&&close(at,event.atSecond)&&close(positionAt(f,at),event.atKm)&&close(positionAt(t,at),event.atKm);break}}
+  bk2Fail(intersects,'BK2 contact chronology audit could not independently solve the contact intersection')
+  bk2Fail(event.mergedGroupId===`merge:${event.atSecond}:${[event.followerGroupId,event.targetGroupId].sort().join(':')}`,
+   'BK2 contact chronology audit found a forged generated group identity')
+  const merged=byId.get(event.mergedGroupId),prefixEnergy:Record<string,number>={}
+  for(const riderId of event.riderIds){const work=[...f.riders,...t.riders].find((entry:any)=>entry.riderId===riderId),openingEnergy=follower.energy[riderId]??target.energy[riderId]
+   bk2Fail(work&&close(work.openingEnergy,openingEnergy)&&close(work.energy,Math.max(0,openingEnergy-work.uncappedCost)),
+    'BK2 contact chronology audit found an invalid prefix energy transition');prefixEnergy[riderId]=work.energy}
+  const oldTarget=target.targetGroupId&&target.targetGroupId!==event.followerGroupId?target.targetGroupId:
+   follower.targetGroupId&&follower.targetGroupId!==event.targetGroupId?follower.targetGroupId:null
+  const resolved=resolve(oldTarget),remaining=new Map(active);remaining.delete(event.followerGroupId);remaining.delete(event.targetGroupId)
+  const targetRow=resolved?byId.get(resolved):null
+  const expectedTarget=resolved&&remaining.has(resolved)&&targetRow&&positionAt(targetRow,event.atSecond)>event.atKm+1e-9?resolved:null
+  bk2Fail(!merged||allowIncidentTargetOverride||merged.pursuitTargetGroupId===expectedTarget,
+   'BK2 contact chronology audit found an invalid inherited pursuit target')
+  active.delete(event.followerGroupId);active.delete(event.targetGroupId);consumed.add(event.followerGroupId);consumed.add(event.targetGroupId)
+  consumedAt.set(event.followerGroupId,event.atSecond);consumedAt.set(event.targetGroupId,event.atSecond)
+  if(merged){bk2Fail(close(merged.fromSecond,event.atSecond)&&close(merged.fromKm,event.atKm)&&eq(merged.riderIds,event.riderIds),
+    'BK2 contact chronology audit found an invalid merged-group creation boundary')
+   for(const work of merged.riders)bk2Fail(close(work.openingEnergy,prefixEnergy[work.riderId])&&
+    close(work.energy,Math.max(0,work.openingEnergy-work.uncappedCost)),
+    'BK2 contact chronology audit found merged-prefix reserve discontinuity')
+   const consumedLater=contacts.find((later:any)=>later!==event&&(later.followerGroupId===event.mergedGroupId||later.targetGroupId===event.mergedGroupId))
+   if(consumedLater)bk2Fail(close(merged.toSecond,consumedLater.atSecond),'intermediate merged path does not end at its consuming event')
+   else if(!merged.finished)bk2Fail(close(merged.toSecond,tickEnd),'BK2 contact chronology: surviving merged path does not cover the tick suffix')
+   if(merged.finished)finished.add(event.mergedGroupId)
+   else active.set(event.mergedGroupId,{riderIds:event.riderIds.slice().sort(),position:event.atKm,
+    energy:Object.fromEntries(merged.riders.map((work:any)=>[work.riderId,work.openingEnergy])),
+    targetGroupId:merged.pursuitTargetGroupId,finished:false})
+  }else{
+   bk2Fail(close(event.atSecond,tickEnd),'BK2 contact chronology: missing merged movement is allowed only at the exact tick boundary')
+   active.set(event.mergedGroupId,{riderIds:event.riderIds.slice().sort(),position:event.atKm,energy:prefixEnergy,
+    targetGroupId:expectedTarget,finished:false})
+  }
+  created.set(event.mergedGroupId,event.atSecond);aliases.set(event.followerGroupId,event.mergedGroupId);aliases.set(event.targetGroupId,event.mergedGroupId)
+ }
+ for(const [groupId,createdAt] of created){const row=byId.get(groupId),at=consumedAt.get(groupId)
+  if(at!==undefined)bk2Fail(row&&close(row.fromSecond,createdAt)&&close(row.toSecond,at)&&!active.has(groupId),
+   'consumed intermediate group leaked or has an invalid lifecycle interval')
+  else if(row&&!row.finished)bk2Fail(active.has(groupId),'surviving merged group is absent from final topology')
+  else if(!row)bk2Fail(close(createdAt,tickEnd)&&active.has(groupId),'tick-end merged group is not preserved for the next tick')
+ }
+ for(const groupId of created.keys())if(active.has(groupId)){
+  const row=byId.get(groupId),state=active.get(groupId)!
+  if(row){state.position=row.toKm;state.targetGroupId=row.pursuitTargetGroupId
+   state.energy=Object.fromEntries(row.riders.map((work:any)=>[work.riderId,work.tickTerminalEnergy??work.energy]))}
+ }
+ for(const [riderId,opening] of Object.entries(openingEnergy)){
+  const cost=costs[riderId]??0,terminal=Math.max(0,opening-cost),riderRows=rows.filter(row=>row.riderIds.includes(riderId)).sort((a:any,b:any)=>a.toSecond-b.toSecond)
+  const finalWork=riderRows.at(-1)?.riders.find((work:any)=>work.riderId===riderId)
+  bk2Fail(finalWork&&close(finalWork.energy,Math.max(0,finalWork.openingEnergy-finalWork.uncappedCost)),
+   'BK2 contact chronology audit found inconsistent final movement energy')
+  if(finalWork&&('tickOpeningEnergy'in finalWork||'tickUncappedCost'in finalWork||'tickTerminalEnergy'in finalWork))
+   bk2Fail(close(finalWork.tickOpeningEnergy,opening)&&close(finalWork.tickUncappedCost,cost)&&close(finalWork.tickTerminalEnergy,terminal),
+    'BK2 contact chronology audit found duplicated cumulative workload or incorrect terminal reserve')
+ }
+ return {active,created,consumedAt,finished}
+}
 function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:CombinedGroupPursuitReceipt,context?:BK3Context,extension?:BK4Runtime,
  topology:BK2Topology=BK2_LEGACY_TOPOLOGY,outerDigestBound=false,compactWorkloadRefs=false):true{
  const {initial,weather,caps,base}=validateBK2(e,topology);bk2Fail(receipt&&receipt.official===false&&receipt.hostedWriteAllowed===false&&receipt.sportingAllowed===false&&receipt.accountingAllowed===false,'authority flags are invalid')
@@ -1980,30 +2078,63 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
   bk2Fail(eq(tick.separations.slice().sort((a:any,b:any)=>a.raceSecond-b.raceSecond||a.sourceGroupId.localeCompare(b.sourceGroupId)),
    tick.groups.flatMap((row:any)=>row.splitAfter?[row.splitAfter]:[]).sort((a:any,b:any)=>a.raceSecond-b.raceSecond||a.sourceGroupId.localeCompare(b.sourceGroupId))),
    'separation event list does not exactly match the per-group split decisions')
-  const contactSources=new Set<string>(),targetAliases=new Map<string,string>(),nextState=new Map<string,AuditGroup>(),splitBySource=new Map<string,any>()
+   const independentChronology=auditBK2ChronologicalContactRows(activeState,tick.groups,tick.contacts,tick.raceSecond,
+    tick.raceSecond+tick.elapsedSeconds,!!auditExtension)
+   const contactSources=new Set<string>(),targetAliases=new Map<string,string>(),nextState=new Map<string,AuditGroup>(),
+    chronologicalState=new Map(activeState),splitBySource=new Map<string,any>(),mergeLifecycle=new Map<string,{createdAt:number;consumedAt:number|null}>()
+   const rowPositionAt=(row:any,absoluteSecond:number)=>{
+    if(absoluteSecond<=row.fromSecond)return row.fromKm
+    let remaining=Math.min(absoluteSecond,row.toSecond)-row.fromSecond
+    for(const slice of row.slices){if(remaining<=slice.seconds+1e-10)return slice.fromKm+slice.speedKmh*Math.max(0,remaining)/3600;remaining-=slice.seconds}
+    return row.toKm
+   }
+   const tickOpeningEnergy=Object.fromEntries([...activeState].flatMap(([,state])=>Object.entries(state.energy))) as Record<string,number>
+   const tickCostByRider:Record<string,number>={}
+   for(const row of tick.groups)for(const work of row.riders)tickCostByRider[work.riderId]=(tickCostByRider[work.riderId]??0)+work.uncappedCost
   for(const event of tick.separations){bk2Fail(!splitBySource.has(event.sourceGroupId),'multiple splits from one source group in a tick are unsupported');splitBySource.set(event.sourceGroupId,event)}
-  for(const event of tick.contacts){
-   bk2Fail(activeState.has(event.followerGroupId)&&activeState.has(event.targetGroupId)&&event.followerGroupId!==event.targetGroupId&&
-    !contactSources.has(event.followerGroupId)&&!contactSources.has(event.targetGroupId),'contact topology reuses an absent or already consumed group')
-   contactSources.add(event.followerGroupId);contactSources.add(event.targetGroupId)
-   const followerState=activeState.get(event.followerGroupId)!,targetState=activeState.get(event.targetGroupId)!
-   bk2Fail(followerState.targetGroupId===event.targetGroupId,'contact does not follow the authoritative pursuit target')
+   for(const event of tick.contacts){
+    bk2Fail(chronologicalState.has(event.followerGroupId)&&chronologicalState.has(event.targetGroupId)&&event.followerGroupId!==event.targetGroupId&&
+     !contactSources.has(event.followerGroupId)&&!contactSources.has(event.targetGroupId),
+     'contact topology reuses an absent or already consumed chronological group')
+    contactSources.add(event.followerGroupId);contactSources.add(event.targetGroupId)
+    const followerState=chronologicalState.get(event.followerGroupId)!,targetState=chronologicalState.get(event.targetGroupId)!
    const followerRow=rowByGroup.get(event.followerGroupId),targetRow=rowByGroup.get(event.targetGroupId)
    const mergedRow=rowByGroup.get(event.mergedGroupId)
    const mergedRiders=mergedRow?.riders
+    const resolveTarget=(value:string|null)=>{let id=value;const seen=new Set<string>();while(id&&targetAliases.has(id)){
+     bk2Fail(!seen.has(id),'contact target alias graph contains a cycle');seen.add(id);id=targetAliases.get(id)??null}return id}
+    bk2Fail(followerRow&&targetRow&&eq(followerRow.riderIds,followerState.riderIds)&&eq(targetRow.riderIds,targetState.riderIds)&&
+     close(followerRow.fromSecond,mergeLifecycle.get(event.followerGroupId)?.createdAt??tick.raceSecond)&&
+     close(targetRow.fromSecond,mergeLifecycle.get(event.targetGroupId)?.createdAt??tick.raceSecond)&&
+     resolveTarget(followerState.targetGroupId)===event.targetGroupId,
+     'contact source identity, creation time, membership or aliased pursuit target is stale')
+    bk2Fail(close(followerRow.toSecond,event.atSecond)&&close(targetRow.toSecond,event.atSecond)&&
+     close(followerRow.toKm,event.atKm)&&close(targetRow.toKm,event.atKm)&&
+     eq(event.riderIds,[...followerState.riderIds,...targetState.riderIds].sort()),
+     'contact sources do not terminate at the exact chronological contact state')
+    for(const [row,state] of [[followerRow,followerState],[targetRow,targetState]] as const){
+     bk2Fail(row.pursuitTargetGroupId===state.targetGroupId||resolveTarget(state.targetGroupId)===row.pursuitTargetGroupId,
+      'contact source receipt has a stale target alias')
+    }
    for(const id of event.riderIds){
     const prefixWork=[...followerRow.riders,...targetRow.riders].find((work:any)=>work.riderId===id)
     const suffixWork=mergedRow?.riders.find((work:any)=>work.riderId===id)
     const openingEnergy=followerState.energy[id]??targetState.energy[id]
     const prefixCost=prefixWork?.uncappedCost??NaN,suffixCost=suffixWork?.uncappedCost??0,totalUncapped=prefixCost+suffixCost
-    const prefixTerminal=Math.max(0,openingEnergy-prefixCost),terminal=Math.max(0,openingEnergy-totalUncapped)
+     const prefixTerminal=Math.max(0,openingEnergy-prefixCost),localTerminal=Math.max(0,prefixTerminal-suffixCost)
     bk2Fail(prefixWork&&close(prefixWork.openingEnergy,openingEnergy)&&close(prefixWork.energy,prefixTerminal),
      'contact prefix workload or capped intermediate reserve is not independently reconciled')
-    if(suffixWork)bk2Fail(close(suffixWork.openingEnergy,prefixTerminal)&&close(suffixWork.energy,terminal)&&
-     close(suffixWork.tickOpeningEnergy,openingEnergy)&&close(suffixWork.tickUncappedCost,prefixCost+suffixCost)&&
-     close(suffixWork.tickTerminalEnergy,terminal),
-     'combined contact-tick prefix/suffix workload, authoritative terminal cap or reserve continuity is inconsistent')
-    else bk2Fail(close(prefixTerminal,terminal),'tick-boundary contact changed its prefix-only terminal reserve')
+     if(suffixWork){
+      bk2Fail(close(suffixWork.openingEnergy,prefixTerminal)&&close(suffixWork.energy,localTerminal),
+       'merged suffix local energy does not continue from the contact-prefix reserve')
+      const mergedConsumedLater=tick.contacts.some(later=>later.followerGroupId===event.mergedGroupId||later.targetGroupId===event.mergedGroupId)
+      if(!mergedConsumedLater){const tickTerminal=Math.max(0,(tickOpeningEnergy[id]??openingEnergy)-(tickCostByRider[id]??0))
+       bk2Fail(close(suffixWork.tickOpeningEnergy,tickOpeningEnergy[id])&&close(suffixWork.tickUncappedCost,tickCostByRider[id])&&
+        close(suffixWork.tickTerminalEnergy,tickTerminal)&&close(suffixWork.energy,tickTerminal),
+        'finalized contact-tick workload, authoritative reserve or terminal energy is inconsistent')
+      }
+     }else bk2Fail(close(prefixTerminal,Math.max(0,openingEnergy-prefixCost)),
+      'tick-boundary contact changed its prefix-only terminal reserve')
    }
    let targetAfterMerge:string|null=null
    const incidentPickup=!!auditExtension&&auditExtension.phase==='pickup'&&
@@ -2013,20 +2144,41 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
    if(incidentPickup)targetAfterMerge=auditExtension!.parentGroupId??null
    const fEnergy=Object.fromEntries(followerRow.riders.map((w:any)=>[w.riderId,w.energy]))
    const tEnergy=Object.fromEntries(targetRow.riders.map((w:any)=>[w.riderId,w.energy]))
-   let position=event.atKm,energy={...fEnergy,...tEnergy};let targetGroupId:string|null=targetAfterMerge
+      let position=event.atKm,energy={...fEnergy,...tEnergy},targetGroupId:string|null=targetAfterMerge
+    const inherited=targetState.targetGroupId&&targetState.targetGroupId!==event.followerGroupId?targetState.targetGroupId:
+     followerState.targetGroupId&&followerState.targetGroupId!==event.targetGroupId?followerState.targetGroupId:null
+    if(!targetGroupId&&inherited){const resolved=resolveTarget(inherited),activeTarget=resolved?chronologicalState.get(resolved):undefined
+     if(activeTarget&&resolved!==event.mergedGroupId){const targetPath=rowByGroup.get(resolved)
+      if(targetPath&&rowPositionAt(targetPath,event.atSecond)>event.atKm+1e-9)targetGroupId=resolved
+     }
+    }
    if(mergedRow){
-    bk2Fail(close(mergedRow.fromSecond,event.atSecond)&&close(mergedRow.fromKm,event.atKm)&&
-     eq(mergedRow.riderIds,event.riderIds)&&mergedRow.pursuitTargetGroupId===targetAfterMerge,
+     bk2Fail(close(mergedRow.fromSecond,event.atSecond)&&close(mergedRow.fromKm,event.atKm)&&
+      eq(mergedRow.riderIds,event.riderIds)&&mergedRow.pursuitTargetGroupId===targetGroupId,
      'in-tick merged group has invalid opening membership, position or target '+JSON.stringify({event:event.mergedGroupId,
-      target:mergedRow.pursuitTargetGroupId,expectedTarget:targetAfterMerge,phase:auditExtension?.phase,
+       target:mergedRow.pursuitTargetGroupId,expectedTarget:targetGroupId,phase:auditExtension?.phase,
       affected:auditExtension?.affectedGroupId,helper:auditExtension?.helperGroupId,parent:auditExtension?.parentGroupId}))
     for(const work of mergedRiders)bk2Fail(close(work.openingEnergy,energy[work.riderId]),'merged movement opening reserve differs from contact-prefix terminal reserve')
-   position=mergedRow.toKm;energy=Object.fromEntries(mergedRiders.map((w:any)=>[w.riderId,w.tickTerminalEnergy??w.energy]))
+     energy=Object.fromEntries(mergedRiders.map((w:any)=>[w.riderId,w.openingEnergy]))
    }
    bk2Fail(!usedGroupIds.has(event.mergedGroupId),'merge reuses an existing group identifier');usedGroupIds.add(event.mergedGroupId)
    targetAliases.set(event.followerGroupId,event.mergedGroupId);targetAliases.set(event.targetGroupId,event.mergedGroupId)
-   if(mergedRow?.finished){for(const id of event.riderIds){finishTimes[id]=mergedRow.toSecond;finishEnergy[id]=energy[id]}}
-   else nextState.set(event.mergedGroupId,{riderIds:event.riderIds.slice().sort(),position,energy,targetGroupId:targetAfterMerge,finished:false})
+    chronologicalState.delete(event.followerGroupId);chronologicalState.delete(event.targetGroupId)
+    nextState.delete(event.followerGroupId);nextState.delete(event.targetGroupId)
+    const consumedFollower=mergeLifecycle.get(event.followerGroupId),consumedTarget=mergeLifecycle.get(event.targetGroupId)
+    if(consumedFollower)consumedFollower.consumedAt=event.atSecond
+    if(consumedTarget)consumedTarget.consumedAt=event.atSecond
+    mergeLifecycle.set(event.mergedGroupId,{createdAt:event.atSecond,consumedAt:null})
+    if(mergedRow?.finished){
+     for(const id of event.riderIds){finishTimes[id]=mergedRow.toSecond;finishEnergy[id]=mergedRow.riders.find((work:any)=>work.riderId===id)?.tickTerminalEnergy??
+      mergedRow.riders.find((work:any)=>work.riderId===id)?.energy}
+    }else{
+     const nextPosition=mergedRow?.toKm??position
+     const nextEnergy=mergedRow?Object.fromEntries(mergedRiders.map((w:any)=>[w.riderId,w.tickTerminalEnergy??w.energy])):energy
+     const state={riderIds:event.riderIds.slice().sort(),position:nextPosition,energy:nextEnergy,targetGroupId,finished:false}
+     nextState.set(event.mergedGroupId,state)
+     chronologicalState.set(event.mergedGroupId,{riderIds:event.riderIds.slice().sort(),position,energy,targetGroupId,finished:false})
+    }
    if(incidentPickup){
     const expected={kind:'helper_pickup',incidentId:auditExtension!.card.incidentId,raceSecond:event.atSecond,kilometre:event.atKm,
      affectedGroupId:event.followerGroupId,helperGroupId:event.targetGroupId,mergedGroupId:event.mergedGroupId,riderIds:event.riderIds}
@@ -2039,6 +2191,22 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
     auditExtension!.phase='complete';auditExtension!.affectedGroupId=event.mergedGroupId
    }
   }
+   for(const [groupId,lifecycle] of mergeLifecycle){
+    const row=rowByGroup.get(groupId),createdEvent=tick.contacts.find((event:any)=>event.mergedGroupId===groupId)
+    bk2Fail(!!createdEvent&&close(createdEvent.atSecond,lifecycle.createdAt),'merged identity has no exact chronological creation event')
+    if(lifecycle.consumedAt!==null){
+     bk2Fail(row&&close(row.fromSecond,lifecycle.createdAt)&&close(row.toSecond,lifecycle.consumedAt)&&
+      !nextState.has(groupId)&&contactSources.has(groupId),
+      'consumed intermediate merge has incorrect movement end or leaked into the next-tick topology')
+    }else if(row){
+     bk2Fail(close(row.fromSecond,lifecycle.createdAt)&&(row.finished?
+      row.riderIds.every((id:string)=>close(finishTimes[id],row.toSecond)):nextState.has(groupId)),
+      'surviving merged path has incorrect creation or terminal topology state')
+    }else{
+     bk2Fail(close(lifecycle.createdAt,tick.raceSecond+tick.elapsedSeconds)&&nextState.has(groupId),
+      'a merge without an in-tick suffix must occur exactly at tick end and survive next tick')
+    }
+   }
   for(const [groupId,state] of activeState){
    if(contactSources.has(groupId))continue
    const row=rowByGroup.get(groupId),split=splitBySource.get(groupId),energy=Object.fromEntries(row.riders.map((w:any)=>[w.riderId,w.energy]))
@@ -2069,6 +2237,20 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
   bk2Fail(new Set(nextMembers).size===nextMembers.length&&new Set([...nextMembers,...Object.keys(finishTimes)]).size===allRiders.size&&
    new Set([...nextMembers,...Object.keys(finishTimes)]).size===nextMembers.length+Object.keys(finishTimes).length&&
     nextState.size<=topology.maximumGroups,'post-event active topology does not conserve each unfinished rider exactly once within the supported group limit')
+   for(const riderId of new Set(openingRiderIds)){
+    const expected=Math.max(0,(tickOpeningEnergy[riderId]??0)-(tickCostByRider[riderId]??0))
+    const owner=[...nextState.values()].find(state=>state.riderIds.includes(riderId))
+    const actual=owner?owner.energy[riderId]:finishEnergy[riderId]
+    bk2Fail(Number.isFinite(actual)&&close(actual,expected),
+     'chronological tick workload does not reconcile with its opening reserve and finalized active or finished state')
+    const riderRows=tick.groups.filter((row:any)=>row.riderIds.includes(riderId)).sort((a:any,b:any)=>a.toSecond-b.toSecond)
+    const finalWork=riderRows.at(-1)?.riders.find((work:any)=>work.riderId===riderId)
+    if(contactSources.has(riderRows.at(-1)?.groupId)&&!close(riderRows.at(-1)?.toSecond,tick.raceSecond+tick.elapsedSeconds)){
+     bk2Fail(finalWork&&close(finalWork.tickOpeningEnergy,tickOpeningEnergy[riderId])&&
+      close(finalWork.tickUncappedCost,tickCostByRider[riderId]??0)&&close(finalWork.tickTerminalEnergy,expected),
+      'final chronological contact suffix omits the cumulative rider workload or authoritative terminal reserve')
+    }
+   }
   const observedTickEnd=Math.max(...tick.groups.map((row:any)=>row.toSecond))
   bk2Fail(close(tick.elapsedSeconds,observedTickEnd-tick.raceSecond),'world tick duration does not match the latest actual movement boundary')
   if(nextState.size>0)bk2Fail(close(tick.elapsedSeconds,e.stage.settings.tickSeconds),
@@ -2080,6 +2262,17 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
     while(cursor?.targetGroupId){bk2Fail(!seen.has(cursor.targetGroupId),'pursuit target graph contains a cycle');seen.add(cursor.targetGroupId);cursor=nextState.get(cursor.targetGroupId)}
    }
   }
+   for(const groupId of independentChronology.created.keys()){
+    if(independentChronology.consumedAt.has(groupId))bk2Fail(!nextState.has(groupId),
+     'independent BK2 chronology found a consumed intermediate identity in final topology')
+    else if(!independentChronology.finished.has(groupId)){
+     const independentlyFinal=independentChronology.active.get(groupId),runnerFinal=nextState.get(groupId)
+     bk2Fail(!!independentlyFinal&&!!runnerFinal&&eq(independentlyFinal.riderIds,runnerFinal.riderIds)&&
+      close(independentlyFinal.position,runnerFinal.position)&&eq(independentlyFinal.energy,runnerFinal.energy)&&
+      independentlyFinal.targetGroupId===runnerFinal.targetGroupId,
+      'runner next-tick merge state differs from independent chronological receipt reconstruction')
+    }
+   }
   activeState=nextState
   bk2Fail(tick.contacts.length<=topology.maximumContactsPerTick,'contact chronology exceeds the supported per-tick topology')
   for(const id of tick.separations.flatMap((s:any)=>s.riderIds))bk2Fail(allRiders.has(id),'split contains unknown rider')

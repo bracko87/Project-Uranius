@@ -353,16 +353,16 @@ assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvid
   'a duplicated provisional merge suffix must be rejected')
  const forgedCreationTime=structuredClone(sequential) as any
  forgedCreationTime.groupLifecycle.find((group:any)=>group.groupId===sequential.contacts[0].mergedGroupId).createdAtSecond-=.1
- assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedCreationTime,0,30),/lifecycle/i,
+ assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedCreationTime,0,30),/lifecycle|chronology/i,
   'a forged group creation time must be rejected')
  const missingIntermediate=structuredClone(sequential) as any
  missingIntermediate.chronologicalGroups=missingIntermediate.chronologicalGroups.filter((row:any)=>row.groupId!==sequential.contacts[0].mergedGroupId)
- assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,missingIntermediate,0,30),/receipt rows/i,
+ assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,missingIntermediate,0,30),/receipt rows|chronology/i,
   'missing movement between sequential contacts must be rejected')
  const forgedCumulative=structuredClone(sequential) as any
  const lastReceiptRow=forgedCumulative.chronologicalGroups.at(-1),lastReceiptWork=lastReceiptRow.riders[0]
  lastReceiptWork.tickUncappedCost+=.25;lastReceiptWork.tickTerminalEnergy=Math.max(0,lastReceiptWork.tickOpeningEnergy-lastReceiptWork.tickUncappedCost)
- assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedCumulative,0,30),/receipt rows/i,
+ assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedCumulative,0,30),/receipt rows|chronology|workload/i,
   'an internally adjusted but incorrect cumulative workload and reserve must be rejected')
 console.log('PASS BK6 independent sequential chronology audit rejects omitted/reordered contacts, forged membership/identity/position/trajectory, duplicated workload and false terminal reserves')
 const aliasEvidence:CombinedFullScaleEvidence={...sequentialEvidence,stage:{...sequentialEvidence.stage,riders:sequentialEvidence.stage.riders.map((r,i)=>i>=4?{...r,
@@ -431,7 +431,7 @@ const contactDigest={evidenceSha256:forgedContactReuse.evidenceSha256,physicalMo
  terminalEnergy:forgedContactReuse.terminalEnergy,echelonTicks:forgedContactReuse.echelonTicks,
  official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
 forgedContactReuse.hash=createCanonicalHashedValue(contactDigest).hash
-assert.throws(()=>auditCombinedFullScaleReceipt(topologyEvidence,forgedContactReuse),/contact topology reuses|contact count/i,
+assert.throws(()=>auditCombinedFullScaleReceipt(topologyEvidence,forgedContactReuse),/contact topology reuses|contact count|chronology|reused source/i,
  'the independent audit must reject a rehashed duplicate contact before replay')
 const omittedContact=rehashTopology(structuredClone(topologyReceipt) as any)
 omittedContact.ticks.find((t:any)=>t.contacts.length>0).contacts.splice(0,1);rehashTopology(omittedContact)
