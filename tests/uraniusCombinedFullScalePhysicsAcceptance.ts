@@ -180,6 +180,10 @@ assert.ok(Math.abs(component.contacts[1].atSecond-7.4074074074)<1e-8&&Math.abs(c
 assert.ok(component.contacts[0].riderIds.every((id:string)=>[uid(100),uid(101),uid(102),uid(103)].includes(id)))
 assert.ok(component.contacts[1].riderIds.every((id:string)=>[uid(104),uid(105),uid(106),uid(107)].includes(id)))
 assert.deepEqual(component.memberships.map(group=>group.riderIds.length),[4,4])
+assert.equal(component.chronologicalGroups.length,6,'disjoint component returns finalized chronological contact rows')
+assert.equal(component.groupLifecycle.length,6,'disjoint component returns source and survivor lifecycle records')
+assert.deepEqual(component.groupLifecycle.filter((group:any)=>group.final).map((group:any)=>group.groupId).sort(),
+ component.memberships.map(group=>group.groupId).sort(),'only surviving scheduler paths appear in final topology')
 assert.ok(component.memberships.every(group=>group.remainingSlices.length>0),'both merged groups must move during their recomputed tick remainders')
 assert.ok(Object.values(component.movementSecondsByRider).every(seconds=>Math.abs(seconds-30)<1e-8),'prefix and recomputed suffix must cover the tick once per rider')
 assert.ok(Object.values(component.uncappedEnergyCostByRider).every(cost=>cost>0)&&Object.values(component.energyByRider).every(energy=>energy>=0))
@@ -196,6 +200,10 @@ const forgedTime=structuredClone(component) as any;forgedTime.contacts[0].atSeco
 assert.throws(()=>auditBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,forgedTime,0,30),/chronology/i)
 const forgedEnergy=structuredClone(component) as any;forgedEnergy.energyByRider[uid(100)]-=0.01
 assert.throws(()=>auditBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,forgedEnergy,0,30),/energy/i)
+const forgedDuplicateFinalMember=structuredClone(component) as any
+forgedDuplicateFinalMember.memberships[0].riderIds[0]=forgedDuplicateFinalMember.memberships[0].riderIds[1]
+assert.throws(()=>auditBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,forgedDuplicateFinalMember,0,30),/membership|chronology/i,
+ 'the independent disjoint audit rejects duplicate final membership')
 const forgedDuration=structuredClone(component) as any;forgedDuration.movementSecondsByRider[uid(100)]+=0.01
 assert.throws(()=>auditBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,forgedDuration,0,30),/energy/i)
 const boundaryGroups=openingGroups.map(group=>({...group,positionKm:group.groupId.includes('chaser')?0.919:1}))
@@ -389,6 +397,20 @@ assert.ok(topologySplitEvents.length>0,'BK6 admission must preserve natural phys
 assert.ok(topologyContacts.length>0,'BK6 physical groups must pursue and contact through the accepted movement solver')
 assert.ok(topologyReceipt.ticks.some((t:any)=>t.groups.length>=3),'the full-scale topology must retain multiple active physical groups')
 assert.ok(topologyReceipt.ticks.every((t:any)=>t.groups.filter((g:any)=>!g.finished).length<=COMBINED_FULL_SCALE_POLICY.maximumActiveGroups))
+const firstContactTickIndex=topologyReceipt.ticks.findIndex((tick:any)=>tick.contacts.length>0),firstContactTick=topologyReceipt.ticks[firstContactTickIndex]
+const firstContact=firstContactTick.contacts[0],sourceIds=[firstContact.followerGroupId,firstContact.targetGroupId]
+const followingTick=topologyReceipt.ticks[firstContactTickIndex+1]
+assert.ok(followingTick,'the contact fixture continues after the merge tick')
+assert.ok(followingTick.groups.some((group:any)=>group.groupId===firstContact.mergedGroupId),
+ 'the surviving merged scheduler path becomes next-tick topology')
+assert.ok(!followingTick.groups.some((group:any)=>sourceIds.includes(group.groupId)),
+ 'consumed source identities do not leak into next-tick topology')
+const unaffectedRows=firstContactTick.groups.filter((group:any)=>!sourceIds.includes(group.groupId))
+assert.ok(unaffectedRows.length>0&&unaffectedRows.every((group:any)=>group.toKm>=group.fromKm),
+ 'unaffected groups retain their finalized contact-tick movement')
+for(const riderId of unaffectedRows.flatMap((group:any)=>group.riderIds))
+ assert.equal(followingTick.groups.filter((group:any)=>group.riderIds.includes(riderId)).length,1,
+  `unaffected rider ${riderId} remains represented exactly once after contact`)
 const forgedTopology=structuredClone(topologyReceipt) as any
 const splitTick=forgedTopology.ticks.find((t:any)=>t.separations.length>0)
 splitTick.separations[0].riderIds[0]=topologyRiders[23].riderId

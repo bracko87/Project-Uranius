@@ -832,21 +832,40 @@ function executeDisjointContactPair(candidate:BK2DisjointContact,options:{base:C
 }
 function finalizeDisjointContactSuffix(processed:any,options:{tickSecond:number;terminalEnergy:Record<string,number>;finishedAt:Record<string,number>;context?:BK3Context}){
  const {follower,target,at,joinedIds,merged,mergedMove,fWork,tWork}=processed,{tickSecond,terminalEnergy,finishedAt,context}=options
- if(!mergedMove)return
  const tickOpeningEnergy={...follower.group.energy,...target.group.energy}
  for(const id of joinedIds){
   const prefix=(fWork.rows.find((row:any)=>row.riderId===id)?.uncappedCost??0)+(tWork.rows.find((row:any)=>row.riderId===id)?.uncappedCost??0)
-  const suffix=mergedMove.work.rows.find((row:any)=>row.riderId===id)?.uncappedCost??0,total=prefix+suffix
+  const suffix=mergedMove?.work.rows.find((row:any)=>row.riderId===id)?.uncappedCost??0,total=prefix+suffix
   const terminal=Math.max(0,tickOpeningEnergy[id]-total)
-  terminalEnergy[id]=terminal;mergedMove.work.after[id]=terminal
-  const row=mergedMove.work.rows.find((entry:any)=>entry.riderId===id)
+  terminalEnergy[id]=terminal;merged.energy[id]=terminal
+  if(mergedMove)mergedMove.work.after[id]=terminal
+  const row=mergedMove?.work.rows.find((entry:any)=>entry.riderId===id)
   if(row){row.tickOpeningEnergy=tickOpeningEnergy[id];row.tickUncappedCost=total;row.tickTerminalEnergy=terminal}
  }
- for(const slice of mergedMove.movement.slices)for(const id of joinedIds){
+ for(const slice of mergedMove?.movement.slices??[])for(const id of joinedIds){
   merged.exposure[id]=slice.materialSurface==='asphalt'?0:(merged.exposure[id]??0)+slice.seconds
   if(context)merged.crosswindExposure![id]=crosswindExposureStep(context,slice,id,merged.crosswindExposure![id]??0)
  }
- if(mergedMove.movement.finished)for(const id of joinedIds)finishedAt[id]=tickSecond+at+mergedMove.movement.elapsedSeconds
+ if(mergedMove?.movement.finished)for(const id of joinedIds)finishedAt[id]=tickSecond+at+mergedMove.movement.elapsedSeconds
+}
+/** Commits only scheduler-surviving contact paths. Processed merge rows remain
+ * receipt history; consumed intermediate group identities never become state. */
+function finalizeChronologicalContactState(schedule:BK2ChronologicalSchedule,options:{tickSecond:number;
+ terminalEnergy:Record<string,number>;finishedAt:Record<string,number>;context?:BK3Context}){
+ const mergeIds=new Set(schedule.processed.map(item=>item.mergeId)),finalIds=new Set(schedule.finalPaths.map(path=>path.group.groupId))
+ for(const processed of schedule.processed)if(finalIds.has(processed.mergeId))finalizeDisjointContactSuffix(processed,options)
+ const consumedByContact=new Set<string>(),targetAliases=new Map<string,string>()
+ for(const processed of schedule.processed){
+  consumedByContact.add(processed.follower.group.groupId);consumedByContact.add(processed.target.group.groupId)
+  targetAliases.set(processed.follower.group.groupId,processed.mergeId);targetAliases.set(processed.target.group.groupId,processed.mergeId)
+ }
+ const groups=schedule.finalPaths.filter(path=>mergeIds.has(path.group.groupId)).map(path=>{
+  const movement=path.movement,group=path.group
+  return {...group,position:movement.nextDistanceKm,
+   energy:{...group.energy,...Object.fromEntries(group.riderIds.map(id=>[id,options.terminalEnergy[id]??group.energy[id]]))},
+   exposure:{...group.exposure},crosswindExposure:options.context?{...(group.crosswindExposure??{})}:undefined,finished:movement.finished}
+ })
+ return {groups,consumedByContact,targetAliases}
 }
 type BK2ChronologicalSchedule=Readonly<{processed:readonly any[];finalPaths:readonly BK2ContactPath[];aliases:ReadonlyMap<string,string>;chained:boolean}>
 /** Shared chronological contact scheduler. Provisional suffixes only search for later contacts; callers commit only the final suffix. */
@@ -1048,21 +1067,20 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
    const schedule=scheduleChronologicalContactPairs(pre,{base,caps,weather,combined,tickSecond:second,tickSeconds:e.stage.settings.tickSeconds,boundaries,
     context,extension,compactWorkloadRefs,usedIds,terminalEnergy,finishedAt,tickIncidentEvents,maximumContacts:topology.maximumContactsPerTick,allowSequential:false})
    const contacts=schedule.processed
-  const rows:any[]=[];const next:BK2Group[]=[];const tickElapsed=e.stage.settings.tickSeconds
-  const consumedByContact=new Set<string>(),targetAliases=new Map<string,string>()
-   const finalContactGroups=new Set(schedule.finalPaths.map(path=>path.group.groupId))
-   for(const processed of contacts)if(finalContactGroups.has(processed.mergeId))
-    finalizeDisjointContactSuffix(processed,{tickSecond:second,terminalEnergy,finishedAt,context})
+   const rows:any[]=[];const next:BK2Group[]=[];const tickElapsed=e.stage.settings.tickSeconds
+    const contactMergeIds=new Set(contacts.map((processed:any)=>processed.mergeId))
+    const contactState=finalizeChronologicalContactState(schedule,{tickSecond:second,terminalEnergy,finishedAt,context})
+    const consumedByContact=contactState.consumedByContact,targetAliases=contactState.targetAliases
    const chronologicalRows=constructChronologicalContactReceiptRows(schedule,second,context,cooldownAtOpening)
    rows.push(...chronologicalRows.contactRows)
-  for(const processed of contacts){
-    const {follower,target,at,position,joinedIds,merged,mergedMove,mergeId,joinedEnergy,contactEvent}=processed
-   if(mergedMove)Object.assign(terminalEnergy,mergedMove.work.after)
-   next.push({...merged,position:mergedMove?.movement.nextDistanceKm??position,energy:mergedMove?.work.after??joinedEnergy,exposure:merged.exposure,finished:mergedMove?.movement.finished??false})
-   consumedByContact.add(follower.group.groupId);consumedByContact.add(target.group.groupId)
-   targetAliases.set(follower.group.groupId,mergeId);targetAliases.set(target.group.groupId,mergeId)
+   for(const processed of contacts){
+     const {contactEvent}=processed
    ;(processed as any).event=contactEvent
   }
+   // Only scheduler survivors become next-tick groups. Intermediate merge
+   // identities are receipt history, never live topology. Energy and finish
+   // state are read from the finalized path after contact-prefix reconciliation.
+   next.push(...contactState.groups)
   for(const item of pre){const g=item.group;if(consumedByContact.has(g.groupId))continue
    const m=item.movement,w=item.work,exposure={...g.exposure},crosswindExposure={...(g.crosswindExposure??{})}
    Object.assign(terminalEnergy,w.after)
@@ -1142,6 +1160,17 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
    if(target===g.groupId||!next.some(candidate=>candidate.groupId===target&&!candidate.finished))target=null
    g.targetGroupId=target
   }
+   const openingRiders=active.flatMap(group=>group.riderIds).sort(),nextRiders=next.flatMap(group=>group.riderIds).sort()
+   bk2Fail(new Set(nextRiders).size===nextRiders.length&&eq(nextRiders,openingRiders),
+    'final tick topology must conserve each active rider exactly once across surviving paths and valid splits')
+   for(const riderId of openingRiders){
+    const opening=active.find(group=>group.riderIds.includes(riderId))!.energy[riderId]
+    let uncapped=0
+    for(const row of rows)for(const work of row.riders??[])if(work.riderId===riderId)uncapped+=work.uncappedCost
+    const expected=Math.max(0,opening-uncapped),owner=next.find(group=>group.riderIds.includes(riderId))
+    bk2Fail(!!owner&&close(owner.energy[riderId],expected)&&close(terminalEnergy[riderId],expected),
+     'finalized tick workload does not reconcile with rider opening and terminal energy')
+   }
   if(extension?.parentGroupId){
    let parent:string|null=extension.parentGroupId
    while(parent&&targetAliases.has(parent))parent=targetAliases.get(parent)??null
@@ -1281,7 +1310,7 @@ export function runCombinedFullScalePhysicalStage(e:CombinedFullScaleEvidence):C
  return {...value,evidence:e,hash:deterministicHashValue(value)}
 }
 export type BK6ContactComponentOpeningGroup=Readonly<{groupId:string;riderIds:readonly string[];positionKm:number;targetGroupId:string|null}>
-type BK6ContactComponentResult=Readonly<{contacts:readonly any[];memberships:readonly {groupId:string;riderIds:readonly string[];finishPositionKm:number;remainingSlices:readonly BK2Slice[]}[];
+export type BK6ContactComponentResult=Readonly<{contacts:readonly any[];memberships:readonly {groupId:string;riderIds:readonly string[];finishPositionKm:number;remainingSlices:readonly BK2Slice[]}[];
  chronologicalGroups:readonly any[];groupLifecycle:readonly any[];energyByRider:Readonly<Record<string,number>>;
  uncappedEnergyCostByRider:Readonly<Record<string,number>>;movementSecondsByRider:Readonly<Record<string,number>>}>
 /** @internal Controlled three-group chronology fixture. Reuses the same scheduler as the race runner; chained outputs are component evidence only. */
@@ -1312,9 +1341,7 @@ export function runBK6SequentialContactComponentForAcceptance(e:CombinedFullScal
   const schedule=scheduleChronologicalContactPairs(paths,{base,caps,weather,combined,tickSecond,tickSeconds,boundaries,context,compactWorkloadRefs:true,
    usedIds:new Set(groups.map(g=>g.groupId)),terminalEnergy:componentTerminalEnergy,finishedAt:componentFinishedAt,tickIncidentEvents:[],maximumContacts:BK6_TOPOLOGY.maximumContactsPerTick,allowSequential:true})
  bk2Fail(schedule.processed.length>=2&&schedule.chained,'controlled scheduler must recompute a merged trajectory for a subsequent contact')
-  const finalIds=new Set(schedule.finalPaths.map(path=>path.group.groupId))
-  for(const contact of schedule.processed)if(finalIds.has(contact.mergeId))
-   finalizeDisjointContactSuffix(contact,{tickSecond,terminalEnergy:componentTerminalEnergy,finishedAt:componentFinishedAt,context})
+   const committedState=finalizeChronologicalContactState(schedule,{tickSecond,terminalEnergy:componentTerminalEnergy,finishedAt:componentFinishedAt,context})
   const chronological=constructChronologicalContactReceiptRows(schedule,tickSecond,context)
  const costs:Record<string,number>={},durations:Record<string,number>={}
  const addWork=(rows:readonly any[])=>{for(const row of rows){costs[row.riderId]=(costs[row.riderId]??0)+row.uncappedCost
@@ -1331,6 +1358,8 @@ export function runBK6SequentialContactComponentForAcceptance(e:CombinedFullScal
  const energy=Object.fromEntries(ids.map(id=>[id,Math.max(0,originalEnergy[id]-(costs[id]??0))])) as Record<string,number>
  const memberships=schedule.finalPaths.map(path=>({groupId:path.group.groupId,riderIds:path.group.riderIds.slice().sort(),
   finishPositionKm:path.movement.nextDistanceKm,remainingSlices:path.movement.slices}))
+  bk2Fail(eq(committedState.groups.map(group=>group.groupId).sort(),memberships.map(group=>group.groupId).sort()),
+   'sequential component commit retained a consumed intermediate merge group')
  const movementSecondsByRider=Object.fromEntries(ids.map(id=>[id,durations[id]??0]))
  const contacts=schedule.processed.map(result=>result.contactEvent)
   return {contacts,memberships,chronologicalGroups:chronological.contactRows,groupLifecycle:chronological.groupLifecycle,
@@ -1613,10 +1642,11 @@ export function runBK6DisjointContactComponentForAcceptance(e:CombinedFullScaleE
  bk2Fail(candidates.length===2&&new Set(candidates.flatMap(c=>[c.follower.group.groupId,c.target.group.groupId])).size===4,
   'controlled fixture must produce exactly two disjoint physical contacts in the tick')
  const energyByRider:Record<string,number>={},uncappedEnergyCostByRider:Record<string,number>={},movementSecondsByRider:Record<string,number>={},memberships:any[]=[],contacts:any[]=[]
- const usedIds=new Set<string>(),terminalEnergy:Record<string,number>={},finishedAt:Record<string,number>={},tickIncidentEvents:any[]=[]
+  const usedIds=new Set<string>(),terminalEnergy:Record<string,number>={},finishedAt:Record<string,number>={},tickIncidentEvents:any[]=[],processedContacts:any[]=[]
  for(const candidate of candidates){
   const processed=executeDisjointContactPair(candidate,{base,caps,weather,combined,tickSecond,tickSeconds,boundaries,context,
-   compactWorkloadRefs:true,usedIds,terminalEnergy,finishedAt,tickIncidentEvents})
+    compactWorkloadRefs:true,usedIds,terminalEnergy,finishedAt,tickIncidentEvents,deferSuffixFinalization:true})
+   processedContacts.push(processed)
   const {follower,target,at,position,merged,mergedMove,fPrefix,tPrefix,totalUncapped,contactEvent}=processed
   const riderIds=merged.riderIds,tail=mergedMove
   contacts.push(contactEvent)
@@ -1628,7 +1658,17 @@ export function runBK6DisjointContactComponentForAcceptance(e:CombinedFullScaleE
   memberships.push({groupId:merged.groupId,riderIds,finishPositionKm:tail?.movement.nextDistanceKm??position,
    remainingSlices:tail?.movement.slices??[]})
  }
- return {contacts,memberships,energyByRider,uncappedEnergyCostByRider,movementSecondsByRider}
+  const componentSchedule:any={processed:processedContacts,finalPaths:processedContacts.map(processed=>({group:processed.merged,
+   movement:processed.mergedMove?.movement??{slices:[],elapsedSeconds:0,finished:false,nextDistanceKm:processed.position,averageSpeedKmh:0},
+   work:processed.mergedMove?.work??{rows:[],after:{...processed.joinedEnergy}},opening:{...processed.joinedEnergy},startOffset:processed.at})),
+   aliases:new Map(),chained:false}
+  const committedState=finalizeChronologicalContactState(componentSchedule,{tickSecond,terminalEnergy,finishedAt,context})
+  const chronological=constructChronologicalContactReceiptRows(componentSchedule,tickSecond,context)
+  bk2Fail(eq(committedState.groups.map(group=>group.groupId).sort(),memberships.map(group=>group.groupId).sort()),
+   'disjoint component commit differs from surviving scheduler paths')
+  for(const id of ids)energyByRider[id]=terminalEnergy[id]
+  return {contacts,memberships,chronologicalGroups:chronological.contactRows,groupLifecycle:chronological.groupLifecycle,
+   energyByRider,uncappedEnergyCostByRider,movementSecondsByRider}
 }
 /** @internal Independently reconstructs physical contacts and rejects missing, duplicate or reordered event evidence. */
 export function auditBK6DisjointContactComponentForAcceptance(e:CombinedFullScaleEvidence,openingGroups:readonly BK6ContactComponentOpeningGroup[],

@@ -1226,4 +1226,20 @@ node .bk6-test-build\current-legacy-hashes.mjs
 git diff --check
 ```
 
-The hash harness and three JSON fixtures are local untracked artifacts under `.bk6-test-build`; the hash values and provenance are recorded here. They are not part of the application or published source. Owner acceptance remains **330/330** and formal checklist remains **49/60**.
+The prior Step 2D.1 checkpoint kept the hash harness and fixtures as local untracked artifacts under `.bk6-test-build`. Step 2D.2A adds the sanitized synthetic fixtures and executable hash harness under `tests/fixtures/bk6-legacy/` and `tests/`. They are acceptance-test inputs, not application data. Owner acceptance remains **330/330** and formal checklist remains **49/60**.
+
+### BK6-B Step 2D.2A - full-race chronological state integration (2026-12-08)
+
+The full race runner now commits contact state from scheduler-surviving paths only. Processed merge rows are retained as chronological receipt history, while consumed intermediate identities are excluded from next-tick topology. The shared finalization step applies terminal rider energy from finalized contact prefixes plus the surviving suffix only; it carries exposure and finish timestamps from that finalized movement and reconciles every active rider's tick workload against opening energy before advancing state. Unaffected opening groups remain handled by their original finalized movement path, and valid tick-end splits remain represented by their split child groups.
+
+The controlled sequential component now uses the same state-finalization step and returns the declared chronological receipt rows and lifecycle fields. Tests verify intermediate merge creation/consumption, survivor-only topology, roster uniqueness, once-only reserves and adversarial duplicate-membership/terminal-energy rejection. Full-race sequential contacts remain disabled pending the independent full-race BK2/BK3 audit. Focused offline BK6 acceptance passed, including natural topology controls. Committed synthetic legacy fixtures reproduce exact hashes: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. See `tests/uraniusBK6LegacyReceiptHashAcceptance.ts` and `tests/fixtures/bk6-legacy/`.
+
+**Step 2D.2A reproduction (Windows CMD, repository root):**
+
+```cmd
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2d2a.mjs
+node .bk6-test-build\bk6-step2d2a.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes.mjs
+node .bk6-test-build\legacy-hashes.mjs
+git diff --check
+```
