@@ -6,7 +6,8 @@ import type {StageInput,StageWeatherInput} from '../src/race-engine/domain/Stage
 import {COMBINED_CROSSWIND_ECHELON_POLICY,COMBINED_FULL_SCALE_POLICY,
  auditCombinedFullScaleReceipt,runCombinedFullScalePhysicalStage,type CombinedFullScaleEvidence} from
  '../src/race-engine/simulation/combinedSurfacePhysicalStage'
-import {runBK6DisjointContactComponentForAcceptance,runBK6SequentialContactComponentForAcceptance,auditBK6DisjointContactComponentForAcceptance} from
+import {runBK6DisjointContactComponentForAcceptance,runBK6SequentialContactComponentForAcceptance,
+ auditBK6SequentialContactComponentForAcceptance,auditBK6DisjointContactComponentForAcceptance} from
  '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import {readCombinedPhysicalDiagnostics,resetCombinedPhysicalDiagnostics} from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import {DEFAULT_CROSSWIND_REVIEW_POLICY} from '../scripts/uranius-crosswind-separation-review'
@@ -262,6 +263,47 @@ assert.ok(sequentialRiders.every(r=>sequential.energyByRider[r.riderId]>=0&&
  Math.abs(sequential.energyByRider[r.riderId]-((r.condition?.startingEnergy??100)-sequential.uncappedEnergyCostByRider[r.riderId]))<1e-8),
  'each rider energy must deduct finalized intervals once from original tick opening')
 assert.ok(Object.values(sequential.uncappedEnergyCostByRider).every(cost=>cost>0))
+assert.equal(auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,sequential,0,30),true,
+ 'the independent event-by-event auditor must accept the controlled chain without calling the scheduler')
+const forgedSequentialOmission=structuredClone(sequential) as any;forgedSequentialOmission.contacts.splice(1,1)
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialOmission,0,30),/chronology|membership/i)
+const forgedSequentialOrder=structuredClone(sequential) as any;forgedSequentialOrder.contacts.reverse()
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialOrder,0,30),/chronology/i)
+const forgedSequentialMembership=structuredClone(sequential) as any;forgedSequentialMembership.contacts[1].riderIds.pop()
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialMembership,0,30),/chronology|membership/i)
+const forgedSequentialStale=structuredClone(sequential) as any;forgedSequentialStale.contacts[1].followerGroupId='sequence-b'
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialStale,0,30),/chronology|membership/i)
+const forgedSequentialPosition=structuredClone(sequential) as any;forgedSequentialPosition.contacts[1].atKm+=.00001
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialPosition,0,30),/chronology|position/i)
+const forgedSequentialTrajectory=structuredClone(sequential) as any
+forgedSequentialTrajectory.memberships[0].remainingSlices[0].toKm+=.00001
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialTrajectory,0,30),/trajectory/i)
+const forgedSequentialDuplicateInterval=structuredClone(sequential) as any
+forgedSequentialDuplicateInterval.memberships[0].remainingSlices.push(structuredClone(forgedSequentialDuplicateInterval.memberships[0].remainingSlices[0]))
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialDuplicateInterval,0,30),/trajectory/i)
+const forgedSequentialShortTick=structuredClone(sequential) as any;forgedSequentialShortTick.movementSecondsByRider[uid(100)]-=.5
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialShortTick,0,30),/duration|workload|movement/i)
+const forgedSequentialWork=structuredClone(sequential) as any;forgedSequentialWork.uncappedEnergyCostByRider[uid(100)]*=2
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialWork,0,30),/workload|reserve/i)
+const forgedSequentialReserve=structuredClone(sequential) as any;forgedSequentialReserve.energyByRider[uid(100)]-=.01
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(sequentialEvidence,sequentialGroups,forgedSequentialReserve,0,30),/workload|reserve/i)
+console.log('PASS BK6 independent sequential chronology audit rejects omitted/reordered contacts, forged membership/identity/position/trajectory, duplicated workload and false terminal reserves')
+const aliasEvidence:CombinedFullScaleEvidence={...sequentialEvidence,stage:{...sequentialEvidence.stage,riders:sequentialEvidence.stage.riders.map((r,i)=>i>=4?{...r,
+ attributes:{...r.attributes,flat:96,sprint:96,climbing:96,stamina:96,resistance:96,recovery:96,acceleration:96,timeTrial:96}}:r)}}
+const aliasGroups=[{groupId:'alias-a',riderIds:[uid(100),uid(101)],positionKm:.998,targetGroupId:'alias-b'},
+ {groupId:'alias-b',riderIds:[uid(102),uid(103)],positionKm:1,targetGroupId:null},
+ {groupId:'alias-c',riderIds:[uid(104),uid(105),uid(106),uid(107)],positionKm:.999,targetGroupId:'alias-b'}] as const
+const aliasChain=runBK6SequentialContactComponentForAcceptance(aliasEvidence,aliasGroups,0,30)
+assert.equal(aliasChain.contacts.length,2,'a remaining pursuit edge to a consumed target must resolve through the contact alias')
+assert.equal(aliasChain.contacts[0].followerGroupId,'alias-c')
+assert.equal(aliasChain.contacts[1].followerGroupId,'alias-a')
+assert.equal(aliasChain.contacts[1].targetGroupId,aliasChain.contacts[0].mergedGroupId,
+ 'the second contact must target the current merged identity instead of a stale opening group')
+assert.equal(auditBK6SequentialContactComponentForAcceptance(aliasEvidence,aliasGroups,aliasChain,0,30),true,
+ 'the independent audit must reconstruct aliases for an unaffected pursuit group after the first merge')
+const forgedAlias=structuredClone(aliasChain) as any;forgedAlias.contacts[1].targetGroupId='alias-b'
+assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(aliasEvidence,aliasGroups,forgedAlias,0,30),/chronology|alias|membership/i)
+console.log('PASS BK6 independent sequential audit reconstructs target aliases after consumed-group merges')
 console.log(`PASS BK6 controlled sequential-contact scheduler: contacts=${sequential.contacts.map(c=>`${c.atSecond.toFixed(6)}s/${c.atKm.toFixed(6)}km`).join(',')}; recomputed merged trajectory, 8-rider membership and once-only tick workload verified`)
 const topologyStart=performance.now(),topologyReceipt=runCombinedFullScalePhysicalStage(topologyEvidence),topologyElapsed=performance.now()-topologyStart
 assert.equal(auditCombinedFullScaleReceipt(topologyEvidence,topologyReceipt),true)

@@ -1150,3 +1150,28 @@ node .bk6-test-build\bk6-step2b.mjs --offline-only
 ```
 
 Owner acceptance remains **330/330** and the formal checklist remains **49/60**. Step 2B provides the shared execution foundation only. Independent chained-contact receipt auditing and complete naturally formed same-tick multi-contact races remain open for later steps.
+
+## BK6-B contact verification step 2C – independent chronological chained-contact audit (2026-12-08)
+
+**Scope.** Continued from task-start commit `97d199c638145fe961a5ac4071916dcd8050cebe` on `review/043bk6-full-scale-physics-stress`. Added an internal acceptance auditor for controlled BK3 chained-contact evidence. The auditor independently reconstructs candidate intersections and event order with its own chronology loop; it does not call `scheduleChronologicalContactPairs`, `detectDisjointContactCandidates`, or `executeDisjointContactPair`. It uses the existing physical movement/contact and canonical energy primitives, and independently calculates event membership/aliases, path intervals, rider workload and energy.
+
+**Controlled chain.** The accepted synthetic A→B then merged-AB→C fixture reported first contact **3.5087719298 seconds / 1.0249512671 km**, then **3.5789473684 seconds / 1.0255502924 km**. The second trajectory starts from the first merged state. All eight riders finish the 30-second tick in one membership; each rider has exactly 30 seconds of finalized movement, and workload is charged once from that rider’s original tick reserve. A second alias fixture confirms an unaffected pursuit edge to a consumed opening group resolves to the new merged identifier, and the next contact references that current identifier.
+
+**Independent/adversarial coverage.** The auditor reconstructs opening roster and directed targets, physically recomputes the earliest contact, resolves aliases after consumed-group transitions, checks exact contact metadata and merged membership, validates recomputed remaining slices, recalculates workload per slice with the canonical factor order, checks chronological interval adjacency and full tick/finish duration, and reconciles each rider’s uncapped cost and terminal reserve. Focused negative controls reject omitted or reversed second contact, incorrect merged membership, stale group/contact target IDs, forged contact position, tampered remaining trajectory, duplicated movement interval/workload, a shortened tick, changed workload and false terminal reserve. Simultaneous connected ambiguous contacts remain rejected; disjoint-contact and finish/tick-boundary tests remain in the focused suite.
+
+**Focused verification.** Offline esbuild bundle compilation succeeded. `node .bk6-test-build\bk6-step2c-current.mjs --offline-only` exited **0**. It passed BK6 admission and roster controls (2, 8, 23 and 24 riders), controlled disjoint-contact tests, the sequential scheduler and independent audit including alias tests, compact V2 adversarial checks, the 24-rider short natural split/contact control and the 48-rider/eight-group independent cap control. The last run measured the 48-rider/111-tick control at 985.1 ms generation and 2717.2 ms audit/replay, sampled peak RSS 263 MiB; these are variable short-control observations, not full-distance benchmarks.
+
+**Legacy receipt parity.** Generated the same synthetic BK2 pursuit/contact race, BK3 baseline race and BK4 incident/contact race from task-start `97d199c638145fe961a5ac4071916dcd8050cebe` and the review tree. Canonical receipt hashes match exactly: BK2 `46cb82be69d27675`, BK3 `759b80c5036471bb`, BK4 `dc5d5ca75cb9ea15`. BK2 and BK4 are eventful fixtures; the BK3 comparison is its existing deterministic fixture. A separate older pre-scheduler commit is not used as the parity baseline.
+
+**Full-race integration review and limitation.** No chained receipt was enabled. The full race scheduler call remains `allowSequential:false` (runner near line 980). BK2 `auditCombinedGroupPursuitCore` requires both contact source IDs to exist in tick-opening `activeState` and each source to be consumed only once (`contactSources`, around lines 1798–1807); a second event whose source is the just-created merged group cannot pass. It also requires a single row per group ID in the tick (`rowByGroup`, around lines 1601–1602), while chained-contact receipts need a time-ordered sequence of prefixes and a final suffix for the merged identity. BK3 `auditCombinedCrosswindChronology` reconstructs exposure/split state from tick-opening groups and treats contact source groups as consumed, so it does not reconstruct exposure/cooldown and dropped cohorts through a newly merged group entering a later event (around lines 1923 and 2023–2040). Deterministic replay alone is not sufficient to replace these independent audit guarantees. The BK4 path composes these BK2/BK3 checks; incident-related chained contacts therefore remain fail-closed. Step 2C closes only the independent controlled-component audit foundation, not complete-race integration or natural-race acceptance.
+
+**Scope exclusions.** No full-race chained receipt, naturally formed chained-race search, full-distance benchmark, performance optimization, Grand Tour work, build, TypeScript comparison or broad regression matrix was attempted. Owner acceptance remains **330/330**; the formal master checklist remains **49/60**.
+
+**Windows CMD reproduction (focused local evidence).**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2c-current.mjs
+node .bk6-test-build\bk6-step2c-current.mjs --offline-only
+git diff --check
+```
