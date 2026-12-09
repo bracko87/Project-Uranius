@@ -1352,6 +1352,32 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-
 
 After the owner elects to perform the separately authorized full Grand Tour benchmark, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1 -GrandTour`. **That command was not run for this assignment.**
 
+## BK6-C.3A targeted storage and completion-reporting correction (2026-12-09)
+
+`runBK6C3AStressPath` now creates its unique destination before invoking the stage generator, so both bounded equivalence and the later Grand Tour path can write their first stage report without a caller-created directory. The explicit `--grand-tour-stress` branch now checks the pinned synthetic packet SHA-256 `7965fc3d7ee2064df71887c3ead04cd30d387609f98acbe524894d0d9beaa747` immediately before invoking the stage-store runner.
+
+The shared path records a compact per-stage summary: distance, starters, finishers, OTLs, ticks, splits, contacts, incident-event count, physical receipt byte count, stored stage-report byte count and stage-receipt hash. Complete report files and the manifest remain in the stage directory. The Grand Tour path writes `audit-complete.json` and prints `PASS BK6-C.3A GRAND TOUR AUDIT COMPLETE` only after `auditCombinedAccountingTourFromStageStore` returns true for the complete 21-stage packet. That audit invokes the existing independent accounting audit and mandatory physical audit/replay for every stage.
+
+A fresh-directory three-stage BK6 control started without its target directory, exercised `runBK6C3AStressPath`, created all stage files and the manifest, reported each stage, and passed independent accounting audit and mandatory replays. The test confirmed the 21-stage completion marker was not created for this small fixture. Observed small-fixture rows were: stage 1 2 km, 24 starters, 23 finishers, 1 OTL, 12 ticks, 0 splits, 0 contacts, 2 incident events; stage 2 2 km, 23 starters/finishers, 0 OTL, 12 ticks, 1 split, 0 contacts, 0 incidents; stage 3 2 km, 23 starters/finishers, 0 OTL, 11 ticks, 1 split, 0 contacts, 0 incidents. Receipt-size reporting matched `Buffer.byteLength(JSON.stringify(physicalReceipt))` in the fixture.
+
+**Verification:** BK6 focused controls passed, including reduced-field continuation, store ordering/content adversaries, and fresh-directory initialization. BK5 three-stage compatibility passed; BK5 independent accounting controls passed **4/4**; legacy receipt hashes passed **3/3** (BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`). Build used the existing local esbuild binary; `git diff --check` passed. No 400 km benchmark was repeated. The 21-stage Grand Tour was not executed, so no Grand Tour completion marker or sporting outcomes exist. Owner acceptance remains **330/330** and formal checklist remains **49/60**.
+
+**Focused reproduction (Windows CMD):**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusCombinedMultistageAccountingAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\multistage-c3a.mjs
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes-c3a.mjs
+node .bk6-test-build\multistage-c3a.mjs --offline-only --bk6-only
+node .bk6-test-build\multistage-c3a.mjs --offline-only --three-stage-only
+node .bk6-test-build\multistage-c3a.mjs --offline-only --audit-only
+node .bk6-test-build\legacy-hashes-c3a.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+The future full Grand Tour command remains `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1 -GrandTour`; it is opt-in and was not run.
+
 ## BK6-C.1 independent accounting audit hardening (2026-12-09)
 
 Hardened the tour ledger audit without adding another tour-wide physical replay. The audit now independently admits only the frozen 3–21-stage packet contract, verifies the complete immutable roster and ordered schedule, and validates exact tour, stage-report and receipt schemas. It checks per-stage authority flags, receipt versions/provenance, race/run/stage identities, schedule hashes, evidence and classification digests, prior-receipt chain, and rejects unknown receipt properties. BK6 stage evidence digests now bind the actual versioned physical receipt evidence; the legacy BK5 digest construction is unchanged. Singleton readiness is isolated to the internal BK6 admission path; the public legacy readiness API still enforces its two-rider minimum.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {performance} from 'node:perf_hooks'
-import {mkdirSync,writeFileSync,readFileSync,statSync,renameSync} from 'node:fs'
+import {mkdirSync,writeFileSync,readFileSync,statSync,renameSync,existsSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {reviewCombinedMultistagePhysicalTour,reviewMultistagePhysicalTour} from '../scripts/uranius-multistage-physical-tour-review'
 import {auditCombinedAccountingTour,auditCombinedAccountingTourFromStageStore,reviewCombinedSportingProjection} from '../scripts/uranius-combined-multistage-accounting-review'
@@ -251,22 +251,34 @@ function runBK6C3A(mode:'baseline'|'bounded'|'prepare-grand-tour'|'grand-tour'){
  if(mode==='grand-tour'){
   const stress21=makeBK6RealisticDistancePacket(true)
   assert.ok(stress21.stages.length===21&&stress21.stages.reduce((n:number,s:any)=>n+s.input.distanceKm,0)>=3000)
+  assert.equal(carryoverDigest(stress21),'7965fc3d7ee2064df71887c3ead04cd30d387609f98acbe524894d0d9beaa747',
+   'actual Grand Tour execution requires the reviewed deterministic packet identity')
   return runBK6C3AStressPath(stress21,join(process.cwd(),'.bk6-test-build',`bk6-c3a-grand-tour-${Date.now()}`),null)
  }
  const baseline=JSON.parse(readFileSync(baselinePath,'utf8'))
  assert.equal(baseline.packetSha256,packetSha256,'bounded mode must use the exact frozen C2 packet from the in-memory baseline')
- const storeRoot=join(process.cwd(),'.bk6-test-build',`bk6-c3a-stage-store-${Date.now()}`);mkdirSync(storeRoot,{recursive:false})
+ const storeRoot=join(process.cwd(),'.bk6-test-build',`bk6-c3a-stage-store-${Date.now()}`)
  return runBK6C3AStressPath(stress,storeRoot,baseline)
 }
 function runBK6C3AStressPath(stress:any,storeRoot:string,baseline:any){
+ mkdirSync(storeRoot,{recursive:false})
  const packetSha256=carryoverDigest(stress),stageBytes:number[]=[],heapSamples:any[]=[]
+ const stageSummaries:any[]=[]
  const generationStart=performance.now(),tour=reviewCombinedMultistagePhysicalTour({packet:stress,expectedPacketSha256:packetSha256,stageSink:(report:any,index:number)=>{
   const key=`stage-${String(index+1).padStart(2,'0')}.json`,finalPath=join(storeRoot,key),temporaryPath=finalPath+'.tmp',json=JSON.stringify(report)
   writeFileSync(temporaryPath,json,{flag:'wx'});renameSync(temporaryPath,finalPath);stageBytes[index]=statSync(finalPath).size
+  const physical=report.physicalReceipt,ticks=physical.ticks??[]
+  const physicalReceiptBytes=carryoverMeasureStageSequence({header:{},stageCount:1,loadStage:()=>physical}).byteLength-13
+  assert.equal(physicalReceiptBytes,Buffer.byteLength(JSON.stringify(physical),'utf8'),'reported physical receipt byte size matches ordinary JSON serialization')
+  stageSummaries[index]={stage:index+1,distanceKm:stress.stages[index].input.distanceKm,starters:physical.classification.length,
+   finishers:report.sportingRows.filter((x:any)=>x.status==='finished').length,otl:report.sportingRows.filter((x:any)=>x.status==='otl').length,
+   ticks:ticks.length,splits:ticks.reduce((n:number,t:any)=>n+(t.separations?.length??0),0),contacts:ticks.reduce((n:number,t:any)=>n+(t.contacts?.length??0),0),
+   incidentEvents:physical.incidentEvents?.length??0,receiptBytes:physicalReceiptBytes,stageReportBytes:stageBytes[index],stageReportSha256:report.receiptSha256}
   heapSamples.push({phase:'generation',stage:index+1,heapMiB:process.memoryUsage().heapUsed/1048576})
   return key
  }}),generationMs=performance.now()-generationStart
- assert.equal(tour.stages.length,stress.stages.length);assert.equal(tour.stages.length,baseline?.stages.length??21)
+ assert.equal(tour.stages.length,stress.stages.length)
+ if(baseline)assert.equal(tour.stages.length,baseline.stages.length)
  const loadStage=(i:number,reference:any)=>{
   assert.equal(reference.storageKey,`stage-${String(i+1).padStart(2,'0')}.json`,'stage-store key must be canonical, ordered and path traversal free')
   const path=resolve(storeRoot,reference.storageKey);assert.equal(resolve(path),join(storeRoot,reference.storageKey))
@@ -287,8 +299,15 @@ function runBK6C3AStressPath(stress:any,storeRoot:string,baseline:any){
  const auditStart=performance.now(),ok=auditCombinedAccountingTourFromStageStore({packet:stress,expectedPacketSha256:packetSha256,receipt:tour,loadStageReport:loadStage}),auditMs=performance.now()-auditStart
  assert.equal(ok,true,'stored reports must pass the complete existing independent audit and mandatory physical replay')
  const physicalBytes=stageBytes.reduce((n:number,x:number)=>n+x,0),heap=process.memoryUsage().heapUsed/1048576
- console.log(`INFO BK6-C.3A ${stress.stages.length===21?'21-stage preparation run':'400km bounded equivalence'}: generationMs=${generationMs.toFixed(1)} independentAuditAndMandatoryReplayMs=${auditMs.toFixed(1)} streamedDigestMs=${digestMs.toFixed(1)} logicalReceiptBytes=${logical.byteLength} stageEvidenceBytes=${physicalBytes} stageReportCount=${references.length} gc=${tour.gc.length} heapAfterAuditMiB=${heap.toFixed(1)} stageHeapSamplesMiB=${heapSamples.map((x:any)=>`${x.phase}${x.stage}:${x.heapMiB.toFixed(0)}`).join(',')}`)
- if(baseline)console.log(`PASS BK6-C.3A exact 400km in-memory/stage-store equivalence: tourSha256=${logical.digest}; stage reports, physical receipts, classifications, GC and final ledger hashes match; complete audits and mandatory replays passed`)
+ for(const s of stageSummaries)console.log(`INFO BK6-C.3A stage${s.stage}: distanceKm=${s.distanceKm} starters=${s.starters} finishers=${s.finishers} OTL=${s.otl} ticks=${s.ticks} splits=${s.splits} contacts=${s.contacts} incidentEvents=${s.incidentEvents} receiptBytes=${s.receiptBytes} stageReportBytes=${s.stageReportBytes} stageReceiptSha256=${s.stageReportSha256}`)
+ console.log(`INFO BK6-C.3A ${stress.stages.length===21?'21-stage Grand Tour':'stage-store verification'}: generationMs=${generationMs.toFixed(1)} independentAuditAndMandatoryReplayMs=${auditMs.toFixed(1)} streamedDigestMs=${digestMs.toFixed(1)} logicalReceiptBytes=${logical.byteLength} stageEvidenceBytes=${physicalBytes} stageReportCount=${references.length} gc=${tour.gc.length} heapAfterAuditMiB=${heap.toFixed(1)} stageHeapSamplesMiB=${heapSamples.map((x:any)=>`${x.phase}${x.stage}:${x.heapMiB.toFixed(0)}`).join(',')}`)
+ if(stress.stages.length===21){
+  const marker={version:'043BK6_C3A_GRAND_TOUR_AUDIT_COMPLETE_V1',packetSha256,logicalTourSha256:logical.digest,stageCount:21,
+   stageReportSha256s:references.map((x:any)=>x.stageReportSha256),allStagesIndependentlyAudited:true,mandatoryPhysicalReplayPassed:true,
+   completedAtUtc:new Date().toISOString()}
+  writeFileSync(join(storeRoot,'audit-complete.json'),JSON.stringify(marker,null,2)+'\n',{flag:'wx'})
+  console.log(`PASS BK6-C.3A GRAND TOUR AUDIT COMPLETE: stages=21 tourSha256=${logical.digest} marker=${join(storeRoot,'audit-complete.json')}`)
+ }else if(baseline)console.log(`PASS BK6-C.3A exact 400km in-memory/stage-store equivalence: tourSha256=${logical.digest}; stage reports, physical receipts, classifications, GC and final ledger hashes match; complete audits and mandatory replays passed`)
  else console.log(`PASS BK6-C.3A staged ${references.length}-stage audit path`)
 }
 if(process.argv.includes('--prepare-grand-tour')){runBK6C3A('prepare-grand-tour');process.exit(0)}
@@ -533,6 +552,14 @@ if(process.argv.includes('--bk6-only')){
   const report=loadStored(index,ref);if(index===1)report.receipt.raceId=id(777);return report
  }}),/stored stage report hash/,'altered stored evidence is rejected before accepted hashes can be reused')
  console.log('PASS BK6-C.3A stage store rejects reordered, absent or altered reports and runs the unchanged audit path')
+ const automaticStoreRoot=join(process.cwd(),'.bk6-test-build',`bk6-stage-store-auto-mkdir-${Date.now()}`)
+ assert.equal(existsSync(automaticStoreRoot),false,'small fixture starts without a pre-created stage directory')
+ runBK6C3AStressPath(makeBK6Packet(24),automaticStoreRoot,null)
+ assert.ok(existsSync(join(automaticStoreRoot,'stage-01.json'))&&existsSync(join(automaticStoreRoot,'manifest.json')),
+  'shared BK6 stage-store runner initializes its destination before writing the first report')
+ assert.equal(existsSync(join(automaticStoreRoot,'audit-complete.json')),false,
+  'the 21-stage Grand Tour audit marker is not emitted for a small control fixture')
+ console.log('PASS BK6-C.3A shared stage-storage directory initialization with a small three-stage fixture')
  console.log('PASS BK6 adversarial tour checks reject OTL re-entry, wrong starters, forged GC/workload/resources, authority flags, schedule/race/evidence metadata, unknown receipt fields and roster drift')
  console.log('PASS BK6.1 versioned BK3/BK4 full-scale tour integration, sub-24 OTL continuation and singleton continuation')
  process.exit(0)
