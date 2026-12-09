@@ -1318,6 +1318,28 @@ node .bk6-test-build\legacy-step2d4.mjs
 git show --check --oneline HEAD
 ```
 
+## BK6-C.1 independent accounting audit hardening (2026-12-09)
+
+Hardened the tour ledger audit without adding another tour-wide physical replay. The audit now independently admits only the frozen 3–21-stage packet contract, verifies the complete immutable roster and ordered schedule, and validates exact tour, stage-report and receipt schemas. It checks per-stage authority flags, receipt versions/provenance, race/run/stage identities, schedule hashes, evidence and classification digests, prior-receipt chain, and rejects unknown receipt properties. BK6 stage evidence digests now bind the actual versioned physical receipt evidence; the legacy BK5 digest construction is unchanged. Singleton readiness is isolated to the internal BK6 admission path; the public legacy readiness API still enforces its two-rider minimum.
+
+Added rehashed adversarial coverage for forged authority flags, tour and stage schedule metadata, foreign race identity, physical evidence digest, unknown receipt fields and inter-stage rider capability/roster drift. Existing OTL exclusion/re-entry, starter filtering, cumulative GC, workload, resource, equipment, recovery and mandatory per-stage physical replay checks remain in place.
+
+**Verification:** BK6-only multistage acceptance passed, including 24/23/23 OTL continuation and both singleton controls; rehashed metadata and roster attacks were rejected. The BK5 audit-only and below-minimum-roster controls and the committed BK2/BK3/BK4 receipt-hash harness were rerun as compatibility checks (results recorded with this change). No long-distance stage, Grand Tour, contact search, hosted database, deployment or official-engine activation was performed. Owner acceptance remains **330/330** and the formal checklist remains **49/60**; BK6-C.1 realistic-distance work remains pending.
+
+**Reproduction (Windows CMD):**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedMultistageAccountingAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\multistage-c1-hardening.mjs
+node .bk6-test-build\multistage-c1-hardening.mjs --offline-only --bk6-only
+node .bk6-test-build\multistage-c1-hardening.mjs --offline-only --audit-only
+node .bk6-test-build\multistage-c1-hardening.mjs --offline-only --otl-floor-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes-c1.mjs
+node .bk6-test-build\legacy-hashes-c1.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
 ## BK6-B Step 2D.5 natural chained-contact fixture (2026-12-09; blocked)
 
 Added diagnostics to the existing valid 24-rider / 6 km topology test and ran six prevalidated variants, each through `runCombinedFullScalePhysicalStage` followed by `auditCombinedFullScaleReceipt` (which includes independent audit and mandatory deterministic replay). No variant generated a contact involving a newly merged group. The first five had two splits and zero contacts; the late-calm weather variant had one ordinary contact at `287.8191747671308 s / 2.1438992101246894 km`. No variant reached the intentional `allowSequential:false` guard. No full-race chained receipt was constructed or enabled.

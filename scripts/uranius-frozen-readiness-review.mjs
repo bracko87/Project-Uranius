@@ -35,7 +35,7 @@ export function normalizeFrozenPreparation(m){
  const workloadCompatible=n===null||(n.postStageFatigueMultiplier>=.75&&n.postStageFatigueMultiplier<=1.35)
  return {modifiers:n,legacyCompatible,workloadCompatible}
 }
-export function buildFrozenReadinessReview({source,expectedSourceSha256,minimumRosterSize=2}){
+function buildFrozenReadinessReviewInternal({source,expectedSourceSha256,minimumRosterSize=2}){
  req(source?.provenance===P&&source.completeSyntheticEvidence===true&&carryoverDigest(source)===expectedSourceSha256,'frozen source digest mismatch')
  req(fields(source,['provenance','completeSyntheticEvidence','raceId','stageId','runId','date','stageNumber','difficultyCategory','participants','riderRows','modifierRows','prior','expectedPriorSha256','recoveryReceipts']),'unexpected source fields')
  const {raceId,stageId,runId,date,stageNumber,participants,riderRows,modifierRows,prior,recoveryReceipts}=source
@@ -82,6 +82,11 @@ export function buildFrozenReadinessReview({source,expectedSourceSha256,minimumR
  }).sort(sort)
  const receipt={version:'043N_frozen_readiness_review_v1',provenance:P,raceId,stageId,runId,date,stageNumber,difficultyCategory:source.difficultyCategory,sourceSha256:expectedSourceSha256,priorSha256:source.expectedPriorSha256,rows,...flags()}
  return {receipt,sha256:carryoverDigest(receipt)}
+}
+// Keep the public legacy binder fixed at its historical two-rider minimum.
+// Singleton admission is available only through the explicit BK6 tour binder.
+export function buildFrozenReadinessReview({source,expectedSourceSha256}){
+ return buildFrozenReadinessReviewInternal({source,expectedSourceSha256})
 }
 export function bindLegacyReadiness({source,expectedSourceSha256,input}){
  const {receipt,sha256}=buildFrozenReadinessReview({source,expectedSourceSha256})
@@ -159,7 +164,7 @@ export function bindTourStageReadiness({source,expectedSourceSha256,input,minimu
 export function bindBK6TourStageReadiness({source,expectedSourceSha256,input}){
  req(source?.provenance===P&&source.completeSyntheticEvidence===true&&carryoverDigest(source)===expectedSourceSha256,'BK6 frozen tour source digest mismatch')
  if(source.stageNumber===1){
-  const ready=buildFrozenReadinessReview({source,expectedSourceSha256,minimumRosterSize:1})
+  const ready=buildFrozenReadinessReviewInternal({source,expectedSourceSha256,minimumRosterSize:1})
   return bindMixedReceipt(ready,input,1)
  }
  return bindTourStageReadiness({source,expectedSourceSha256,input,minimumStarters:1})

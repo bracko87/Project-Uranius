@@ -20,6 +20,8 @@ const BK6_OPT_IN=Object.freeze({version:'043BK6_combined_multistage_v1',enabled:
 const uuid=(x:any)=>typeof x==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(x)
 const day=(x:string)=>{req(/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString().slice(0,10)===x,'invalid stage date');return Date.parse(x)/86400000}
 const uniq=(a:any[],f:(x:any)=>string)=>Array.isArray(a)&&new Set(a.map(f)).size===a.length
+const exactKeys=(x:any,keys:readonly string[])=>!!x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).sort().join(',')===[...keys].sort().join(',')
+const allowedKeys=(x:any,keys:readonly string[])=>!!x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).every(k=>keys.includes(k))
 const round=(x:number)=>Math.round((x+Number.EPSILON)*1e6)/1e6
 const resourceKey=(x:any)=>x.resourceType+':'+x.resourceId
 function canonicalPhysical(mode:string,e:any){
@@ -272,7 +274,7 @@ export function reviewCombinedAccountingTour({packet,expectedPacketSha256}:{pack
    .sort((a:any,b:any)=>a.totalTimeSeconds-b.totalTimeSeconds||a.rankSum-b.rankSum||a.riderId.localeCompare(b.riderId)).map((x:any,i:number,all:any[])=>({...x,rank:i+1,gapSeconds:x.totalTimeSeconds-all[0].totalTimeSeconds}))
   req(gc.length>0,'no cumulative finishers')
   const receiptRow={version:bk6?'043BK6_full_scale_tour_stage_v1':'043BK5_combined_tour_stage_v1',provenance:P,raceId,stageId:input.stageId,stageNumber:index+1,runId,date,scheduleSha256,priorSha256:prior?.combinedReceiptSha256??null,runHistory:[...(prior?.runHistory??[]),runId],riders,resources:resourceRows,gc,
-   mode,physicalEvidenceSha256:carryoverDigest(frozen),physicalReceiptSha256:carryoverDigest(receipt),physicalClassificationSha256:carryoverDigest(physical),fatiguePolicy:weather,workloadSha256:carryoverDigest(riders.map((x:any)=>x.workload)),...flags()}
+   mode,physicalEvidenceSha256:carryoverDigest(bk6?receipt.evidence:frozen),physicalReceiptSha256:carryoverDigest(receipt),physicalClassificationSha256:carryoverDigest(physical),fatiguePolicy:weather,workloadSha256:carryoverDigest(riders.map((x:any)=>x.workload)),...flags()}
   reports.push({stageId:input.stageId,stageNumber:index+1,ready,readinessSha256:bound.readinessSha256,recoveryReceipts:nights,physicalReceipt:receipt,physicalClassification:physical,sportingRows:rows,resources:resourceRows,gc,fatiguePolicy:weather,receipt:receiptRow,receiptSha256:carryoverDigest(receiptRow)})
   prior={version:'043AH_tour_stage_receipt_v1',provenance:P,official:false,hostedWriteAllowed:false,accountingAllowed:false,raceId,stageId:input.stageId,stageNumber:index+1,date,runHistory:receiptRow.runHistory,combinedReceiptSha256:carryoverDigest(receiptRow),riders:riders.map((x:any)=>({riderId:x.riderId,teamId:x.teamId,status:x.status,persistedFatigue:x.persistedFatigue,availabilityStatus:x.availabilityStatus,selectionBlocked:x.selectionBlocked,withdrawal:x.withdrawal,injuries:x.injuries})),resources,gc}
  }
@@ -283,22 +285,69 @@ export function reviewCombinedAccountingTour({packet,expectedPacketSha256}:{pack
  * reconciles post-stage fatigue, reserves, resource continuity and GC before
  * the final deterministic tour replay comparison. */
 export function auditCombinedAccountingTour({packet,expectedPacketSha256,receipt:tour}:{packet:any;expectedPacketSha256:string;receipt:any}){
- req(packet?.combinedAccounting===true&&carryoverDigest(packet)===expectedPacketSha256,'combined tour packet hash mismatch')
+ req(packet?.provenance===P&&packet.combinedAccounting===true&&carryoverDigest(packet)===expectedPacketSha256,'combined tour packet hash mismatch')
  const bk6=packet.bk6!==undefined
  req(Object.keys(packet).sort().join(',')===(bk6?'bk6,combinedAccounting,firstSource,initialResources,provenance,stages':'combinedAccounting,firstSource,initialResources,provenance,stages')&&
-  (bk6?carryoverDigest(packet.bk6)===carryoverDigest(BK6_OPT_IN):packet.bk6===undefined)&&
-  tour?.version===(bk6?'043BK6_full_scale_combined_multistage_v1':'043BK5_combined_multistage_accounting_v1')&&
-  tour.official===false&&tour.hostedWriteAllowed===false&&tour.accountingAllowed===false&&tour.authoritativeSourceVerified===false&&tour.finalClassificationVerified===false&&tour.stages.length===packet.stages.length,
-  'tour authority, versioned opt-in or complete stage ledger mismatch')
+  (bk6?carryoverDigest(packet.bk6)===carryoverDigest(BK6_OPT_IN):packet.bk6===undefined),
+  'unknown or malformed accounting packet fields')
+ req(Array.isArray(packet.stages)&&packet.stages.length>=3&&packet.stages.length<=21&&Array.isArray(packet.initialResources)&&
+  uniq(packet.initialResources,resourceKey)&&packet.firstSource?.stageNumber===1&&packet.firstSource.provenance===P&&
+  packet.firstSource.completeSyntheticEvidence===true&&packet.firstSource.raceId===packet.stages[0]?.input?.raceId&&
+  packet.firstSource.stageId===packet.stages[0]?.input?.stageId&&packet.firstSource.runId===packet.stages[0]?.runId&&
+  packet.firstSource.date===packet.stages[0]?.date&&packet.firstSource.difficultyCategory===packet.stages[0]?.difficultyCategory&&
+  day(packet.firstSource.date),'frozen 3-21 stage packet and first-stage source contract is invalid')
+ const auditRaceId=packet.firstSource.raceId,seenStageIds=new Set<string>(),seenRunIds=new Set<string>(),seenSeeds=new Set<any>()
+ const stageDescriptorKeys=['combinedPhysical','context','date','difficultyCategory','equipmentPerformanceRows','equipmentTerrainProfile','input','mechanicalBinding','energyBinding','modifierRows','policy','recovery','resourceRequests','runId','weatherCancelled']
+ const requiredStageDescriptorKeys=['combinedPhysical','context','date','difficultyCategory','input','modifierRows','policy','recovery','resourceRequests','runId','weatherCancelled']
+ const rosterIdentity=(input:any)=>carryoverDigest({
+  riders:input.riders.map((r:any)=>({riderId:r.riderId,teamId:r.teamId,riderName:r.riderName??null,teamName:r.teamName??null,role:r.role??null,attributes:r.attributes})).sort((a:any,b:any)=>a.riderId.localeCompare(b.riderId)),
+  teams:input.teams.map((t:any)=>({teamId:t.teamId,teamName:t.teamName,captainRiderId:t.captainRiderId,riderIds:[...t.riderIds].sort()})).sort((a:any,b:any)=>a.teamId.localeCompare(b.teamId))
+ })
+ let originalRosterDigest:string|null=null,previousPacketDate:string|null=null
+ for(const [index,descriptor] of packet.stages.entries()){
+  const input=descriptor?.input
+  req(allowedKeys(descriptor,stageDescriptorKeys)&&requiredStageDescriptorKeys.every((k:string)=>Object.hasOwn(descriptor,k)),
+   'frozen stage descriptor schema is invalid')
+  req(Array.isArray(input?.riders)&&Array.isArray(input?.teams)&&input.riders.length>=(bk6?1:24)&&input.riders.length<=200&&
+   uniq(input.riders,(r:any)=>r.riderId)&&uniq(input.teams,(t:any)=>t.teamId)&&uuid(input.stageId)&&uuid(descriptor.runId)&&
+   typeof input.seed==='string'&&input.seed.length>0&&input.raceId===auditRaceId&&input.stageFormat==='road_race'&&Array.isArray(input.orders)&&input.orders.length===0&&
+   descriptor.weatherCancelled===false&&day(descriptor.date)&&input.settings?.tickSeconds>0&&
+   !seenStageIds.has(input.stageId)&&!seenRunIds.has(descriptor.runId)&&!seenSeeds.has(input.seed)&&
+   (!previousPacketDate||(day(descriptor.date)-day(previousPacketDate)>=1&&day(descriptor.date)-day(previousPacketDate)<=7)),
+   'frozen stage identities, exclusive modes, or schedule order are invalid')
+  const mode=descriptor.combinedPhysical?.mode
+  req(['043BK1_combined_surface_terrain_weather_v1','043BK2_combined_group_pursuit_v1','043BK3_combined_crosswind_echelon_v1','043BK4_combined_incident_equipment_v1'].includes(mode)&&
+   (!bk6||mode==='043BK3_combined_crosswind_echelon_v1'||mode==='043BK4_combined_incident_equipment_v1'),
+   'frozen stage mode is outside the admitted BK6/BK5 matrix')
+  const identity=rosterIdentity(input)
+  req(originalRosterDigest===null||identity===originalRosterDigest,`original full tour roster or rider/team identity changed between stages (stage ${index+1})`)
+  originalRosterDigest??=identity;seenStageIds.add(input.stageId);seenRunIds.add(descriptor.runId);seenSeeds.add(input.seed);previousPacketDate=descriptor.date
+ }
+ const tourKeys=['accountingAllowed','authoritativeSourceVerified','finalClassificationVerified','finalReceiptSha256','gc','gcSha256','hostedWriteAllowed','official','schedule','scheduleSha256','stages','version']
+ req(exactKeys(tour,tourKeys)&&tour.version===(bk6?'043BK6_full_scale_combined_multistage_v1':'043BK5_combined_multistage_accounting_v1')&&
+  tour.official===false&&tour.hostedWriteAllowed===false&&tour.accountingAllowed===false&&tour.authoritativeSourceVerified===false&&
+  tour.finalClassificationVerified===false&&Array.isArray(tour.stages)&&tour.stages.length===packet.stages.length,
+  'tour receipt schema, authority flags, version, or complete stage ledger mismatch')
  const expectedSchedule=packet.stages.map((s:any,i:number)=>({stageId:s.input.stageId,stageNumber:i+1,runId:s.runId,date:s.date,weatherCancelled:false}))
- req(carryoverDigest(tour.schedule)===carryoverDigest(expectedSchedule)&&tour.scheduleSha256===carryoverDigest(expectedSchedule),'frozen stage schedule differs from the tour header')
+ const expectedScheduleSha256=carryoverDigest(expectedSchedule)
+ req(carryoverDigest(tour.schedule)===expectedScheduleSha256&&tour.scheduleSha256===expectedScheduleSha256,'frozen stage schedule differs from the tour header')
  let previous:any=null,previousGc:any[]=[],previousResources=packet.initialResources.map(resourceState),previousDate:string|null=null,previousStageId:string|null=null
  for(const [i,s] of tour.stages.entries()){
   const descriptor=packet.stages[i],stage=s.receipt,physical=s.physicalReceipt,mode=stage.mode,input=descriptor.input
+  const stageReportKeys=['fatiguePolicy','gc','physicalClassification','physicalReceipt','readinessSha256','ready','receipt','receiptSha256','recoveryReceipts','resources','sportingRows','stageId','stageNumber']
+  const stageReceiptKeys=['accountingAllowed','authoritativeSourceVerified','date','fatiguePolicy','finalClassificationVerified','gc','hostedWriteAllowed','mode','official',
+   'physicalClassificationSha256','physicalEvidenceSha256','physicalReceiptSha256','priorSha256','provenance','raceId','riders','resources','runHistory','runId',
+   'scheduleSha256','stageId','stageNumber','version','workloadSha256']
+  req(exactKeys(s,stageReportKeys)&&exactKeys(stage,stageReceiptKeys)&&s.stageId===input.stageId&&s.stageNumber===i+1,
+   'stage report or receipt contains missing/unknown fields or incorrect stage identity')
   if(bk6)req(mode==='043BK3_combined_crosswind_echelon_v1'||mode==='043BK4_combined_incident_equipment_v1',
    'BK6 audit found a stage outside its admitted BK3/BK4 runner matrix')
-  req(stage.stageNumber===i+1&&stage.stageId===input.stageId&&stage.runId===descriptor.runId&&stage.date===descriptor.date&&stage.priorSha256===(previous?carryoverDigest(previous):null)&&
-   carryoverDigest(stage.runHistory)===carryoverDigest([...(i?tour.stages[i-1].receipt.runHistory:[]),descriptor.runId]),'stage order or chained prior receipt mismatch')
+  req(stage.provenance===P&&stage.raceId===auditRaceId&&stage.stageNumber===i+1&&stage.stageId===input.stageId&&stage.runId===descriptor.runId&&
+   stage.date===descriptor.date&&stage.scheduleSha256===expectedScheduleSha256&&stage.official===false&&stage.hostedWriteAllowed===false&&
+   stage.accountingAllowed===false&&stage.authoritativeSourceVerified===false&&stage.finalClassificationVerified===false&&
+   stage.priorSha256===(previous?carryoverDigest(previous):null)&&
+   carryoverDigest(stage.runHistory)===carryoverDigest([...(i?tour.stages[i-1].receipt.runHistory:[]),descriptor.runId]),
+   'stage provenance, race identity, schedule hash, authority flags, or chained prior receipt mismatch')
   req(stage.version===(bk6?'043BK6_full_scale_tour_stage_v1':'043BK5_combined_tour_stage_v1')&&carryoverDigest(stage)===s.receiptSha256&&stage.physicalReceiptSha256===carryoverDigest(physical)&&stage.physicalClassificationSha256===carryoverDigest(physical.classification),'stage or physical receipt checksum mismatch')
   const e=physical.evidence
   if(bk6){
@@ -406,6 +455,8 @@ export function auditCombinedAccountingTour({packet,expectedPacketSha256,receipt
    })}
   }
   if(bk6)expectedEvidence=fullScaleEvidence(mode,expectedEvidence)
+  req(stage.physicalEvidenceSha256===carryoverDigest(expectedEvidence),
+   'stage physical evidence digest differs from the independently reconstructed frozen physical input')
   req(carryoverDigest(physical.evidence)===carryoverDigest(expectedEvidence),'physical engine evidence does not use audited readiness, supply, equipment, and carried resource state')
 
   const slices=physical.ticks.flatMap((t:any)=>Array.isArray(t.groups)?t.groups.flatMap((g:any)=>g.slices??[]):t.movement?.slices??[])

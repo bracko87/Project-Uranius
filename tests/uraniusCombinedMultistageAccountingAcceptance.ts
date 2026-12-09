@@ -3,6 +3,7 @@ import {performance} from 'node:perf_hooks'
 import {reviewCombinedMultistagePhysicalTour,reviewMultistagePhysicalTour} from '../scripts/uranius-multistage-physical-tour-review'
 import {auditCombinedAccountingTour,reviewCombinedSportingProjection} from '../scripts/uranius-combined-multistage-accounting-review'
 import {reviewOfficialRaceNight} from '../scripts/uranius-original-fatigue-review.mjs'
+import {buildFrozenReadinessReview} from '../scripts/uranius-frozen-readiness-review.mjs'
 import {createCanonicalHashedValue} from '../src/race-engine/simulation/canonicalSerialization'
 import {carryoverDigest} from '../scripts/uranius-multistage-carryover-review.mjs'
 import {DEFAULT_CROSSWIND_REVIEW_POLICY} from '../scripts/uranius-crosswind-separation-review'
@@ -202,6 +203,8 @@ if(process.argv.includes('--bk6-only')){
  const solo=makeBK6Packet(1)
  solo.stages[0].combinedPhysical={mode:'043BK3_combined_crosswind_echelon_v1',evidence:structuredClone(solo.stages[1].combinedPhysical.evidence)}
  solo.stages[0].combinedPhysical.evidence.stage=solo.stages[0].input
+ assert.throws(()=>buildFrozenReadinessReview({source:solo.firstSource,expectedSourceSha256:carryoverDigest(solo.firstSource),minimumRosterSize:1}),
+  /complete unique roster required/,'the public legacy readiness API retains its two-rider minimum')
  const soloStart=performance.now(),soloOut=run(solo),soloMs=performance.now()-soloStart
  assert.deepEqual(soloOut.stages.map((s:any)=>s.physicalReceipt.classification.length),[1,1,1],
   'an explicit BK6 first-stage singleton must remain eligible across the frozen tour schedule')
@@ -243,7 +246,30 @@ if(process.argv.includes('--bk6-only')){
  const invalidResource=structuredClone(bk6Out);invalidResource.stages[1].receipt.resources[0].before.quantity+=1
  assert.throws(()=>auditCombinedAccountingTour({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),receipt:rehashStageChain(invalidResource)}),/resource allocation quantity, consumption, mileage wear, ownership, or condition continuity/,
   'incorrect cross-stage inventory carryover is independently rejected')
- console.log('PASS BK6 adversarial tour checks reject OTL re-entry, wrong starter filtering, forged cumulative GC, duplicated workload and invalid resource carryover')
+ const forgedAuthority=structuredClone(bk6Out);forgedAuthority.stages[0].receipt.official=true;rehashStageChain(forgedAuthority)
+ assert.throws(()=>auditCombinedAccountingTour({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),receipt:forgedAuthority}),/authority flags/,
+  'rehashed stage authority escalation is independently rejected')
+ const alteredSchedule=structuredClone(bk6Out);alteredSchedule.schedule[0].date='2026-01-07';alteredSchedule.scheduleSha256=carryoverDigest(alteredSchedule.schedule)
+ assert.throws(()=>auditCombinedAccountingTour({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),receipt:alteredSchedule}),/frozen stage schedule/,
+  'forged and rehashed schedule metadata is independently rejected')
+ const wrongStageScheduleHash=structuredClone(bk6Out);wrongStageScheduleHash.stages[0].receipt.scheduleSha256='forged';rehashStageChain(wrongStageScheduleHash)
+ assert.throws(()=>auditCombinedAccountingTour({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),receipt:wrongStageScheduleHash}),/schedule hash/,
+  'rehashed per-stage schedule digest forgery is independently rejected')
+ const wrongRaceIdentity=structuredClone(bk6Out);wrongRaceIdentity.stages[0].receipt.raceId=id(77);rehashStageChain(wrongRaceIdentity)
+ assert.throws(()=>auditCombinedAccountingTour({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),receipt:wrongRaceIdentity}),/race identity/,
+  'rehashed foreign race identity is independently rejected')
+ const wrongEvidenceDigest=structuredClone(bk6Out);wrongEvidenceDigest.stages[0].receipt.physicalEvidenceSha256='forged';rehashStageChain(wrongEvidenceDigest)
+ assert.throws(()=>auditCombinedAccountingTour({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),receipt:wrongEvidenceDigest}),/physical evidence digest/,
+  'rehashed physical evidence digest forgery is independently rejected')
+ const unknownReceiptField=structuredClone(bk6Out);unknownReceiptField.stages[0].receipt.unreviewedField='forged';rehashStageChain(unknownReceiptField)
+ assert.throws(()=>auditCombinedAccountingTour({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),receipt:unknownReceiptField}),/missing\/unknown fields/,
+  'rehashed unknown stage receipt fields are rejected')
+ const rosterDrift=structuredClone(bk6),driftingRider=rosterDrift.stages[1].input.riders[0]
+ rosterDrift.stages[1].input.riders[0]={...driftingRider,attributes:{...driftingRider.attributes}}
+ rosterDrift.stages[1].input.riders[0].attributes.flat++
+ assert.throws(()=>auditCombinedAccountingTour({packet:rosterDrift,expectedPacketSha256:carryoverDigest(rosterDrift),receipt:bk6Out}),/original full tour roster/,
+  'a newly hashed packet cannot alter rider capabilities between stages')
+ console.log('PASS BK6 adversarial tour checks reject OTL re-entry, wrong starters, forged GC/workload/resources, authority flags, schedule/race/evidence metadata, unknown receipt fields and roster drift')
  console.log('PASS BK6.1 versioned BK3/BK4 full-scale tour integration, sub-24 OTL continuation and singleton continuation')
  process.exit(0)
 }
