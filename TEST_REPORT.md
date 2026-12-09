@@ -1538,3 +1538,39 @@ Source inspection confirms the shared chronological scheduler already recomputes
 The next bounded fixture should use the existing admitted 24-rider / 6 km packet shape and natural split ancestry `A -> B -> C` from rear to front. One frozen, valid course/weather/rider-attribute variant should cause B to physically contact C and then A to physically contact the recomputed BC group later in that same tick. Keep the approved tick size and coefficients; do not synthesize contact events. First validate exactly one frozen candidate and inspect the physical trajectories. If it produces the sequential intersections, run the actual full-scale runner, independent audit, adversarial receipt checks and mandatory replay. Only then consider a private runner predicate scoped to `BK6_TOPOLOGY && BK3 context && no BK4 extension`; do not open a public opt-in. The current fixture is known not to reach this state: its third group trails by 118.950561 m, at 15.317663 km/h against a 19.390868 km/h merged suffix, and the gap grows. No variants or broad search were run in this assignment.
 
 Owner acceptance remains **330/330** and the formal checklist remains **49/60**. This report does not mark a task or milestone passed.
+
+## BK6-B analytical contact feasibility (2026-12-09; stopped before a new candidate)
+
+Inspected the canonical `bk2Physics`, `bk2Movement`, `detectDisjointContactCandidates` and `scheduleChronologicalContactPairs` paths. Physics composes group terrain pace, cobble group factor and local weather speed, then applies maximum/traction caps; movement integrates those values over course/weather boundaries. Candidate discovery resolves target aliases and solves geometric intersections over overlapping physical paths. Pursuit eligibility is not used to suppress physical intersections: `target_not_front` can still yield incidental contact. The full runner remains `allowSequential:false`; BK4 incident chains remain fail-closed.
+
+Re-ran only the existing frozen 24-rider / 6 km candidate from `tests/uraniusBK6SequentialFullScaleRaceAcceptance.ts` to capture the first intervals after its two natural splits. It again produced 24 classified riders, the same splits at 30 s / 0.226966 km and 60 s / 0.409708 km, zero contacts, and a passing full independent receipt audit plus mandatory deterministic replay. No new race candidate or parameter search was run.
+
+| Interval / cohort | Opening km | Ending km | Mean km/h | Target | Opening gap to target | Ending gap |
+|---|---:|---:|---:|---|---:|---:|
+| 30–60 s C (`g0`, 8 riders) | 0.226966000 | 0.543676000 | 38.005200000 | — | — | — |
+| 30–60 s A+B (`g0:cobble:30`, 16 riders) | 0.226966000 | 0.409708000 | 21.929040000 | C | 0 | 0.133968000 km |
+| 60–90 s C (`g0`, 8 riders) | 0.543676000 | 0.817123249 | 32.813669937 | — | — | — |
+| 60–90 s B (`g0:cobble:30`, 8 riders) | 0.409708000 | 0.614508000 | 24.576000000 | C | 0.133968000 km | 0.202615249 km |
+| 60–90 s A (`g0:cobble:30:cobble:60`, 8 riders) | 0.409708000 | 0.570500000 | 19.295040000 | B | 0 | 0.044008000 km |
+
+At the first interval with all three groups, B–C relative speed is **−8.237669937 km/h**. Closing the 0.133968 km opening gap in 30 seconds requires at least **+16.076160000 km/h** relative speed. Instead, the gap grows by 0.068647249 km. A and B start at the same split position; A is **5.280960000 km/h slower**, so their separation grows immediately. The zero-offset co-location at the split is not a later physical catch. B's pursuit witness is eligible (`weakening_wind`, crosswind 0, threshold 15); A's `target_not_front` is an eligibility classification only and has no bearing on the geometric result.
+
+For both contact orders, the recomputed merge also lacks a viable second pursuit in this frozen cohort. Using the same canonical terrain and cobble calculations at gradients 0%, the actual 6.037735849%, 12%, 20% and 30%, and asphalt/moderate/severe cobble, the tested cohort pace order stays A < B < C, A < BC, and AB < C. At the actual climb gradient with severe cobble, speeds are A **16.739357**, B **21.320839**, C **26.976521**, AB **19.024477**, BC **23.829370 km/h**. Thus B cannot contact C and A is slower than the recomputed BC cohort; for the alternate A→B order, A cannot catch B and AB remains slower than C.
+
+The valid energy endpoint check (0 versus 100 energy, using `calculateGroupTerrainPace` and the canonical combined speed composition) also leaves these inequalities unchanged at the same sampled gradients on asphalt and severe cobble. At 6.037735849% / severe cobble: B at 100 energy is **21.320839** versus C at 0 energy **25.320156**; A at 100 is **16.739357** versus B at 0 **19.956639**; AB at 0 is **17.861076** versus C at 100 **26.976521**; and A at 100 is **16.739357** versus BC at 0 **22.302354 km/h**. The frozen course has one constant bearing, calm wind and a severe-cobble-to-asphalt boundary; these inputs provide no group-specific weather advantage. The tested terrain/surface/energy range therefore cannot reverse either required sequence for these riders while close. A different synthetic roster or course/weather packet could change relative pace, but no specific dual-intersection candidate has been analytically established, so no additional fixture was authorized or attempted.
+
+**Result:** stop before constructing a new race candidate, as required. Existing full-runner sequential contacts remain disabled and BK4 incident chains remain fail-closed. This work does not claim sequential receipt auditing/replay acceptance. Owner acceptance remains **330/330** and the formal checklist remains **49/60**.
+
+**Verification:** the same frozen candidate was rerun with the early-interval diagnostics: generation **131.0 ms** and full-scale independent audit plus mandatory deterministic replay **321.2 ms**; all assertions passed. The committed historical hash harness passed **3/3** with exact BK2 `72635c295073dc23`, BK3 `759b80c5036471bb` and BK4 `a2766d3c06125cd1`. Only the focused candidate and hash harness were run; no broad regression suite or long-distance benchmark was repeated.
+
+**Windows CMD reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6SequentialFullScaleRaceAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-sequential-full-race-candidate.mjs
+node .bk6-test-build\bk6-sequential-full-race-candidate.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes-bk6-chain.mjs
+node .bk6-test-build\legacy-hashes-bk6-chain.mjs
+git diff --check
+git show --check --oneline HEAD
+```
