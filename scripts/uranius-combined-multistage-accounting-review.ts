@@ -154,9 +154,10 @@ function fatigueMultiplier(receipt:any){
  return {multiplier:values.length?Math.max(...values):1,observedSliceCount:values.length,policy:'max_observed_canonical_slice_fatigue_gain_multiplier_v1'}
 }
 function resourceState(r:any){req(r&&['equipment','asset','supply'].includes(r.resourceType)&&typeof r.resourceId==='string'&&uuid(r.teamId),'invalid resource identity');return structuredClone(r)}
-export function reviewCombinedAccountingTour({packet,expectedPacketSha256}:{packet:any;expectedPacketSha256:string}):any{
+export function reviewCombinedAccountingTour({packet,expectedPacketSha256,stageSink}:{packet:any;expectedPacketSha256:string;stageSink?:(stageReport:any,index:number)=>string}):any{
  req(packet?.provenance===P&&packet.combinedAccounting===true&&carryoverDigest(packet)===expectedPacketSha256,'frozen explicit combined accounting opt-in required')
  const bk6=packet.bk6!==undefined
+ req(stageSink===undefined||bk6&&typeof stageSink==='function','stage-by-stage receipt storage is admitted only by explicit BK6 opt-in')
  req(Object.keys(packet).sort().join(',')===(bk6?'bk6,combinedAccounting,firstSource,initialResources,provenance,stages':'combinedAccounting,firstSource,initialResources,provenance,stages'),
   'unknown or mixed accounting package fields')
  if(bk6)req(carryoverDigest(packet.bk6)===carryoverDigest(BK6_OPT_IN),'explicit versioned BK6 full-scale tour opt-in required')
@@ -275,7 +276,12 @@ export function reviewCombinedAccountingTour({packet,expectedPacketSha256}:{pack
   req(gc.length>0,'no cumulative finishers')
   const receiptRow={version:bk6?'043BK6_full_scale_tour_stage_v1':'043BK5_combined_tour_stage_v1',provenance:P,raceId,stageId:input.stageId,stageNumber:index+1,runId,date,scheduleSha256,priorSha256:prior?.combinedReceiptSha256??null,runHistory:[...(prior?.runHistory??[]),runId],riders,resources:resourceRows,gc,
    mode,physicalEvidenceSha256:carryoverDigest(bk6?receipt.evidence:frozen),physicalReceiptSha256:carryoverDigest(receipt),physicalClassificationSha256:carryoverDigest(physical),fatiguePolicy:weather,workloadSha256:carryoverDigest(riders.map((x:any)=>x.workload)),...flags()}
-  reports.push({stageId:input.stageId,stageNumber:index+1,ready,readinessSha256:bound.readinessSha256,recoveryReceipts:nights,physicalReceipt:receipt,physicalClassification:physical,sportingRows:rows,resources:resourceRows,gc,fatiguePolicy:weather,receipt:receiptRow,receiptSha256:carryoverDigest(receiptRow)})
+  const stageReport={stageId:input.stageId,stageNumber:index+1,ready,readinessSha256:bound.readinessSha256,recoveryReceipts:nights,physicalReceipt:receipt,physicalClassification:physical,sportingRows:rows,resources:resourceRows,gc,fatiguePolicy:weather,receipt:receiptRow,receiptSha256:carryoverDigest(receiptRow)}
+  if(stageSink){
+   const storageKey=stageSink(stageReport,index)
+   req(typeof storageKey==='string'&&storageKey.length>0&&storageKey.length<=512,'stage store must return a bounded stable storage key')
+   reports.push({stageId:stageReport.stageId,stageNumber:stageReport.stageNumber,receiptSha256:stageReport.receiptSha256,stageReportSha256:carryoverDigest(stageReport),storageKey})
+  }else reports.push(stageReport)
   prior={version:'043AH_tour_stage_receipt_v1',provenance:P,official:false,hostedWriteAllowed:false,accountingAllowed:false,raceId,stageId:input.stageId,stageNumber:index+1,date,runHistory:receiptRow.runHistory,combinedReceiptSha256:carryoverDigest(receiptRow),riders:riders.map((x:any)=>({riderId:x.riderId,teamId:x.teamId,status:x.status,persistedFatigue:x.persistedFatigue,availabilityStatus:x.availabilityStatus,selectionBlocked:x.selectionBlocked,withdrawal:x.withdrawal,injuries:x.injuries})),resources,gc}
  }
  return {version:bk6?'043BK6_full_scale_combined_multistage_v1':'043BK5_combined_multistage_accounting_v1',schedule,scheduleSha256,stages:reports,gc,gcSha256:carryoverDigest(gc),finalReceiptSha256:carryoverDigest(prior),...flags()}
@@ -284,7 +290,7 @@ export function reviewCombinedAccountingTour({packet,expectedPacketSha256}:{pack
 /** Independent ledger pass: audits each native physical receipt first, then
  * reconciles post-stage fatigue, reserves, resource continuity and GC before
  * the final deterministic tour replay comparison. */
-export function auditCombinedAccountingTour({packet,expectedPacketSha256,receipt:tour}:{packet:any;expectedPacketSha256:string;receipt:any}){
+function auditCombinedAccountingTourInternal({packet,expectedPacketSha256,receipt:tour}:{packet:any;expectedPacketSha256:string;receipt:any},stageReader?:(index:number,reference:any)=>any){
  req(packet?.provenance===P&&packet.combinedAccounting===true&&carryoverDigest(packet)===expectedPacketSha256,'combined tour packet hash mismatch')
  const bk6=packet.bk6!==undefined
  req(Object.keys(packet).sort().join(',')===(bk6?'bk6,combinedAccounting,firstSource,initialResources,provenance,stages':'combinedAccounting,firstSource,initialResources,provenance,stages')&&
@@ -328,11 +334,20 @@ export function auditCombinedAccountingTour({packet,expectedPacketSha256,receipt
   tour.official===false&&tour.hostedWriteAllowed===false&&tour.accountingAllowed===false&&tour.authoritativeSourceVerified===false&&
   tour.finalClassificationVerified===false&&Array.isArray(tour.stages)&&tour.stages.length===packet.stages.length,
   'tour receipt schema, authority flags, version, or complete stage ledger mismatch')
+ req(stageReader===undefined||bk6,'stage-store audit loading is BK6-only')
  const expectedSchedule=packet.stages.map((s:any,i:number)=>({stageId:s.input.stageId,stageNumber:i+1,runId:s.runId,date:s.date,weatherCancelled:false}))
  const expectedScheduleSha256=carryoverDigest(expectedSchedule)
  req(carryoverDigest(tour.schedule)===expectedScheduleSha256&&tour.scheduleSha256===expectedScheduleSha256,'frozen stage schedule differs from the tour header')
  let previous:any=null,previousGc:any[]=[],previousResources=packet.initialResources.map(resourceState),previousDate:string|null=null,previousStageId:string|null=null
- for(const [i,s] of tour.stages.entries()){
+  for(const [i,reference] of tour.stages.entries()){
+   if(stageReader)req(exactKeys(reference,['receiptSha256','stageId','stageNumber','stageReportSha256','storageKey'])&&
+    reference.stageId===packet.stages[i].input.stageId&&reference.stageNumber===i+1&&typeof reference.storageKey==='string'&&
+    typeof reference.receiptSha256==='string'&&typeof reference.stageReportSha256==='string',
+    'invalid or reordered BK6 stage-store reference')
+   let s=stageReader?stageReader(i,reference):reference
+   if(stageReader)req(exactKeys(s,['fatiguePolicy','gc','physicalClassification','physicalReceipt','readinessSha256','ready','receipt','receiptSha256','recoveryReceipts','resources','sportingRows','stageId','stageNumber'])&&
+    s.stageId===reference.stageId&&s.stageNumber===reference.stageNumber&&s.receiptSha256===reference.receiptSha256&&
+    carryoverDigest(s)===reference.stageReportSha256,'stored stage report hash, order or identity mismatch')
   const descriptor=packet.stages[i],stage=s.receipt,physical=s.physicalReceipt,mode=stage.mode,input=descriptor.input
   const stageReportKeys=['fatiguePolicy','gc','physicalClassification','physicalReceipt','readinessSha256','ready','receipt','receiptSha256','recoveryReceipts','resources','sportingRows','stageId','stageNumber']
   const stageReceiptKeys=['accountingAllowed','authoritativeSourceVerified','date','fatiguePolicy','finalClassificationVerified','gc','hostedWriteAllowed','mode','official',
@@ -346,7 +361,7 @@ export function auditCombinedAccountingTour({packet,expectedPacketSha256,receipt
    stage.date===descriptor.date&&stage.scheduleSha256===expectedScheduleSha256&&stage.official===false&&stage.hostedWriteAllowed===false&&
    stage.accountingAllowed===false&&stage.authoritativeSourceVerified===false&&stage.finalClassificationVerified===false&&
    stage.priorSha256===(previous?carryoverDigest(previous):null)&&
-   carryoverDigest(stage.runHistory)===carryoverDigest([...(i?tour.stages[i-1].receipt.runHistory:[]),descriptor.runId]),
+    carryoverDigest(stage.runHistory)===carryoverDigest([...(previous?.runHistory??[]),descriptor.runId]),
    'stage provenance, race identity, schedule hash, authority flags, or chained prior receipt mismatch')
   req(stage.version===(bk6?'043BK6_full_scale_tour_stage_v1':'043BK5_combined_tour_stage_v1')&&carryoverDigest(stage)===s.receiptSha256&&stage.physicalReceiptSha256===carryoverDigest(physical)&&stage.physicalClassificationSha256===carryoverDigest(physical.classification),'stage or physical receipt checksum mismatch')
   const e=physical.evidence
@@ -521,7 +536,7 @@ export function auditCombinedAccountingTour({packet,expectedPacketSha256,receipt
   previousGc=expectedGc;previousResources=expectedResources.map((r:any)=>r.after);previousDate=descriptor.date;previousStageId=input.stageId;previous=stage
  }
  req(carryoverDigest(tour.gc)===carryoverDigest(previousGc)&&tour.gcSha256===carryoverDigest(previousGc),'final tour classification digest mismatch')
- const last=tour.stages.at(-1).receipt,priorFinal={version:'043AH_tour_stage_receipt_v1',provenance:P,official:false,hostedWriteAllowed:false,accountingAllowed:false,
+ const last=previous,priorFinal={version:'043AH_tour_stage_receipt_v1',provenance:P,official:false,hostedWriteAllowed:false,accountingAllowed:false,
   raceId:last.raceId,stageId:last.stageId,stageNumber:last.stageNumber,date:last.date,runHistory:last.runHistory,combinedReceiptSha256:carryoverDigest(last),
   riders:last.riders.map((r:any)=>({riderId:r.riderId,teamId:r.teamId,status:r.status,persistedFatigue:r.persistedFatigue,availabilityStatus:r.availabilityStatus,
    selectionBlocked:r.selectionBlocked,withdrawal:r.withdrawal,injuries:r.injuries})),resources:last.resources.map((r:any)=>r.after),gc:last.gc}
@@ -531,4 +546,15 @@ export function auditCombinedAccountingTour({packet,expectedPacketSha256,receipt
  if(!bk6){const replay=reviewCombinedAccountingTour({packet,expectedPacketSha256})
   req(isDeepStrictEqual(replay,tour),'combined tour differs from deterministic replay')}
  return true
+}
+
+export function auditCombinedAccountingTour({packet,expectedPacketSha256,receipt}:{packet:any;expectedPacketSha256:string;receipt:any}){
+ return auditCombinedAccountingTourInternal({packet,expectedPacketSha256,receipt})
+}
+/** Load one stored report at a time and run the same complete independent
+ * ledger/physical audits. The loader only supplies bytes; it cannot bypass any
+ * receipt, authority, replay, accounting, or chronology check. */
+export function auditCombinedAccountingTourFromStageStore({packet,expectedPacketSha256,receipt,loadStageReport}:any){
+ req(typeof loadStageReport==='function','BK6 stage-store reader is required')
+ return auditCombinedAccountingTourInternal({packet,expectedPacketSha256,receipt},loadStageReport)
 }

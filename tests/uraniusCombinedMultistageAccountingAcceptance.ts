@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict'
 import {performance} from 'node:perf_hooks'
+import {mkdirSync,writeFileSync,readFileSync,statSync,renameSync} from 'node:fs'
+import {join,resolve} from 'node:path'
 import {reviewCombinedMultistagePhysicalTour,reviewMultistagePhysicalTour} from '../scripts/uranius-multistage-physical-tour-review'
-import {auditCombinedAccountingTour,reviewCombinedSportingProjection} from '../scripts/uranius-combined-multistage-accounting-review'
+import {auditCombinedAccountingTour,auditCombinedAccountingTourFromStageStore,reviewCombinedSportingProjection} from '../scripts/uranius-combined-multistage-accounting-review'
 import {reviewOfficialRaceNight} from '../scripts/uranius-original-fatigue-review.mjs'
 import {buildFrozenReadinessReview,bindTourStageReadiness} from '../scripts/uranius-frozen-readiness-review.mjs'
 import {createCanonicalHashedValue} from '../src/race-engine/simulation/canonicalSerialization'
-import {carryoverDigest} from '../scripts/uranius-multistage-carryover-review.mjs'
+import {carryoverDigest,carryoverDigestStageSequence,carryoverMeasureStageSequence} from '../scripts/uranius-multistage-carryover-review.mjs'
 import {DEFAULT_CROSSWIND_REVIEW_POLICY} from '../scripts/uranius-crosswind-separation-review'
 import {DEFAULT_ECHELON_REVIEW_POLICY} from '../src/race-engine/simulation/echelonFormation'
 import {calculateStageProfileCategory} from '../src/race-engine/simulation/stageProfileCategory'
 assert.ok(process.argv.slice(2).includes('--offline-only'))
-assert.ok(process.argv.slice(2).every(x=>x==='--offline-only'||x==='--three-stage-only'||x==='--otl-floor-only'||x==='--audit-only'||x==='--bk6-only'||x==='--realistic-distance-stress'))
+assert.ok(process.argv.slice(2).every(x=>x==='--offline-only'||x==='--three-stage-only'||x==='--otl-floor-only'||x==='--audit-only'||x==='--bk6-only'||x==='--realistic-distance-stress'||x==='--capture-c2-baseline'||x==='--bounded-memory-equivalence'||x==='--prepare-grand-tour'||x==='--grand-tour-stress'))
 const P='synthetic_review_fixture',id=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0'),raceId=id(1),teams=[id(11),id(12)]
 const riders=Array.from({length:25},(_,i)=>({riderId:id(100+i),teamId:teams[i<12?0:1],riderName:`Fictional rider ${i+1}`,teamName:`Fictional team ${i<12?1:2}`,role:i%12?'domestique':'captain',
  attributes:{flat:i===0?35:82,climbing:i===0?98:62,sprint:i===0?34:78,stamina:i===0?55:74,resistance:i===0?58:75,recovery:i===0?76:72,teamwork:i===0?62:78,acceleration:65,timeTrial:68,raceIq:i===0?45:82}}))
@@ -61,8 +63,8 @@ function packet(count:number){
  // BK4 evidence accepts one reviewed card per stage. Keep it small and explicit.
  return {provenance:P,combinedAccounting:true,firstSource:source,initialResources:resources.map(x=>structuredClone(x)),stages}
 }
-function makeBK6RealisticDistancePacket(){
- const p=packet(3),bulkRiders=Array.from({length:100},(_,i)=>({riderId:id(100+i),teamId:id(11+Math.floor(i/10)),riderName:`Fictional distance rider ${i+1}`,teamName:`Fictional distance team ${Math.floor(i/10)+1}`,
+function makeBK6RealisticDistancePacket(grandTour=false){
+ const stageCount=grandTour?21:3,p=packet(stageCount),bulkRiders=Array.from({length:100},(_,i)=>({riderId:id(100+i),teamId:id(11+Math.floor(i/10)),riderName:`Fictional distance rider ${i+1}`,teamName:`Fictional distance team ${Math.floor(i/10)+1}`,
   role:i%10===0?'captain':'domestique',attributes:{flat:58+(i*7%38),climbing:52+(i*11%45),sprint:48+(i*13%48),stamina:68+(i*3%30),resistance:62+(i*5%36),recovery:55+(i*9%40),teamwork:58+(i*7%40),acceleration:52+(i*11%43),timeTrial:55+(i*13%41),raceIq:56+(i*17%40)}}))
  const bulkTeams=Array.from({length:10},(_,i)=>({teamId:id(11+i),teamName:`Fictional distance team ${i+1}`,captainRiderId:bulkRiders[i*10].riderId,riderIds:bulkRiders.slice(i*10,(i+1)*10).map(r=>r.riderId)}))
  const scope=(r:any,stageId:string)=>({race_id:raceId,stage_id:stageId,rider_id:r.riderId,team_id:r.teamId})
@@ -81,27 +83,33 @@ function makeBK6RealisticDistancePacket(){
  p.firstSource.difficultyCategory=2
  p.firstSource.date='2026-02-01'
  p.initialResources=bulkResources.map(x=>structuredClone(x))
- const configs=[
+ const baseConfigs=[
   {distance:100,profile:[[0,100],[20,600],[40,100],[60,750],[80,180],[100,120]],mode:'043BK4_combined_incident_equipment_v1'},
   {distance:150,profile:[[0,180],[25,900],[50,1900],[75,600],[100,2100],[125,700],[150,260]],mode:'043BK3_combined_crosswind_echelon_v1'},
   {distance:150,profile:[[0,120],[25,820],[50,90],[75,950],[100,160],[125,820],[150,140]],mode:'043BK3_combined_crosswind_echelon_v1'}
  ]
- const dates=['2026-02-01','2026-02-03','2026-02-05']
- for(let i=0;i<3;i++){
-  const s=p.stages[i],cfg=configs[i],input=s.input,stageId=input.stageId,date=dates[i]
-  input.distanceKm=cfg.distance;input.seed=`bk6-c2-400km-stage-${i+1}`;input.riders=bulkRiders.map(r=>structuredClone(r));input.teams=bulkTeams.map(t=>({...t,riderIds:[...t.riderIds]}))
+ const configs=grandTour?Array.from({length:stageCount},(_,i)=>{const src=baseConfigs[i%baseConfigs.length],distance=[140,160,180][i%3],scale=distance/src.distance
+  return {...src,distance,mode:i===0?'043BK4_combined_incident_equipment_v1':'043BK3_combined_crosswind_echelon_v1',profile:src.profile.map(([km,elevation])=>[km*scale,elevation])}}):baseConfigs
+ const dates:string[]=[]
+ if(!grandTour)dates.push('2026-02-01','2026-02-03','2026-02-05')
+ else {let dateCursor=new Date('2026-02-01T00:00:00Z');for(let i=0;i<stageCount;i++){if(i===7||i===14)dateCursor=new Date(dateCursor.getTime()+86400000);dates.push(dateCursor.toISOString().slice(0,10));dateCursor=new Date(dateCursor.getTime()+86400000)}}
+ for(let i=0;i<stageCount;i++){
+  const s=p.stages[i],cfg=configs[i],input=s.input,stageId=input.stageId,date=dates[i],number=i+1
+  input.distanceKm=cfg.distance;input.seed=`bk6-c${grandTour?'3a-grand-tour':'2-400km'}-stage-${number}`;input.riders=bulkRiders.map(r=>structuredClone(r));input.teams=bulkTeams.map(t=>({...t,riderIds:[...t.riderIds]}))
   input.profilePoints=cfg.profile.map(([kilometre,elevationMetres])=>({kilometre,elevationMetres}))
-  s.date=date;s.difficultyCategory=i===1?4:i===2?3:2;s.policy={...s.policy,timeLimitPercent:5,sprintZoneKm:0,flatFinish:false}
+  input.profilePoints[0].kilometre=0;input.profilePoints.at(-1).kilometre=cfg.distance
+  const profileCategory=calculateStageProfileCategory(input).category
+  s.date=date;s.difficultyCategory=grandTour?(profileCategory==='mountain'?4:profileCategory==='hilly'?3:2):(i===1?4:i===2?3:2);s.policy={...s.policy,timeLimitPercent:5,sprintZoneKm:0,flatFinish:false}
   s.modifierRows=bulkPrep(stageId);s.resourceRequests=bulkRequests.map(x=>structuredClone(x));s.mechanicalBinding={setups:bulkSetups.map(x=>structuredClone(x)),supports:[]}
   s.energyBinding={mode:'archived_consumable_fallback_v1',supplies:bulkSupplies.map(x=>structuredClone(x))}
   if(i===0){const category=calculateStageProfileCategory(input).category;s.equipmentTerrainProfile=category==='mountain'?'mountain':category==='hilly'?'hilly':'flat';s.equipmentPerformanceRows=bulkRiders.map(r=>({riderId:r.riderId,teamId:r.teamId,equipmentStagePerformancePct:1.5}))}
   else {delete s.equipmentTerrainProfile;delete s.equipmentPerformanceRows}
   s.combinedPhysical={mode:cfg.mode,evidence:s.combinedPhysical.evidence}
   const e=s.combinedPhysical.evidence;e.stage=input;e.descendingCapabilities=bulkRiders.map((r,j)=>({riderId:r.riderId,score:62+(j*13%36)}));e.supply=Object.fromEntries(bulkRiders.map(r=>[r.riderId,1]))
-  const weather=i===0?[
+  const weather=i%3===0?[
    {id:'c2-rolling-start',fromSecond:0,condition:'clear',windSpeedKmh:8,windFromDegrees:180,averageTemperatureC:16,precipitationMm:0},
    {id:'c2-rolling-breeze',fromSecond:3600,condition:'drizzle',windSpeedKmh:12,windFromDegrees:250,averageTemperatureC:17,precipitationMm:0}
-  ]:i===1?[
+  ]:i%3===1?[
    {id:'c2-mountain-calm',fromSecond:0,condition:'clear',windSpeedKmh:5,windFromDegrees:0,averageTemperatureC:14,precipitationMm:0},
    {id:'c2-mountain-crosswind',fromSecond:3600,condition:'drizzle',windSpeedKmh:24,windFromDegrees:90,averageTemperatureC:12,precipitationMm:0},
    {id:'c2-mountain-calm2',fromSecond:10800,condition:'clear',windSpeedKmh:7,windFromDegrees:180,averageTemperatureC:13,precipitationMm:0}
@@ -111,16 +119,16 @@ function makeBK6RealisticDistancePacket(){
    {id:'c2-mixed-easing',fromSecond:10800,condition:'rain',windSpeedKmh:8,windFromDegrees:90,averageTemperatureC:12,precipitationMm:3},
    {id:'c2-mixed-finish',fromSecond:18000,condition:'drizzle',windSpeedKmh:14,windFromDegrees:180,averageTemperatureC:14,precipitationMm:0}
   ]
-  const bearings=i===0?[{fromKm:0,toKm:100,courseBearingDegrees:85}]:i===1?[{fromKm:0,toKm:50,courseBearingDegrees:0},{fromKm:50,toKm:100,courseBearingDegrees:90},{fromKm:100,toKm:150,courseBearingDegrees:270}]:[{fromKm:0,toKm:50,courseBearingDegrees:0},{fromKm:50,toKm:100,courseBearingDegrees:90},{fromKm:100,toKm:150,courseBearingDegrees:270}]
-  const surfaces=i===2?[{fromKm:0,toKm:42,surface:'asphalt'},{fromKm:42,toKm:47,surface:'severe_cobble'},{fromKm:47,toKm:88,surface:'asphalt'},{fromKm:88,toKm:94,surface:'moderate_cobble'},{fromKm:94,toKm:150,surface:'asphalt'}]:[{fromKm:0,toKm:cfg.distance,surface:'asphalt'}]
+  const bearings=grandTour?[{fromKm:0,toKm:cfg.distance*.33,courseBearingDegrees:0},{fromKm:cfg.distance*.33,toKm:cfg.distance*.66,courseBearingDegrees:90},{fromKm:cfg.distance*.66,toKm:cfg.distance,courseBearingDegrees:270}]:i===0?[{fromKm:0,toKm:100,courseBearingDegrees:85}]:[{fromKm:0,toKm:50,courseBearingDegrees:0},{fromKm:50,toKm:100,courseBearingDegrees:90},{fromKm:100,toKm:150,courseBearingDegrees:270}]
+  const surfaces=grandTour&&i%3===2?[{fromKm:0,toKm:cfg.distance*.28,surface:'asphalt'},{fromKm:cfg.distance*.28,toKm:cfg.distance*.32,surface:'severe_cobble'},{fromKm:cfg.distance*.32,toKm:cfg.distance*.58,surface:'asphalt'},{fromKm:cfg.distance*.58,toKm:cfg.distance*.62,surface:'moderate_cobble'},{fromKm:cfg.distance*.62,toKm:cfg.distance,surface:'asphalt'}]:!grandTour&&i===2?[{fromKm:0,toKm:42,surface:'asphalt'},{fromKm:42,toKm:47,surface:'severe_cobble'},{fromKm:47,toKm:88,surface:'asphalt'},{fromKm:88,toKm:94,surface:'moderate_cobble'},{fromKm:94,toKm:150,surface:'asphalt'}]:[{fromKm:0,toKm:cfg.distance,surface:'asphalt'}]
   e.weatherIntervals=weather;e.materialSegments=surfaces;e.roadGeometry=[{fromKm:0,toKm:cfg.distance,cornerRadiusMeters:null}]
-  e.wetnessIntervals=i===2?[{id:'c2-mixed-dry-surface',fromSecond:0,surface:'dry'},{id:'c2-mixed-wet-surface',fromSecond:3600,surface:'wet'},{id:'c2-mixed-saturated-surface',fromSecond:10800,surface:'saturated'}]:[{id:`c2-stage-${i+1}-dry`,fromSecond:0,surface:'dry'}]
+  e.wetnessIntervals=grandTour&&i%3===2?[{id:`c3a-stage-${number}-dry-surface`,fromSecond:0,surface:'dry'},{id:`c3a-stage-${number}-wet-surface`,fromSecond:3600,surface:'wet'},{id:`c3a-stage-${number}-saturated-surface`,fromSecond:10800,surface:'saturated'}]:!grandTour&&i===2?[{id:'c2-mixed-dry-surface',fromSecond:0,surface:'dry'},{id:'c2-mixed-wet-surface',fromSecond:3600,surface:'wet'},{id:'c2-mixed-saturated-surface',fromSecond:10800,surface:'saturated'}]:[{id:grandTour?`c3a-stage-${number}-dry`:`c2-stage-${number}-dry`,fromSecond:0,surface:'dry'}]
   const firstWeather=weather[0]
   e.openingWeather={authority:'stage_weather_snapshot',source:P,condition:firstWeather.condition,summary:null,averageTemperatureC:firstWeather.averageTemperatureC,minimumTemperatureC:firstWeather.averageTemperatureC,maximumTemperatureC:firstWeather.averageTemperatureC,windSpeedKmh:firstWeather.windSpeedKmh,precipitationMm:firstWeather.precipitationMm,hostCity:null,countryCode:null,
    directionalWind:{scope:'synthetic_constant_bearing',courseBearingDegrees:bearings[0].courseBearingDegrees,windFromDegrees:firstWeather.windFromDegrees},courseBearingSegments:bearings}
-  e.crosswindPolicy={...DEFAULT_CROSSWIND_REVIEW_POLICY,minimumLateralWindKmh:i===0?40:20,requiredExposureSeconds:120,minimumCapabilityGap:6,minimumPaceDeficitKmh:.05,splitCooldownSeconds:60,maximumActiveGroups:3}
-  e.echelon={roadWidthSegments:i===2?[{fromKm:0,toKm:42,widthMeters:8},{fromKm:42,toKm:50,widthMeters:2.5},{fromKm:50,toKm:100,widthMeters:7},{fromKm:100,toKm:150,widthMeters:4}]:[{fromKm:0,toKm:cfg.distance,widthMeters:7}],policy:{...DEFAULT_ECHELON_REVIEW_POLICY,rotationDurationSeconds:60}}
-  if(i===0)e.incident={provenance:P,incidentId:'c2-controlled-technical-repair',riderId:bulkRiders[0].riderId,helperRiderId:null,onsetSecond:1800,repairSeconds:600,energyLossPoints:.75}
+  e.crosswindPolicy={...DEFAULT_CROSSWIND_REVIEW_POLICY,minimumLateralWindKmh:i%3===0?40:20,requiredExposureSeconds:120,minimumCapabilityGap:6,minimumPaceDeficitKmh:.05,splitCooldownSeconds:60,maximumActiveGroups:3}
+  e.echelon={roadWidthSegments:grandTour&&i%3===2?[{fromKm:0,toKm:cfg.distance*.28,widthMeters:8},{fromKm:cfg.distance*.28,toKm:cfg.distance*.36,widthMeters:2.5},{fromKm:cfg.distance*.36,toKm:cfg.distance*.67,widthMeters:7},{fromKm:cfg.distance*.67,toKm:cfg.distance,widthMeters:4}]:!grandTour&&i===2?[{fromKm:0,toKm:42,widthMeters:8},{fromKm:42,toKm:50,widthMeters:2.5},{fromKm:50,toKm:100,widthMeters:7},{fromKm:100,toKm:150,widthMeters:4}]:[{fromKm:0,toKm:cfg.distance,widthMeters:7}],policy:{...DEFAULT_ECHELON_REVIEW_POLICY,rotationDurationSeconds:60}}
+  if(i===0)e.incident={provenance:P,incidentId:grandTour?'c3a-controlled-technical-repair':'c2-controlled-technical-repair',riderId:bulkRiders[0].riderId,helperRiderId:null,onsetSecond:1800,repairSeconds:600,energyLossPoints:.75}
   else delete e.incident
   if(i){const prev=new Date(Date.parse(dates[i-1]+'T00:00:00Z'));s.recovery=[];for(let d=1;d<=(Date.parse(date+'T00:00:00Z')-prev.getTime())/86400000;d++){
     const recoveryDate=new Date(prev.getTime()+d*86400000).toISOString().slice(0,10)
@@ -128,6 +136,7 @@ function makeBK6RealisticDistancePacket(){
    }}else s.recovery=[]
  }
  p.bk6={version:'043BK6_combined_multistage_v1',enabled:true}
+ if(grandTour){p.firstSource.date=dates[0];p.firstSource.stageId=p.stages[0].input.stageId;p.firstSource.runId=p.stages[0].runId;p.firstSource.difficultyCategory=p.stages[0].difficultyCategory}
  return p
 }
 const run=(p:any)=>reviewCombinedMultistagePhysicalTour({packet:p,expectedPacketSha256:carryoverDigest(p)})
@@ -188,6 +197,104 @@ function runBK6RealisticDistanceStress(){
  const eliminated= tour.stages[0].sportingRows.filter((r:any)=>r.status==='otl').length
  console.log(`PASS BK6-C.2 400km deterministic three-stage synthetic competition; actualOtlStage1=${eliminated}; actualOtlAllStages=${eliminatedAcrossTour.size}; audited=${tour.stages.length}/3 with mandatory physical replay per stage`)
 }
+function assertStreamingDigestOrdering(){
+ const stages=[{payload:{'10':'ten','2':'two','1':'one','4294967294':'max-index','4294967295':'ordinary','01':'leading-zero',nested:{'10':'n10','2':'n2','1':'n1','4294967294':'nested-max','4294967295':'nested-ordinary'}}},{rows:[{a:1,b:2},null]}]
+ const header={version:'numeric-key-order-test',metadata:{'10':'ten','2':'two','1':'one','4294967294':'max-index','4294967295':'ordinary','01':'leading-zero',nested:{'10':'n10','2':'n2','1':'n1'}},schedule:[{stageNumber:1},{stageNumber:2}]}
+ const expected=carryoverDigest({...header,stages})
+ const streamed=carryoverMeasureStageSequence({header,stageCount:stages.length,loadStage:(i:number)=>stages[i]})
+ assert.equal(streamed.digest,expected,'streaming canonical order must preserve JSON.stringify integer-index ordering at nested and boundary keys')
+ assert.equal(carryoverDigestStageSequence({header,stageCount:stages.length,loadStage:(i:number)=>stages[i]}),expected)
+ assert.equal(streamed.byteLength,Buffer.byteLength(JSON.stringify({...header,stages}),'utf8'),'streamed canonical UTF-8 byte length matches legacy serialization')
+}
+function runBK6C3A(mode:'baseline'|'bounded'|'prepare-grand-tour'|'grand-tour'){
+ if(mode==='prepare-grand-tour'){
+  const p=makeBK6RealisticDistancePacket(true),distance=p.stages.reduce((n:number,s:any)=>n+s.input.distanceKm,0),restDates:string[]=[]
+  for(let i=1;i<p.stages.length;i++){const prior=Date.parse(p.stages[i-1].date+'T00:00:00Z'),current=Date.parse(p.stages[i].date+'T00:00:00Z');if(current-prior>86400000)for(let d=1;d<(current-prior)/86400000;d++)restDates.push(new Date(prior+d*86400000).toISOString().slice(0,10))}
+  assert.equal(p.stages.length,21);assert.ok(distance>=3000);assert.equal(p.firstSource.participants.length,100)
+  assert.deepEqual(restDates,['2026-02-08','2026-02-16'],'prepared synthetic schedule has exactly two rest days')
+  assert.ok(p.stages.every((s:any)=>s.input.distanceKm>=100&&s.input.distanceKm<=250&&s.input.riders.length===100&&s.input.settings.tickSeconds===30))
+  assert.equal(p.stages[0].combinedPhysical.mode,'043BK4_combined_incident_equipment_v1')
+  assert.ok(p.stages.slice(1).every((s:any)=>s.combinedPhysical.mode==='043BK3_combined_crosswind_echelon_v1'&&!s.combinedPhysical.evidence.incident))
+  assert.ok(p.stages.some((s:any)=>s.combinedPhysical.evidence.weatherIntervals.length>1))
+  assert.ok(p.stages.some((s:any)=>s.combinedPhysical.evidence.materialSegments.some((x:any)=>x.surface==='severe_cobble')))
+  assert.ok(p.stages.every((s:any)=>s.combinedPhysical.evidence.crosswindPolicy&&s.combinedPhysical.evidence.echelon),
+   'each prepared stage carries the accepted crosswind and echelon policies')
+  const manifest={packetSha256:carryoverDigest(p),stageIds:p.stages.map((s:any)=>s.input.stageId),schedule:p.stages.map((s:any)=>({date:s.date,distanceKm:s.input.distanceKm,mode:s.combinedPhysical.mode})),restDates,totalDistanceKm:distance}
+  assert.equal(manifest.packetSha256,'7965fc3d7ee2064df71887c3ead04cd30d387609f98acbe524894d0d9beaa747',
+   'the prepared Grand Tour fixture must have its deterministic pinned synthetic packet digest')
+  console.log(`INFO BK6-C.3A prepared only: initialRiders=100 stages=21 distancesKm=${manifest.schedule.map((x:any)=>x.distanceKm).join('/')} totalKm=${distance} restDays=${restDates.join(',')} controlledIncidentStage=1 packetSha256=${manifest.packetSha256}`)
+  console.log('PASS deterministic 21-stage Grand Tour packet validated; no simulation or audit was executed')
+  return
+ }
+ assertStreamingDigestOrdering()
+ const baselinePath=join(process.cwd(),'.bk6-test-build','bk6-c3a-400km-baseline-v2.json')
+ const stress=makeBK6RealisticDistancePacket(),packetSha256=carryoverDigest(stress)
+ assert.equal(packetSha256,'9bc8a1cf5c0af0186a95733bf1f67997e57c7da58b1b55351a296230954acd55',
+  'the equivalence run must use the exact frozen C2 synthetic packet')
+ assert.equal(stress.stages.reduce((n:number,s:any)=>n+s.input.distanceKm,0),400)
+ assert.deepEqual(stress.stages.map((s:any)=>s.date),['2026-02-01','2026-02-03','2026-02-05'],'C3A equivalence must retain the exact accepted BK6-C.2 frozen dates')
+ if(mode==='baseline'){
+  const generationStart=performance.now(),tour=run(stress),generationMs=performance.now()-generationStart
+  const auditStart=performance.now(),auditOk=auditCombinedAccountingTour({packet:stress,expectedPacketSha256:packetSha256,receipt:tour}),auditMs=performance.now()-auditStart
+  assert.equal(auditOk,true,'in-memory 400km C2 control must pass complete independent audit and mandatory physical replay')
+  const digestStart=performance.now(),logicalDigest=carryoverDigest(tour),digestMs=performance.now()-digestStart
+  const serializedStart=performance.now(),logicalBytes=Buffer.byteLength(JSON.stringify(tour),'utf8'),serializationMs=performance.now()-serializedStart
+  const stages=tour.stages.map((s:any)=>({stageId:s.stageId,stageNumber:s.stageNumber,receiptSha256:s.receiptSha256,stageReportSha256:carryoverDigest(s),physicalReceiptSha256:carryoverDigest(s.physicalReceipt),classificationSha256:carryoverDigest(s.physicalClassification),reportBytes:Buffer.byteLength(JSON.stringify(s),'utf8'),receiptBytes:Buffer.byteLength(JSON.stringify(s.physicalReceipt),'utf8'),starters:s.physicalReceipt.classification.length,otl:s.sportingRows.filter((x:any)=>x.status==='otl').length,ticks:s.physicalReceipt.ticks.length,slices:s.physicalReceipt.ticks.reduce((n:number,t:any)=>n+t.groups.reduce((m:number,g:any)=>m+(g.slices?.length??0),0),0)}))
+  assert.equal(logicalBytes,229628179,'exact accepted BK6-C.2 tour byte size must be preserved')
+  assert.deepEqual(stages.map((x:any)=>[x.starters,x.otl,x.ticks,x.slices,x.receiptBytes]),[[100,1,499,863,54894802],[99,10,692,4285,89570150],[89,5,680,3875,80723389]],
+   'exact accepted BK6-C.2 stage classifications, OTLs, movement counts and receipt byte sizes must be preserved')
+  const baseline={version:'043BK6_C3A_400KM_IN_MEMORY_BASELINE_V1',packetSha256,logicalTourSha256:logicalDigest,logicalTourBytes:logicalBytes,stages,gcSha256:carryoverDigest(tour.gc),finalReceiptSha256:tour.finalReceiptSha256,classificationCount:tour.gc.length}
+  mkdirSync(join(process.cwd(),'.bk6-test-build'),{recursive:true});writeFileSync(baselinePath,JSON.stringify(baseline,null,2)+'\n',{flag:'w'})
+  console.log(`INFO BK6-C.3A in-memory baseline: generationMs=${generationMs.toFixed(1)} auditAndMandatoryReplayMs=${auditMs.toFixed(1)} receiptHashMs=${digestMs.toFixed(1)} receiptSerializationMs=${serializationMs.toFixed(1)} logicalReceiptBytes=${logicalBytes} gc=${tour.gc.length} heapAfterAuditMiB=${(process.memoryUsage().heapUsed/1048576).toFixed(1)} stages=${stages.map((x:any)=>`${x.starters}/${x.otl}/${x.ticks}/${x.slices}`).join(';')}`)
+  console.log(`PASS BK6-C.3A in-memory 400km reference captured at ${baselinePath}`);return
+ }
+ if(mode==='grand-tour'){
+  const stress21=makeBK6RealisticDistancePacket(true)
+  assert.ok(stress21.stages.length===21&&stress21.stages.reduce((n:number,s:any)=>n+s.input.distanceKm,0)>=3000)
+  return runBK6C3AStressPath(stress21,join(process.cwd(),'.bk6-test-build',`bk6-c3a-grand-tour-${Date.now()}`),null)
+ }
+ const baseline=JSON.parse(readFileSync(baselinePath,'utf8'))
+ assert.equal(baseline.packetSha256,packetSha256,'bounded mode must use the exact frozen C2 packet from the in-memory baseline')
+ const storeRoot=join(process.cwd(),'.bk6-test-build',`bk6-c3a-stage-store-${Date.now()}`);mkdirSync(storeRoot,{recursive:false})
+ return runBK6C3AStressPath(stress,storeRoot,baseline)
+}
+function runBK6C3AStressPath(stress:any,storeRoot:string,baseline:any){
+ const packetSha256=carryoverDigest(stress),stageBytes:number[]=[],heapSamples:any[]=[]
+ const generationStart=performance.now(),tour=reviewCombinedMultistagePhysicalTour({packet:stress,expectedPacketSha256:packetSha256,stageSink:(report:any,index:number)=>{
+  const key=`stage-${String(index+1).padStart(2,'0')}.json`,finalPath=join(storeRoot,key),temporaryPath=finalPath+'.tmp',json=JSON.stringify(report)
+  writeFileSync(temporaryPath,json,{flag:'wx'});renameSync(temporaryPath,finalPath);stageBytes[index]=statSync(finalPath).size
+  heapSamples.push({phase:'generation',stage:index+1,heapMiB:process.memoryUsage().heapUsed/1048576})
+  return key
+ }}),generationMs=performance.now()-generationStart
+ assert.equal(tour.stages.length,stress.stages.length);assert.equal(tour.stages.length,baseline?.stages.length??21)
+ const loadStage=(i:number,reference:any)=>{
+  assert.equal(reference.storageKey,`stage-${String(i+1).padStart(2,'0')}.json`,'stage-store key must be canonical, ordered and path traversal free')
+  const path=resolve(storeRoot,reference.storageKey);assert.equal(resolve(path),join(storeRoot,reference.storageKey))
+  const report=JSON.parse(readFileSync(path,'utf8'));heapSamples.push({phase:'audit-load',stage:i+1,heapMiB:process.memoryUsage().heapUsed/1048576});return report
+ }
+ const {stages:references,...header}=tour
+ const digestStart=performance.now(),logical=carryoverMeasureStageSequence({header,stageCount:references.length,loadStage:(i:number)=>{
+  const report=loadStage(i,references[i]);assert.equal(carryoverDigest(report),references[i].stageReportSha256,'stored full stage report hash differs from frozen reference')
+  if(baseline){const expected=baseline.stages[i];assert.equal(references[i].stageReportSha256,expected.stageReportSha256);assert.equal(report.receiptSha256,expected.receiptSha256)
+   assert.equal(carryoverDigest(report.physicalReceipt),expected.physicalReceiptSha256);assert.equal(carryoverDigest(report.physicalClassification),expected.classificationSha256)}
+  return report
+ }}),digestMs=performance.now()-digestStart
+ if(baseline){assert.equal(logical.digest,baseline.logicalTourSha256,'bounded canonical SHA-256 must equal the existing in-memory tour receipt digest')
+  assert.equal(logical.byteLength,baseline.logicalTourBytes,'bounded canonical UTF-8 bytes must equal the existing in-memory tour serialization')
+  assert.equal(header.gcSha256,baseline.gcSha256);assert.equal(header.finalReceiptSha256,baseline.finalReceiptSha256)}
+ const manifest={version:'043BK6_C3A_STAGE_STORE_V1',packetSha256,logicalTourSha256:logical.digest,logicalTourBytes:logical.byteLength,header,references,stageFiles:stageBytes.map((bytes:number,index:number)=>({stage:index+1,key:references[index].storageKey,bytes,sha256:references[index].stageReportSha256}))}
+ writeFileSync(join(storeRoot,'manifest.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx'})
+ const auditStart=performance.now(),ok=auditCombinedAccountingTourFromStageStore({packet:stress,expectedPacketSha256:packetSha256,receipt:tour,loadStageReport:loadStage}),auditMs=performance.now()-auditStart
+ assert.equal(ok,true,'stored reports must pass the complete existing independent audit and mandatory physical replay')
+ const physicalBytes=stageBytes.reduce((n:number,x:number)=>n+x,0),heap=process.memoryUsage().heapUsed/1048576
+ console.log(`INFO BK6-C.3A ${stress.stages.length===21?'21-stage preparation run':'400km bounded equivalence'}: generationMs=${generationMs.toFixed(1)} independentAuditAndMandatoryReplayMs=${auditMs.toFixed(1)} streamedDigestMs=${digestMs.toFixed(1)} logicalReceiptBytes=${logical.byteLength} stageEvidenceBytes=${physicalBytes} stageReportCount=${references.length} gc=${tour.gc.length} heapAfterAuditMiB=${heap.toFixed(1)} stageHeapSamplesMiB=${heapSamples.map((x:any)=>`${x.phase}${x.stage}:${x.heapMiB.toFixed(0)}`).join(',')}`)
+ if(baseline)console.log(`PASS BK6-C.3A exact 400km in-memory/stage-store equivalence: tourSha256=${logical.digest}; stage reports, physical receipts, classifications, GC and final ledger hashes match; complete audits and mandatory replays passed`)
+ else console.log(`PASS BK6-C.3A staged ${references.length}-stage audit path`)
+}
+if(process.argv.includes('--prepare-grand-tour')){runBK6C3A('prepare-grand-tour');process.exit(0)}
+if(process.argv.includes('--capture-c2-baseline')){runBK6C3A('baseline');process.exit(0)}
+if(process.argv.includes('--bounded-memory-equivalence')){runBK6C3A('bounded');process.exit(0)}
+if(process.argv.includes('--grand-tour-stress')){runBK6C3A('grand-tour');process.exit(0)}
 if(process.argv.includes('--realistic-distance-stress')){runBK6RealisticDistanceStress();process.exit(0)}
 function rehashTour(tour:any){
  for(let i=0;i<tour.stages.length;i++){
@@ -211,6 +318,8 @@ function verifyMinimumFieldRefusal(){
 }
 
 const three=packet(3),t0=performance.now(),threeOut=run(three),threeMs=performance.now()-t0
+assert.throws(()=>reviewCombinedMultistagePhysicalTour({packet:three,expectedPacketSha256:carryoverDigest(three),stageSink:()=> 'not-admitted'}),
+ /stage-by-stage receipt storage is admitted only by explicit BK6 opt-in/,'bounded stage storage remains unavailable to legacy BK5 tours')
 assert.equal(threeOut.stages.length,3);assert.equal(threeOut.stages[0].physicalClassification.length,25)
 assert.ok(threeOut.stages.every((s:any)=>s.receipt.riders.length===25&&s.receipt.resources.length===resources.length))
 assert.ok(threeOut.stages[0].physicalReceipt.incidentEvents.some((e:any)=>e.kind==='incident_onset'))
@@ -408,6 +517,22 @@ if(process.argv.includes('--bk6-only')){
  rosterDrift.stages[1].input.riders[0].attributes.flat++
  assert.throws(()=>auditCombinedAccountingTour({packet:rosterDrift,expectedPacketSha256:carryoverDigest(rosterDrift),receipt:bk6Out}),/original full tour roster/,
   'a newly hashed packet cannot alter rider capabilities between stages')
+ const stageStoreRoot=join(process.cwd(),'.bk6-test-build',`bk6-stage-store-contract-${Date.now()}`);mkdirSync(stageStoreRoot,{recursive:false})
+ const storedTour=reviewCombinedMultistagePhysicalTour({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),stageSink:(report:any,index:number)=>{
+  const key=`stage-${index+1}.json`;writeFileSync(join(stageStoreRoot,key),JSON.stringify(report),{flag:'wx'});return key
+ }})
+ assert.ok(storedTour.stages.every((x:any)=>!Object.hasOwn(x,'physicalReceipt')&&typeof x.stageReportSha256==='string'),
+  'stage-store tour header retains references and hashes, not the physical receipts in memory')
+ const loadStored=(index:number,ref:any)=>{assert.equal(ref.storageKey,`stage-${index+1}.json`);return JSON.parse(readFileSync(join(stageStoreRoot,ref.storageKey),'utf8'))}
+ assert.equal(auditCombinedAccountingTourFromStageStore({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),receipt:storedTour,loadStageReport:loadStored}),true,
+  'the stored receipt path runs the complete existing independent audit and mandatory physical replay')
+ const reorderedStore=structuredClone(storedTour);[reorderedStore.stages[0],reorderedStore.stages[1]]=[reorderedStore.stages[1],reorderedStore.stages[0]]
+ assert.throws(()=>auditCombinedAccountingTourFromStageStore({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),receipt:reorderedStore,loadStageReport:loadStored}),/invalid or reordered/)
+ assert.throws(()=>auditCombinedAccountingTourFromStageStore({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),receipt:storedTour,loadStageReport:(index:number,ref:any)=>index===1?undefined:loadStored(index,ref)}),/stored stage report hash/)
+ assert.throws(()=>auditCombinedAccountingTourFromStageStore({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),receipt:storedTour,loadStageReport:(index:number,ref:any)=>{
+  const report=loadStored(index,ref);if(index===1)report.receipt.raceId=id(777);return report
+ }}),/stored stage report hash/,'altered stored evidence is rejected before accepted hashes can be reused')
+ console.log('PASS BK6-C.3A stage store rejects reordered, absent or altered reports and runs the unchanged audit path')
  console.log('PASS BK6 adversarial tour checks reject OTL re-entry, wrong starters, forged GC/workload/resources, authority flags, schedule/race/evidence metadata, unknown receipt fields and roster drift')
  console.log('PASS BK6.1 versioned BK3/BK4 full-scale tour integration, sub-24 OTL continuation and singleton continuation')
  process.exit(0)

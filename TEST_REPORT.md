@@ -1318,6 +1318,40 @@ node .bk6-test-build\legacy-step2d4.mjs
 git show --check --oneline HEAD
 ```
 
+## BK6-C.3A bounded-memory Grand Tour preparation (2026-12-09)
+
+Implemented an explicit BK6-only `stageSink` path in `reviewCombinedAccountingTour`. With the sink enabled, each complete stage report (physical receipt, movement/chronology evidence, sporting/readiness rows, stage receipt and accounting ledger) is written by the caller and the tour retains only ordered stage identity/hash/storage references. Added `auditCombinedAccountingTourFromStageStore`, which loads one report at a time and calls the existing independent accounting and BK6 physical auditors; it does not skip any stage audit or mandatory deterministic physical replay. The ordinary in-memory path and BK1–BK5 receipt shape remain unchanged. The stage-store auditor checks the exact reference schema/order/identity and full report digest before continuing through existing authority, schedule, resource, recovery, OTL, fatigue, GC and physical audit checks.
+
+Added `carryoverMeasureStageSequence`/`carryoverDigestStageSequence` to produce the canonical tour SHA-256 and UTF-8 byte count from a header plus one full stage report at a time. It preserves the existing `carryoverDigest` contract. Numeric-index ordering tests cover keys `1`, `2`, `10`, nested keys, leading-zero strings and the `4294967294`/`4294967295` boundary. The 400 km comparison confirmed the streamed digest **25fb7b5e425928e8a1181fe854a3fac3febe502cf39a768b2ac5290cf8db6183** and canonical size **229,628,179 bytes**, identical to the existing complete in-memory tour representation. All three stage report hashes, physical receipt hashes, classifications, final GC digest and final ledger hash matched. Stored stage reports also passed the same complete independent audit and mandatory per-stage replay. Targeted adversarial tests rejected reordered references, absent reports and altered stored content; a legacy BK5 tour is explicitly refused if passed a stage sink.
+
+The monitored in-memory reference run measured generation **42,340.9 ms**, independent audit plus mandatory replay **366,098.8 ms**, complete-tour digest **6,362.2 ms**, serialization **2,090.1 ms**, and sampled peak RSS **1,950.2 MiB**. The bounded stage-store run measured generation **53,775.4 ms**, independent audit plus mandatory replay **372,818.6 ms**, streamed digest **25,816.8 ms**, and sampled peak RSS **1,135.7 MiB**. The streamed path reduced sampled peak RSS by **814.5 MiB (41.8%)**; its extra file writes and streamed digest increased elapsed time, and no performance improvement is claimed. In-memory heap observations after audit were 462.7 MiB; staged heap after audit was 441.8 MiB. Stage report heap samples during the bounded pass ranged up to 477 MiB. The retained local stage evidence contains three complete report files totaling **229,613,530 raw JSON bytes**, plus a small store manifest; the test does not construct a single JSON string for the whole staged tour. The separately captured in-memory reference was limited to this existing 400 km fixture.
+
+Both runs preserved the accepted results: stage distances 100/150/150 km; actual starters 100/99/89; OTLs 1/10/5; 1,871 ticks and 9,023 slices; 13 crosswind splits; final GC 84 riders. The packet SHA-256 was `9bc8a1cf5c0af0186a95733bf1f67997e57c7da58b1b55351a296230954acd55`. Stage receipt bytes and movement counts matched the pinned C2 acceptance values exactly. Timings are local controlled-run observations; the independent audit time includes its required replay.
+
+Replaced `Start-Process` monitoring with `System.Diagnostics.Process` launched directly against the resolved NVM versioned Node executable. Standard output/error are drained asynchronously, exit code is read from the actual child, working-set samples refresh the child process, and timeout/RSS stops kill and reap that exact Node process. The wrapper self-test passed a deliberate exit code 23, a 2-second bounded hung process termination, and a 64 MiB allocation with a 112.2 MiB sampled RSS. Both 400 km runs exited 0 under the 15-minute/4-GiB guard; the separate 21-stage future command is guarded at 45 minutes/4 GiB.
+
+Prepared and validated—but **did not execute**—the deterministic full Grand Tour packet: 21 synthetic stages, 100 starting riders, distances `140/160/180` km repeated seven times (3,360 km), rest days 2026-02-08 and 2026-02-16, stage-one controlled incident/equipment evidence, BK3 physical stages thereafter, dynamic weather, crosswind/echelon policies, severe/moderate cobbles, equipment assignments/wear inputs, limited team supplies, and dated recovery inputs. No sporting results, OTLs or eliminations are claimed for this unexecuted packet.
+
+**Acceptance results:** `--offline-only --bk6-only` passed, including reduced-field/singleton continuation, independent stage-store verification and stored-evidence adversarial rejection. `--offline-only --three-stage-only` passed with the legacy BK5 path; `--offline-only --audit-only` passed the BK5 audit controls **4/4**; `--offline-only --otl-floor-only` passed. Legacy receipt hashes passed **3/3**: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. Numeric-key streaming SHA/byte-equivalence assertions passed in the full 400 km baseline and bounded runs. The wrapper's preparation and self-tests passed. `git diff --check` passed. No 21-stage Grand Tour, deployment, hosted database, merge or official-engine execution occurred. Owner acceptance remains **330/330**; formal checklist remains **49/60**.
+
+**Reproduction (Windows CMD):**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusCombinedMultistageAccountingAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\multistage-c3a.mjs
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes-c3a.mjs
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1 -MonitorSelfTest
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1 -Baseline
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1
+node .bk6-test-build\multistage-c3a.mjs --offline-only --bk6-only
+node .bk6-test-build\multistage-c3a.mjs --offline-only --three-stage-only
+node .bk6-test-build\multistage-c3a.mjs --offline-only --otl-floor-only
+node .bk6-test-build\legacy-hashes-c3a.mjs
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1 -PrepareGrandTour
+```
+
+After the owner elects to perform the separately authorized full Grand Tour benchmark, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1 -GrandTour`. **That command was not run for this assignment.**
+
 ## BK6-C.1 independent accounting audit hardening (2026-12-09)
 
 Hardened the tour ledger audit without adding another tour-wide physical replay. The audit now independently admits only the frozen 3–21-stage packet contract, verifies the complete immutable roster and ordered schedule, and validates exact tour, stage-report and receipt schemas. It checks per-stage authority flags, receipt versions/provenance, race/run/stage identities, schedule hashes, evidence and classification digests, prior-receipt chain, and rejects unknown receipt properties. BK6 stage evidence digests now bind the actual versioned physical receipt evidence; the legacy BK5 digest construction is unchanged. Singleton readiness is isolated to the internal BK6 admission path; the public legacy readiness API still enforces its two-rider minimum.
@@ -1408,7 +1442,7 @@ The 16 OTLs were produced by the frozen 5% synthetic sporting time-limit policy 
 
 The new public-readiness regression directly exercises `bindTourStageReadiness` with a valid one-starter continuation and a forged `minimumStarters: 1` property; the public function rejects it. Only the internal path called by explicit BK6 admission may allow the singleton. Focused BK6 controls passed, including singleton continuation. BK5 compatibility passed **4/4**, the below-floor legacy readiness control passed, and the committed legacy hashes remain exact: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1` (**3/3**).
 
-No 21-stage Grand Tour, long-distance BK6 contact search, hosted database, deployment, merge or official-engine activation was attempted. Owner acceptance remains **330/330** and the formal checklist remains **49/60** pending owner review. The BK6-B sequential-contact race path remains fail-closed. The stress wrapper gates success on the terminal test PASS marker and stops at 15 minutes or sampled RSS >= 4 GiB; its NVM Node launcher does not expose a child exit code through `Start-Process`, so it reports that field as unavailable. The exact terminal PASS marker, absence of stderr, and wrapper exit code 0 were observed.
+No 21-stage Grand Tour, long-distance BK6 contact search, hosted database, deployment, merge or official-engine activation was attempted. Owner acceptance remains **330/330** and the formal checklist remains **49/60** pending owner review. The BK6-B sequential-contact race path remains fail-closed. At the C2 run the wrapper used `Start-Process` and could not reliably retrieve the NVM Node child's exit code. This was corrected and directly regression-tested in BK6-C.3A; see the following report section. The earlier C2 run observed the terminal acceptance marker, no stderr and wrapper exit code 0.
 
 **Reproduction (Windows CMD):**
 
