@@ -1484,3 +1484,33 @@ node .bk6-test-build\legacy-hashes-c2.mjs
 git diff --check
 git show --check --oneline HEAD
 ```
+
+## BK6-C.3B native Grand Tour evidence review and BK6-B bounded next step (2026-12-09)
+
+No Grand Tour was regenerated. The two retained evidence directories were parsed read-only, one stage report at a time. Both manifests reference the pinned synthetic packet SHA-256 `7965fc3d7ee2064df71887c3ead04cd30d387609f98acbe524894d0d9beaa747`; both `043BK6_C3A_GRAND_TOUR_AUDIT_COMPLETE_V1` markers record 21 stages, all independent accounting audits passed and mandatory physical replay passed. Each tour SHA-256 is `ef2370b72841bec400ee18d88e09258590de1c6daa2efd45a679c7b174954368`, and every one of the 21 stage-report hashes matches between runs. The receipt-to-receipt prior-hash chain is continuous, and the retained stage roster shows no OTL re-entry.
+
+| Evidence | Run 1 | Run 2 |
+|---|---:|---:|
+| Stages / total distance | 21 / 3,360 km | 21 / 3,360 km |
+| Initial riders / final GC | 100 / 75 | 100 / 75 |
+| Actual stage starters / stage finishers | 1,691 / 1,666 | 1,691 / 1,666 |
+| Unique actual OTL eliminations | 25 | 25 |
+| Physical ticks / splits / contacts | 14,982 / 73 / 0 | 14,982 / 73 / 0 |
+| Incident lifecycle events | 2 | 2 |
+| Equipment condition-decrease resource rows | 10,146 | 10,146 |
+| Supply units consumed / allocations depleted | 40 / 10 | 40 / 10 |
+| Dated recovery rows | 2,200 | 2,200 |
+| Wet cobble movement slices | 1,950 | 1,950 |
+| Tour SHA and 21 stage hashes | identical | identical |
+
+The race evidence contains actual incident onset/repair records on stage 1; stage 2 consumes the remaining ten supply allocations after stage 1's 20-unit use. Rest days are visible as date gaps after stages 7 and 14; their recovery records remain in the dated ledger. Wet cobble slices occur on stages 3, 6, 9, 12, 15, 18 and 21. Equipment condition decreases are recorded throughout the stage chain. These are observations from the saved evidence, not regenerated outcomes.
+
+Runtime and memory measurements were supplied by the owner for the second native run: generation **209,915.4 ms**; independent audit plus mandatory replay **1,167,159.3 ms**; streaming digest **39,283.9 ms**; logical receipt **1,597,832,198 bytes**; OS working-set observation before termination **1,495,535,616 bytes**. Wrapper exit codes and sampled RSS were not present in the retained directories and remain unverified. The working-set observation is not called a sampled peak. No simulation was run for this documentation review; the evidence was parsed locally and read-only.
+
+### BK6-B multiple-contact integration status
+
+Source inspection confirms the shared chronological scheduler already recomputes merged suffixes, resolves pursuit aliases, and builds survivor-only tick state. The canonical race runner still passes `allowSequential:false` at `combinedSurfacePhysicalStage.ts:1068`. Therefore no full-race chained contact can currently reach receipt construction. The independent BK2/BK3 auditors contain chronological intermediate-group handling, but no complete chained receipt has yet passed those audits plus the required deterministic replay. BK4 incident chains and ambiguous simultaneous connected contacts stay fail-closed.
+
+The next bounded fixture should use the existing admitted 24-rider / 6 km packet shape and natural split ancestry `A -> B -> C` from rear to front. One frozen, valid course/weather/rider-attribute variant should cause B to physically contact C and then A to physically contact the recomputed BC group later in that same tick. Keep the approved tick size and coefficients; do not synthesize contact events. First validate exactly one frozen candidate and inspect the physical trajectories. If it produces the sequential intersections, run the actual full-scale runner, independent audit, adversarial receipt checks and mandatory replay. Only then consider a private runner predicate scoped to `BK6_TOPOLOGY && BK3 context && no BK4 extension`; do not open a public opt-in. The current fixture is known not to reach this state: its third group trails by 118.950561 m, at 15.317663 km/h against a 19.390868 km/h merged suffix, and the gap grows. No variants or broad search were run in this assignment.
+
+Owner acceptance remains **330/330** and the formal checklist remains **49/60**. This report does not mark a task or milestone passed.
