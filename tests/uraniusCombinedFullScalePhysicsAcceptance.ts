@@ -445,6 +445,86 @@ const rehashTopology=(r:any)=>{
 }
 const topologySplitEvents=topologyReceipt.ticks.flatMap((t:any)=>t.separations)
 const topologyContacts=topologyReceipt.ticks.flatMap((t:any)=>t.contacts)
+const topologyPositionAt=(group:any,second:number)=>{
+ if(second<=group.fromSecond)return group.fromKm;if(second>=group.toSecond)return group.toKm
+ for(const slice of group.slices){const start=slice.weather.fromSecond,end=slice.weather.toSecond
+  if(second<=end+1e-10)return slice.fromKm+slice.speedKmh*Math.max(0,Math.min(slice.seconds,second-start))/3600}
+ return group.toKm
+}
+const topologySpeedAt=(group:any,second:number)=>group.slices.find((slice:any)=>second>=slice.weather.fromSecond-1e-9&&second<=slice.weather.toSecond+1e-9)?.speedKmh??null
+const topologyLabels=(ids:string[])=>ids.map(id=>Number(id.slice(-12))-400).sort((a,b)=>a-b).join(',')
+const topologyContactTickIndex=topologyReceipt.ticks.findIndex((t:any)=>t.contacts.length>0),topologyContactTick=topologyReceipt.ticks[topologyContactTickIndex]
+if(topologyContactTick){
+ const event=topologyContactTick.contacts[0],rows=topologyContactTick.groups
+ console.log(`INFO BK6 baseline contact tick: start=${topologyContactTick.raceSecond}s finish=${topologyContactTick.raceSecond+topologyContactTick.elapsedSeconds}s contact=${event.atSecond}s/${event.atKm}km`)
+ for(const group of rows){const atPosition=topologyPositionAt(group,event.atSecond),target=rows.find((candidate:any)=>candidate.groupId===group.pursuitTargetGroupId),targetPosition=target?topologyPositionAt(target,event.atSecond):null,
+   energy=group.riders.map((work:any)=>work.energy)
+  const resolvedTarget=group.groupId===event.followerGroupId||group.pursuitTargetGroupId===event.targetGroupId?
+   rows.find((candidate:any)=>candidate.groupId===event.mergedGroupId):target
+  const endGap=resolvedTarget?topologyPositionAt(resolvedTarget,topologyContactTick.raceSecond+topologyContactTick.elapsedSeconds)-
+   topologyPositionAt(group,topologyContactTick.raceSecond+topologyContactTick.elapsedSeconds):null
+  console.log(`INFO BK6 contact-tick group: id=${group.groupId} members=[${topologyLabels(group.riderIds)}] interval=${group.fromSecond}-${group.toSecond}s km=${group.fromKm}-${group.toKm} atContactKm=${atPosition} speedAtContactKmh=${topologySpeedAt(group,event.atSecond)} avgEnergyOpening=${(group.riders.reduce((sum:number,work:any)=>sum+work.openingEnergy,0)/group.riders.length).toFixed(6)} avgEnergyEnd=${(energy.reduce((sum:number,value:number)=>sum+value,0)/energy.length).toFixed(6)} pursuitTarget=${group.pursuitTargetGroupId??'none'} pursuitEligibility=${JSON.stringify(group.pursuitEligibility??null)} targetGapKm=${targetPosition===null?null:targetPosition-atPosition} endGapKm=${endGap}`)
+ }
+}
+const runTargetedTopologyVariant=(label:string,variant:CombinedFullScaleEvidence)=>{
+ try{
+  assert.equal(variant.stage.distanceKm,6,`${label} must preserve the approved 6 km topology fixture`)
+  assert.equal(variant.stage.riders.length,24,`${label} must preserve all 24 riders`)
+  assert.ok(variant.stage.riders.every(r=>Object.values(r.attributes).every(v=>Number.isFinite(v)&&v>=0&&v<=100)),`${label} rider attributes must be valid`)
+  const surfaces=variant.materialSegments.slice().sort((a,b)=>a.fromKm-b.fromKm)
+  assert.equal(surfaces[0]?.fromKm,0,`${label} surface coverage must start at zero`)
+  assert.equal(surfaces.at(-1)?.toKm,variant.stage.distanceKm,`${label} surface coverage must reach the finish`)
+  for(let i=1;i<surfaces.length;i++)assert.equal(surfaces[i-1].toKm,surfaces[i].fromKm,`${label} surfaces must be contiguous`)
+  const weather=variant.weatherIntervals.slice().sort((a,b)=>a.fromSecond-b.fromSecond)
+  assert.equal(weather[0]?.fromSecond,0,`${label} weather coverage must start at race time zero`)
+  assert.ok(weather.every(w=>Number.isFinite(w.windSpeedKmh)&&w.windSpeedKmh>=0&&Number.isFinite(w.windFromDegrees)),`${label} weather values must be valid`)
+  const started=performance.now(),result=runCombinedFullScalePhysicalStage(variant),generatedMs=performance.now()-started
+  const auditStarted=performance.now();auditCombinedFullScaleReceipt(variant,result);const auditedMs=performance.now()-auditStarted,
+   splits=result.ticks.flatMap((tick:any)=>tick.separations),contacts=result.ticks.flatMap((tick:any)=>tick.contacts),multi=result.ticks.filter((tick:any)=>tick.contacts.length>1)
+  console.log(`INFO BK6 targeted variant ${label}: distance=${variant.stage.distanceKm}km riders=${variant.stage.riders.length} splits=${splits.length} contacts=${contacts.length} multiContactTicks=${multi.length} generation=${generatedMs.toFixed(2)}ms independentAuditAndReplay=${auditedMs.toFixed(2)}ms`)
+  for(const tick of result.ticks.filter((candidate:any)=>candidate.contacts.length))for(const event of tick.contacts){
+   console.log(`INFO BK6 targeted variant ${label} contact: tick=${tick.raceSecond}-${tick.raceSecond+tick.elapsedSeconds}s event=${event.atSecond}s/${event.atKm}km ${event.followerGroupId}->${event.targetGroupId}`)
+   for(const group of tick.groups){const at=Math.max(group.fromSecond,Math.min(event.atSecond,group.toSecond)),position=topologyPositionAt(group,at),target=tick.groups.find((candidate:any)=>candidate.groupId===group.pursuitTargetGroupId),
+     targetPosition=target?topologyPositionAt(target,at):null,speed=topologySpeedAt(group,at),meanEnergy=group.riders.reduce((sum:number,work:any)=>sum+work.openingEnergy,0)/group.riders.length
+    console.log(`INFO BK6 targeted variant ${label} group: id=${group.groupId} members=[${topologyLabels(group.riderIds)}] at=${at}s km=${position} speed=${speed}kmh meanOpeningEnergy=${meanEnergy.toFixed(6)} target=${group.pursuitTargetGroupId??'none'} gapKm=${targetPosition===null?null:targetPosition-position}`)
+   }
+  }
+  return {result,chain:multi.some((tick:any)=>tick.contacts.some((event:any)=>event.followerGroupId.startsWith('merge:')||event.targetGroupId.startsWith('merge:')))}
+ }catch(error){
+  const message=(error as Error).message
+  if(message.includes('overlapping connected contacts require sequential independent audit support')){
+   console.log(`CANDIDATE BK6 targeted variant ${label}: production runner found a chained physical contact and refused it at the intentional fail-closed gate`)
+   return {result:null,chain:true}
+  }
+  console.log(`INFO BK6 targeted variant ${label} rejected by validation or execution: ${message}`)
+  return {result:null,chain:false}
+ }
+}
+const targetedRiders=topologyRiders.map((r,index)=>index<4?{...r,attributes:{...r.attributes,flat:60,sprint:60,climbing:95,stamina:25,
+ resistance:25,recovery:80,timeTrial:95,raceIq:25}}:r)
+const targetedVariants:[string,CombinedFullScaleEvidence][]=[
+ ['cobble-onset-1.50km',{...topologyEvidence,materialSegments:[{fromKm:0,toKm:1.5,surface:'asphalt'},
+  {fromKm:1.5,toKm:5.8,surface:'severe_cobble'},{fromKm:5.8,toKm:6,surface:'asphalt'}]}],
+ ['cobble-onset-1.75km',{...topologyEvidence,materialSegments:[{fromKm:0,toKm:1.75,surface:'asphalt'},
+  {fromKm:1.75,toKm:5.8,surface:'severe_cobble'},{fromKm:5.8,toKm:6,surface:'asphalt'}]}],
+ ['cobble-onset-2.00km',{...topologyEvidence,materialSegments:[{fromKm:0,toKm:2,surface:'asphalt'},
+  {fromKm:2,toKm:5.8,surface:'severe_cobble'},{fromKm:5.8,toKm:6,surface:'asphalt'}]}],
+ ['weak-cobble-fast-climb-cohort',{...topologyEvidence,stage:{...topologyStage,riders:targetedRiders,
+  profilePoints:[{kilometre:0,elevationMetres:900},{kilometre:1,elevationMetres:900},{kilometre:1.6,elevationMetres:1010},
+   {kilometre:1.89,elevationMetres:1060},{kilometre:3,elevationMetres:1320},{kilometre:6,elevationMetres:1320}]} }],
+ ['lower-opening-energy-of-front',{...topologyEvidence,stage:{...topologyStage,riders:topologyRiders.map((r,index)=>index<4?r:
+  {...r,condition:{...r.condition,startingEnergy:18}})}}],
+ ['weaken-wind-before-target-tick',{...topologyEvidence,weatherIntervals:[topologyEvidence.weatherIntervals[0],
+  {...topologyEvidence.weatherIntervals[1],fromSecond:180},
+  {id:'late-calm',fromSecond:270,condition:'clear',windSpeedKmh:0,windFromDegrees:0,averageTemperatureC:16,precipitationMm:0}]}],
+]
+let sequentialRaceCandidate:any=null
+for(const [label,variant] of targetedVariants){
+ const outcome=runTargetedTopologyVariant(label,variant)
+ if(outcome.chain){sequentialRaceCandidate={label,evidence:variant,receipt:outcome.result};break}
+}
+if(sequentialRaceCandidate)console.log(`FOUND BK6 full-race chain candidate: ${sequentialRaceCandidate.label}`)
+else console.log(`BLOCKED BK6 targeted contact fixture: ${targetedVariants.length} valid, bounded variants produced no merge-participating contact`)
 assert.ok(topologySplitEvents.length>0,'BK6 admission must preserve natural physical group formation')
 assert.ok(topologyContacts.length>0,'BK6 physical groups must pursue and contact through the accepted movement solver')
 assert.ok(topologyReceipt.ticks.some((t:any)=>t.groups.length>=3),'the full-scale topology must retain multiple active physical groups')

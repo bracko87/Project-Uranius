@@ -1317,3 +1317,29 @@ call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptanc
 node .bk6-test-build\legacy-step2d4.mjs
 git show --check --oneline HEAD
 ```
+
+## BK6-B Step 2D.5 natural chained-contact fixture (2026-12-09; blocked)
+
+Added diagnostics to the existing valid 24-rider / 6 km topology test and ran six prevalidated variants, each through `runCombinedFullScalePhysicalStage` followed by `auditCombinedFullScaleReceipt` (which includes independent audit and mandatory deterministic replay). No variant generated a contact involving a newly merged group. The first five had two splits and zero contacts; the late-calm weather variant had one ordinary contact at `287.8191747671308 s / 2.1438992101246894 km`. No variant reached the intentional `allowSequential:false` guard. No full-race chained receipt was constructed or enabled.
+
+The baseline tick opens at `270 s` and ends at `300 s`. Its existing contact is `g0:cobble:180 -> g0` at `288.45332321957073 s / 2.143899210124686 km`. The other split group, `g0:cobble:150` (riders 0-3), is at `2.0249486488644033 km` at that contact, **118.950561 m** behind. It moves at `15.317663360603373 km/h`; the post-contact merged suffix averages `19.39086829336176 km/h`. During the remaining `11.546676780429266 s`, the gap grows to **132.015000 m**. The trailing path would need to average **56.477039 km/h** to intersect by tick end, an absolute pace increase of about **41.159375 km/h** over its actual movement. Equivalently, it needs `37.086170 km/h` of relative closing speed while the actual relative gap is increasing at roughly `4.072 km/h`.
+
+The trailing group's pursuit witness is ineligible: its local crosswind is `18 km/h`, above the frozen `15 km/h` threshold (`reason: strong_crosswind`). Incidental physical contact remains governed by actual trajectory intersection, and the paths do not intersect. The exact geometric candidate check, not an audit failure, is the first unmet condition. Six targeted variants are the full exploration budget; no wider search was run.
+
+**Verification:** focused BK6 offline suite exited 0 (short admission/contact controls and eight-group cap passed; full-distance groups were not run); BK3 **4/4**; BK4 **4/4**; committed legacy receipt hash harness **3/3** with exact BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. Diff whitespace check passed. The focused BK6 code retains its explicit fail-closed runner gate. No production, hosted database, deployment, merge or official activation occurred. Owner acceptance remains **330/330** and the formal checklist remains **49/60**.
+
+**Reproduction (Windows CMD):**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2d5.mjs
+node .bk6-test-build\bk6-step2d5.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-step2d5.mjs
+node .bk6-test-build\bk3-step2d5.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-step2d5.mjs
+node .bk6-test-build\bk4-step2d5.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-step2d5.mjs
+node .bk6-test-build\legacy-step2d5.mjs
+git diff --check
+git show --check --oneline HEAD
+```
