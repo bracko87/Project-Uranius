@@ -1505,7 +1505,31 @@ No Grand Tour was regenerated. The two retained evidence directories were parsed
 
 The race evidence contains actual incident onset/repair records on stage 1; stage 2 consumes the remaining ten supply allocations after stage 1's 20-unit use. Rest days are visible as date gaps after stages 7 and 14; their recovery records remain in the dated ledger. Wet cobble slices occur on stages 3, 6, 9, 12, 15, 18 and 21. Equipment condition decreases are recorded throughout the stage chain. These are observations from the saved evidence, not regenerated outcomes.
 
-Runtime and memory measurements were supplied by the owner for the second native run: generation **209,915.4 ms**; independent audit plus mandatory replay **1,167,159.3 ms**; streaming digest **39,283.9 ms**; logical receipt **1,597,832,198 bytes**; OS working-set observation before termination **1,495,535,616 bytes**. Wrapper exit codes and sampled RSS were not present in the retained directories and remain unverified. The working-set observation is not called a sampled peak. No simulation was run for this documentation review; the evidence was parsed locally and read-only.
+Runtime and memory measurements were supplied by the owner for the second native run: generation **209,915.4 ms**; independent audit plus mandatory replay **1,167,159.3 ms**; streaming digest **39,283.9 ms**; logical receipt **1,597,832,198 bytes**; OS working-set observation before termination **1,495,535,616 bytes**. Wrapper logs were not present in the retained directories; the owner later supplied their exit codes and sampled RSS below. The working-set observation is not called a sampled peak. No simulation was run for this documentation review; the evidence was parsed locally and read-only.
+
+The owner has since supplied the native monitor result: Node exit code **0**, wrapper exit code **0**, elapsed time **1,416.8 s**, and sampled peak RSS **1,318.2 MiB**. Both provisional Grand Tour performance targets passed. These wrapper measurements are owner-provided and apply to the second of the identical runs. The Grand Tour was not rerun.
+
+## BK6-B one-candidate full-runner sequential-contact attempt (2026-12-09; blocked)
+
+The single frozen candidate in `tests/uraniusBK6SequentialFullScaleRaceAcceptance.ts` uses 24 synthetic riders, the existing six-kilometre shape, three eight-rider capability tiers, severe cobble from 0–0.7 km, a 100→420 m climb, calm weather and the accepted 30-second tick. The normal fail-closed `runCombinedFullScalePhysicalStage` formed two real splits: 16 riders from `g0` at 30 s / 0.226966 km, then 8 riders from that dropped group at 60 s / 0.409708 km. This establishes A→B→C pursuit ancestry. All 24 riders were classified. Generation was **131.9 ms**; `auditCombinedFullScaleReceipt`, including independent audit and mandatory replay, passed in **229.4 ms**. There were **zero contacts** and no chained receipt.
+
+At tick 690–720 s, C (`g0`) traversed 5.442727023–5.674007212 km at 27.753622642 km/h. B (`g0:cobble:30`) traversed 4.324275901–4.509352631 km at 22.209207547 km/h; it began 1.118451122 km behind C. B was pursuit-eligible (`weakening_wind`, local crosswind 0 km/h), but 5.544415095 km/h slower, so the gap increased to 1.164654581 km. A (`g0:cobble:30:cobble:60`) traversed 3.503125557–3.649162664 km at 17.524452830 km/h; it began 0.821150344 km behind B. A was 4.684754717 km/h slower and correctly ineligible because its target B was not the front group (`target_not_front`). During tick 720–750 s, B–C widened from 1.164654581 to 1.210858040 km, and A–B widened from 0.860189967 to 0.899229589 km. B therefore could not contact C, and no subsequent A–BC contact could occur.
+
+No second candidate was attempted. No simulation/audit code changed and the runner still passes `allowSequential:false`; BK4 incident chains remain fail-closed. Since this candidate did not produce a chained contact, chained-receipt adversarial mutations and sequential full-race audit/replay were not claimed. The standard receipt audit/replay passed. The committed historical hash harness passed **3/3** with exact values BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. The broad BK6 matrix was not rerun because it contains additional candidate variants outside this assignment's one-candidate limit. Owner acceptance remains **330/330**; formal checklist remains **49/60**.
+
+The newly supplied native BK6-C.3B wrapper result is recorded above: Node 0, wrapper 0, 1,416.8 s, sampled peak RSS 1,318.2 MiB, both provisional performance targets passed. No Grand Tour rerun occurred.
+
+**Windows CMD reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6SequentialFullScaleRaceAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-sequential-full-race-candidate.mjs
+node .bk6-test-build\bk6-sequential-full-race-candidate.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes-bk6-chain.mjs
+node .bk6-test-build\legacy-hashes-bk6-chain.mjs
+git diff --check
+git show --check --oneline HEAD
+```
 
 ### BK6-B multiple-contact integration status
 
