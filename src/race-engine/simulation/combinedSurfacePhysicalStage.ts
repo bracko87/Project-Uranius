@@ -14,6 +14,7 @@ import {calculateCourseWindEnergy} from './calculateCourseWindEnergy'
 import {calculateWeatherFatigueForSlices} from './runtimeWeatherFatigue'
 import {DynamicRaceWeather,type WeatherInterval} from './dynamicRaceWeather'
 import {deterministicHashValue} from './canonicalSerialization'
+import {equalReceiptStructure as eq} from './receiptStructuralEquality'
 import {COBBLED_POLICY,cobbledSuitabilityScore,cobbledSurfaceEffects,validateCobbledSchedule,type CobbledRiderAttributes,type CobbledSegment,type CobbledSurface} from './cobbledTerrainPhysics'
 import {calculateWetRoadSpeedCapKmh,WET_ROAD_POLICY,type RoadSurface} from '../../../scripts/uranius-wet-road-downhill-review'
 import {buildEchelonFormation,roadWidthAtCourseKm,validateEchelonReviewPolicy,validateRoadWidthSegments,
@@ -60,29 +61,6 @@ export interface CombinedPhysicalReceipt{
 }
 const fail:(ok:unknown,message:string)=>asserts ok=(ok,message)=>{if(!ok)throw Error(`043BK.1 ${message}`)}
 const close=(a:number,b:number,t=1e-8)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=t
-function eq(a:unknown,b:unknown,seen=new WeakMap<object,WeakSet<object>>()):boolean{
- if(a===b)return true
- if(a===null||b===null||typeof a!=='object'||typeof b!=='object')return false
- if(Array.isArray(a)||Array.isArray(b)){
-  if(!Array.isArray(a)||!Array.isArray(b)||a.length!==b.length)return false
-  let paired=seen.get(a);if(paired?.has(b))return true;if(!paired){paired=new WeakSet<object>();seen.set(a,paired)}paired.add(b)
-  for(let i=0;i<a.length;i+=1)if(!eq(a[i],b[i],seen))return false
-  return true
- }
- let paired=seen.get(a);if(paired?.has(b))return true;if(!paired){paired=new WeakSet<object>();seen.set(a,paired)}paired.add(b)
- const left=a as Record<string,unknown>,right=b as Record<string,unknown>
- // Structural equality is independent of property enumeration order. Walk own
- // enumerable keys directly instead of allocating and sorting two key arrays
- // at every node of large replay receipts.
- let rightCount=0
- for(const key in right)if(Object.prototype.hasOwnProperty.call(right,key))rightCount+=1
- let leftCount=0
- for(const key in left)if(Object.prototype.hasOwnProperty.call(left,key)){
-  leftCount+=1
-  if(!Object.prototype.hasOwnProperty.call(right,key)||!eq(left[key],right[key],seen))return false
- }
- return leftCount===rightCount
-}
 function attrForCobble(r:RiderState):CobbledRiderAttributes{
  const a=r.attributes
  fail(Number.isFinite(a.raceIq),'raceIq is required by the recovered cobble suitability adapter')

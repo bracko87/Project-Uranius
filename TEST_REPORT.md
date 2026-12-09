@@ -1599,6 +1599,34 @@ call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAccep
 node .bk6-test-build\bk6-full-distance.mjs --offline-only --full-distance-200
 ```
 
+## BK6 owner-native optimized 200 km result and equality/whitespace correction
+
+The owner supplied the optimized 200-rider / 200 km run from published HEAD `d06658ecc295ac2af6031f15cf2deec14a927b1e`. It passed with exit code 0: generation **10,311.2 ms**, independent audit plus mandatory replay **90,723.3 ms**, combined **101,034.5 ms**, standalone deterministic replay **10,452.2 ms**, sampled peak RSS **951 MiB**, and receipt **219,095,283 bytes**. It covered **1,047 ticks / 6,345 slices**, six crosswind splits and one physical contact. Both provisional targets passed: combined processing below 120,000 ms and RSS below 2,048 MiB. Owner-native evidence is recorded, not rerun here.
+
+Source review found that the optimized structural comparator used `hasOwnProperty` for right-side key membership. That could accept a non-enumerable same-named property while the enumerable key count was balanced by another key. The comparator now requires the right key to be own and enumerable, matching the prior `Object.keys` semantics without sorting or allocating key arrays. New focused cases cover this mismatch, ignored non-enumerable and inherited properties, different key orders, nested objects and nested inherited keys.
+
+The serialization file is intentionally CRLF. Git's default whitespace checker had reported those CR bytes as trailing whitespace on lines 319–329. A narrow `.gitattributes` rule marks CR-at-EOL whitespace for that file; no whole-file line-ending conversion was made. Both standard `git diff --check` and `git show --check --oneline HEAD` pass with the checked-in rule.
+
+**Windows CMD — focused correction verification:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusReceiptStructuralEqualityAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\receipt-equality.mjs
+node .bk6-test-build\receipt-equality.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-focused.mjs
+node .bk6-test-build\bk6-focused.mjs --offline-only --profile-10km
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCanonicalHashFastPathAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\canonical-hash.mjs
+node .bk6-test-build\canonical-hash.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes.mjs
+node .bk6-test-build\legacy-hashes.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+The owner-reported hash evidence remains **109/109** legacy FNV cases, **114/114** streaming equivalence cases and **3/3** exact historical BK2/BK3/BK4 receipt hashes. No full-distance benchmark, Grand Tour, new sequential-contact fixture design/search, merge, deployment or hosted access was performed for this correction. Owner acceptance remains **330/330**; formal checklist remains **49/60**.
+
+Local verification on the correction: structural equality acceptance passed, including the non-enumerable replacement regression; the offline BK6 acceptance process exited 0 and its 10 km fixture passed full independent audit/replay (100 riders, 46 ticks, 89 slices, 6,162,712 receipt bytes; generation 1,047.0 ms; audit plus mandatory replay 10,061.8 ms; standalone replay 1,024.4 ms; sampled RSS 328.0 MiB). The run also passed roster, disjoint/sequential component, chronology-adversary, compact-reference and natural eight-group controls. The harness emitted its pre-existing six bounded sequential-contact candidate diagnostics and left the full-race gate closed; no new candidate search or changes to that gate were made. Canonical hashes passed **109/109 + 114/114** and legacy receipt hashes passed **3/3** with exact digests. Both requested whitespace checks passed.
+
 ## BK6-B analytical contact feasibility (2026-12-09; stopped before a new candidate)
 
 Inspected the canonical `bk2Physics`, `bk2Movement`, `detectDisjointContactCandidates` and `scheduleChronologicalContactPairs` paths. Physics composes group terrain pace, cobble group factor and local weather speed, then applies maximum/traction caps; movement integrates those values over course/weather boundaries. Candidate discovery resolves target aliases and solves geometric intersections over overlapping physical paths. Pursuit eligibility is not used to suppress physical intersections: `target_not_front` can still yield incidental contact. The full runner remains `allowSequential:false`; BK4 incident chains remain fail-closed.
