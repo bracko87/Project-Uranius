@@ -70,10 +70,18 @@ function eq(a:unknown,b:unknown,seen=new WeakMap<object,WeakSet<object>>()):bool
   return true
  }
  let paired=seen.get(a);if(paired?.has(b))return true;if(!paired){paired=new WeakSet<object>();seen.set(a,paired)}paired.add(b)
- const left=Object.keys(a as object).sort(),right=Object.keys(b as object).sort()
- if(left.length!==right.length||left.some((key,index)=>key!==right[index]))return false
- for(const key of left)if(!eq((a as Record<string,unknown>)[key],(b as Record<string,unknown>)[key],seen))return false
- return true
+ const left=a as Record<string,unknown>,right=b as Record<string,unknown>
+ // Structural equality is independent of property enumeration order. Walk own
+ // enumerable keys directly instead of allocating and sorting two key arrays
+ // at every node of large replay receipts.
+ let rightCount=0
+ for(const key in right)if(Object.prototype.hasOwnProperty.call(right,key))rightCount+=1
+ let leftCount=0
+ for(const key in left)if(Object.prototype.hasOwnProperty.call(left,key)){
+  leftCount+=1
+  if(!Object.prototype.hasOwnProperty.call(right,key)||!eq(left[key],right[key],seen))return false
+ }
+ return leftCount===rightCount
 }
 function attrForCobble(r:RiderState):CobbledRiderAttributes{
  const a=r.attributes
@@ -134,11 +142,14 @@ function validateEvidence(e:CombinedSurfaceEvidence,minimumRiders=24,maximumTime
  for(let i=1;i<input.profilePoints.length;i++)fail(input.profilePoints[i].kilometre>input.profilePoints[i-1].kilometre,'terrain profile points must be strictly ordered')
  const caps=new Map<string,number>()
   preparedRidersByCaps.set(caps,new Map(Object.values(initial.riders).map(r=>[r.riderId,r])))
+  preparedCobbleScoresByCaps.set(caps,new Map())
  fail(Array.isArray(e.descendingCapabilities)&&e.descendingCapabilities.length===input.riders.length,'one descending capability per stage rider is required')
  for(const c of e.descendingCapabilities){fail(c&&Object.keys(c).sort().join(',')==='riderId,score'&&typeof c.riderId==='string'&&Number.isFinite(c.score)&&c.score>=0&&c.score<=100&&!caps.has(c.riderId)&&input.riders.some(r=>r.riderId===c.riderId),
   'invalid or duplicate descending capability');caps.set(c.riderId,c.score)}
  fail(caps.size===0||caps.size===input.riders.length,'descending capabilities do not match stage roster')
- for(const r of input.riders){attrForCobble(initial.riders[r.riderId]);cobbledSuitabilityScore(attrForCobble(initial.riders[r.riderId]));fail(Object.hasOwn(e.supply,r.riderId)&&Number.isFinite(e.supply[r.riderId])&&e.supply[r.riderId]>=.9&&e.supply[r.riderId]<=1,'one bounded supply multiplier per rider is required')}
+  for(const r of input.riders){const attributes=attrForCobble(initial.riders[r.riderId]);
+   preparedCobbleScoresByCaps.get(caps)!.set(r.riderId,cobbledSuitabilityScore(attributes))
+   fail(Object.hasOwn(e.supply,r.riderId)&&Number.isFinite(e.supply[r.riderId])&&e.supply[r.riderId]>=.9&&e.supply[r.riderId]<=1,'one bounded supply multiplier per rider is required')}
  fail(Object.keys(e.supply).length===input.riders.length,'extra supply rows are not permitted')
   combineTimelines(e,weather,undefined,maximumTimelineBoundaries)
  return {initial,weather,caps}
@@ -151,8 +162,16 @@ function allSpatialBoundaries(e:CombinedSurfaceEvidence,roadWidthSegments?:reado
 // Invocation-scoped prepared roster index. The WeakMap key is the freshly
 // validated capability map, so values cannot leak between evidence runs.
 const preparedRidersByCaps=new WeakMap<object,ReadonlyMap<string,RiderState>>()
+const preparedCobbleScoresByCaps=new WeakMap<object,Map<string,number>>()
 function bk2Rider(e:CombinedSurfaceEvidence,caps:ReadonlyMap<string,number>,id:string){
  return preparedRidersByCaps.get(caps as object)?.get(id)??e.stage.riders.find(r=>r.riderId===id)! as RiderState
+}
+function bk2CobbleScore(e:CombinedSurfaceEvidence,caps:ReadonlyMap<string,number>,id:string){
+ const cached=preparedCobbleScoresByCaps.get(caps as object)
+ if(cached?.has(id))return cached.get(id)!
+ const score=cobbledSuitabilityScore(attrForCobble(bk2Rider(e,caps,id)))
+ cached?.set(id,score)
+ return score
 }
 function roadWitness(e:CombinedSurfaceEvidence,caps:ReadonlyMap<string,number>,riderIds:readonly string[],km:number,second:number):RoadWitness{
  const geometry=roadAt(e.roadGeometry,km),wet=wetAt(e.wetnessIntervals,second),gradient=getStageTerrainSample(e.stage,km).gradientPercent
@@ -554,7 +573,7 @@ function validateBK4(e:CombinedIncidentEquipmentEvidence,topology:BK2Topology=BK
 function bk2Physics(e:CombinedSurfaceEvidence,caps:ReadonlyMap<string,number>,ids:readonly string[],energies:Readonly<Record<string,number>>,km:number,second:number,weatherFactor:number,adjustments?:Readonly<Record<string,number>>){
  const riders=ids.map(id=>({...bk2Rider(e,caps,id),stageStatus:'racing',energy:energies[id]})) as RiderState[]
  const terrain=terrainAt(e,riders,km,adjustments),material=surfaceAt(e.materialSegments,km),road=roadWitness(e,caps,ids,km,second)
- const factors=ids.map(id=>cobbledSurfaceEffects(material.surface,cobbledSuitabilityScore(attrForCobble(bk2Rider(e,caps,id))),COBBLED_POLICY))
+ const factors=ids.map(id=>cobbledSurfaceEffects(material.surface,bk2CobbleScore(e,caps,id),COBBLED_POLICY))
  const cobbleSpeed=factors.reduce((a,f)=>a+f.speedFactor,0)/factors.length
  const speed=calculateCombinedSurfaceSpeedKmh({terrainSpeedKmh:terrain.appliedSpeedKmh,cobbledSpeedFactor:cobbleSpeed,
   weatherSpeedFactor:weatherFactor,maximumSpeedKmh:e.stage.settings.maximumSpeedKmh,tractionCapKmh:road.groupSpeedCapKmh})
@@ -570,7 +589,7 @@ slices:ReturnType<typeof integrateDynamicCourseWindTick>['slices'],weather:Dynam
    roadConstraint:physics.road,sourceWeatherSnapshotId:source.id,wetnessIntervalId:wetAt(e.wetnessIntervals,second).id,
    terrainAppliedSpeedKmh:physics.terrain.appliedSpeedKmh,terrainReferenceSpeedKmh:physics.terrain.adjustedBaseSpeedKmh,
    cobbledGroupSpeedFactor:physics.cobbleSpeed,surfaceEnergyMultiplierByRider:Object.fromEntries(ids.map(id=>[id,
-    cobbledSurfaceEffects(material.surface,cobbledSuitabilityScore(attrForCobble(bk2Rider(e,caps,id))),COBBLED_POLICY).energyMultiplier]))}
+    cobbledSurfaceEffects(material.surface,bk2CobbleScore(e,caps,id),COBBLED_POLICY).energyMultiplier]))}
   if(context){
    const localWeather=weatherAtCourseKm(source.weather,s.fromKm),wind=calculateDirectionalWindEffects(localWeather)
    const built=buildEchelonFormation({groupId,roadWidthMeters:roadWidthAtCourseKm(context.roadWidths,s.fromKm),
@@ -1089,7 +1108,7 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
     if(context)crosswindExposure[id]=crosswindExposureStep(context,s,id,crosswindExposure[id]??0)
    }
    const current=surfaceAt(base.materialSegments,Math.min(m.nextDistanceKm,e.stage.distanceKm-1e-9)).surface
-   const memberScores=g.riderIds.map(id=>({id,score:cobbledSuitabilityScore(attrForCobble(initial.riders[id])),exposure:exposure[id]??0}))
+    const memberScores=g.riderIds.map(id=>({id,score:bk2CobbleScore(base,caps,id),exposure:exposure[id]??0}))
    const avg=memberScores.reduce((n,r)=>n+r.score,0)/memberScores.length
    const activeCount=groups.filter(group=>!group.finished).length
     const eventEligible=!m.finished&&memberScores.length>1&&activeCount+rows.filter(row=>row.splitAfter).length<topology.maximumGroups
@@ -1901,7 +1920,7 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
   terminalEnergy:receipt.terminalEnergy,official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
  if(!outerDigestBound)bk2Fail(receipt.hash===deterministicHashValue(digest),'canonical race digest mismatch')
   const allRiders=new Set(e.stage.riders.map(r=>r.riderId)),allIds=[...allRiders].sort(),spatialBoundaries=allSpatialBoundaries(base,context?.roadWidths)
-  const cobbleScoreById=Object.fromEntries(allIds.map(id=>[id,cobbledSuitabilityScore(attrForCobble(initial.riders[id]))]))
+   const cobbleScoreById=Object.fromEntries(allIds.map(id=>[id,bk2CobbleScore(base,caps,id)]))
   const combined=combineTimelines(base,weather,context?.echelonPolicy.rotationDurationSeconds,topology===BK6_TOPOLOGY?2048:512)
  const openingGroupId='g0',openingIds=initial.groups[Object.keys(initial.groups)[0]].riderIds.slice().sort()
  type AuditGroup={riderIds:string[];position:number;energy:Record<string,number>;targetGroupId:string|null;finished:boolean}
@@ -2007,7 +2026,7 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
      const gross=canonical.grossEnergyCost*s.seconds
      const shelter=context?(s.echelonShelterMultiplierByRider?.[work.riderId]??NaN):1
      const cost=gross*canonical.efficiencyMultiplier*s.energyMultiplier*s.surfaceEnergyMultiplierByRider[work.riderId]*e.supply[work.riderId]*shelter
-      const expectedSurfaceMultiplier=cobbledSurfaceEffects(s.materialSurface,cobbleScoreById[work.riderId],COBBLED_POLICY).energyMultiplier
+       const expectedSurfaceMultiplier=cobbledSurfaceEffects(s.materialSurface,cobbleScoreById[work.riderId],COBBLED_POLICY).energyMultiplier
       if(compactWorkloadRefs){
        const expectedRef={raceSecond:s.raceSecond,groupId:row.groupId,riderId:work.riderId,sliceIndex:i,
         fromSecond:s.weather.fromSecond,toSecond:s.weather.toSecond}
@@ -2086,7 +2105,7 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
     dropped===`${event.sourceGroupId}:${context?(event.trigger==='crosswind'?'crosswind':'cobble'):'cobble'}:${event.raceSecond}`&&
     (!context||['crosswind','cobble'].includes(event.trigger)),
     'split identity, timing, position or source membership is inconsistent')
-   const weakIds=[...event.riderIds].sort(),scores=Object.fromEntries(parent.riderIds.map((id:string)=>[id,cobbledSuitabilityScore(attrForCobble(initial.riders[id]))]))
+    const weakIds=[...event.riderIds].sort(),scores=Object.fromEntries(parent.riderIds.map((id:string)=>[id,bk2CobbleScore(base,caps,id)]))
    const average=parent.riderIds.reduce((sum:number,id:string)=>sum+scores[id],0)/parent.riderIds.length
     const exposure=exposureAtRowEnd.get(parent)??{}
    const weatherFactor=calculateWeatherPerformanceEffects(sourceWeatherAt(weather,event.raceSecond).weather,event.kilometre).speedMultiplier
@@ -2598,7 +2617,7 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
    const atKm=Math.min(row.toKm,e.stage.distanceKm-1e-9),atSecond=row.toSecond
    const weatherFactor=calculateWeatherPerformanceEffects(sourceWeatherAt(weather,atSecond).weather,atKm).speedMultiplier
    const material=surfaceAt(base.materialSegments,atKm).surface
-   const cobbleScores=Object.fromEntries(state.riderIds.map(id=>[id,cobbledSuitabilityScore(attrForCobble(initial.riders[id]))]))
+   const cobbleScores=Object.fromEntries(state.riderIds.map(id=>[id,bk2CobbleScore(base,caps,id)]))
    const averageCobble=state.riderIds.reduce((sum,id)=>sum+cobbleScores[id],0)/state.riderIds.length
    const cobbleCandidates=state.riderIds.filter(id=>material!=='asphalt'&&averageCobble-cobbleScores[id]>=COBBLED_POLICY.separationMinimumSkillGap&&
     end.cobbleExposure[id]>=COBBLED_POLICY.separationExposureSeconds)

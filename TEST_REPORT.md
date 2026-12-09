@@ -1539,6 +1539,66 @@ The next bounded fixture should use the existing admitted 24-rider / 6 km packet
 
 Owner acceptance remains **330/330** and the formal checklist remains **49/60**. This report does not mark a task or milestone passed.
 
+## BK6 final full-scale performance optimization (2026-12-09)
+
+### Owner-native full-distance results recorded
+
+These are owner-provided results from the latest native runs, all of which passed the independent audit, mandatory replay, standalone exact replay and exited 0. I did not repeat any full-distance run.
+
+| Field / distance | Generation | Audit + mandatory replay | Combined | Sampled peak RSS | Receipt bytes |
+|---|---:|---:|---:|---:|---:|
+| 100 riders / 100 km | 3,652.2 ms | 25,901.9 ms | 29,554.1 ms | 448 MiB | 59,213,740 |
+| 150 riders / 150 km | 10,729.6 ms | 74,391.1 ms | 85,120.7 ms | 660 MiB | 125,148,274 |
+| 200 riders / 200 km | 19,664.8 ms | 187,910.0 ms | 207,574.8 ms | 915 MiB | 219,095,283 |
+
+The 200-rider combined time remains above the provisional 120,000 ms target; all memory measurements remain below the 2,048 MiB limit. These measurements are retained as owner-native evidence, not reproduced locally.
+
+### Baseline profiling and measured change
+
+The exact task-start baseline was local HEAD `0ead4fe8766114b4e122c24fc3813205909b80e6`, using Node **v24.23.0**. Before source changes, I ran the same `--profile-10km` fixture three times. It produces 100 riders, 10 km, 46 ticks, 89 slices, and a 6,162,712-byte receipt. Three post-change runs used the identical fixture and command on the same machine and Node version. Each profile run executed the focused BK6 controls, independent audit, mandatory replay and standalone exact replay; each exited 0.
+
+| Metric (ms unless noted) | Baseline run 1 | Baseline run 2 | Baseline run 3 | Baseline median | Optimized run 1 | Optimized run 2 | Optimized run 3 | Optimized median |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Generation | 1,228.1 | 1,158.5 | 1,243.8 | 1,228.1 | 1,109.3 | 1,094.9 | 1,099.6 | 1,099.6 |
+| Audit + mandatory replay | 11,253.7 | 11,385.8 | 11,012.9 | 11,253.7 | 7,210.8 | 7,227.6 | 7,256.6 | 7,227.6 |
+| Standalone replay | 1,046.6 | 1,108.9 | 1,060.9 | 1,060.9 | 988.5 | 1,015.3 | 1,006.3 | 1,006.3 |
+| Sampled peak RSS (MiB) | 319 | 329 | 330 | 329 | 321 | 312 | 309 | 312 |
+
+Median audit plus mandatory replay decreased **35.8%**; median generation decreased **10.5%**; standalone replay decreased **5.1%**; median sampled RSS decreased **5.2%**. Receipt bytes stayed exactly **6,162,712**. For every run, generation used one physical/full-scale invocation; audit used one mandatory replay invocation and reported 8 hash-value calls, 8 canonical traversals and 2 receipt-hash operations; standalone replay used one invocation and 5 hash-value calls. Per-run generated receipt bytes, workload reference totals, tick/slice counts and classifications matched.
+
+### Profile evidence and implementation
+
+A Node CPU profile of the unoptimized short-fixture test process identified the dominant sampled self-time functions: structural `eq` comparisons **6,373.5 ms**, streaming canonical hashing **4,862.3 ms**, token/UTF-8 hashing **1,908.2 / 1,078.2 ms**, `auditCombinedGroupPursuitCore` **1,375.2 ms**, `buildEchelonFormation` **1,328.8 ms**, `cobbledSuitabilityScore` **834.8 ms**, canonical object key ordering **654.3 ms**, BK3 internal audit **332.1 ms**, and `auditCombinedCrosswindChronology` **110.6 ms**. This CPU profile sampled the entire acceptance process, including preceding short controls and adversarial receipts; its self-time values are not claimed as isolated 10 km phase timings. The 10 km fixture uses BK3 and does not execute BK4 incident/equipment verification, so that portion was not profiled or changed. The prepared rider index already existed; remaining rider lookups were not a measured leading hotspot and were left alone.
+
+One bounded optimization pass changed only demonstrated costs:
+
+- Structural receipt equality now walks own enumerable keys and checks membership/counts without allocating and sorting key arrays. Object-key order remains irrelevant to structural equality; arrays remain ordered.
+- Streaming canonical hashing now uses JavaScript's existing `Object.keys` numeric-index prefix (already in ascending integer-index order), and locale-sorts only the remaining string keys. This retains `JSON.stringify` integer-key byte order.
+- BK6/BK2 validation now memoizes immutable cobble-suitability scores in a `WeakMap` keyed by the invocation's fresh validated capability map. This avoids repeating rider-attribute mapping and score calculation across movement slices without sharing values between runs or changing per-slice workload calculations.
+
+No audit assertion, replay, physical coefficient, receipt field, arithmetic order or authority restriction was removed. BK6 focused controls passed in all six post-change 10 km runs. The canonical hash suite passed **109/109** legacy FNV cases and **114/114** streaming equivalence cases; BK2/BK3/BK4 receipt hashes remained exactly `72635c295073dc23`, `759b80c5036471bb`, `a2766d3c06125cd1`.
+
+Independent BK4 incident/equipment timing is still unmeasured on a short BK4 fixture. The latest owner-native 200-rider combined time is still 207,574.8 ms, so the 120-second full-distance target is not established by this short-fixture optimization. The final 200-rider benchmark is prepared for owner-native rerun but was not run locally. No Grand Tour, long-distance benchmark, sequential-contact fixture, hosted service or deployment was run.
+
+**Windows CMD — focused verification:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-profile-10km.mjs
+node .bk6-test-build\bk6-profile-10km.mjs --offline-only --profile-10km
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCanonicalHashFastPathAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\canonical-hash-final.mjs
+node .bk6-test-build\canonical-hash-final.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes-final.mjs
+node .bk6-test-build\legacy-hashes-final.mjs
+```
+
+**Windows CMD — prepared 200-rider owner-native benchmark (not executed here):**
+
+```cmd
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-full-distance.mjs
+node .bk6-test-build\bk6-full-distance.mjs --offline-only --full-distance-200
+```
+
 ## BK6-B analytical contact feasibility (2026-12-09; stopped before a new candidate)
 
 Inspected the canonical `bk2Physics`, `bk2Movement`, `detectDisjointContactCandidates` and `scheduleChronologicalContactPairs` paths. Physics composes group terrain pace, cobble group factor and local weather speed, then applies maximum/traction caps; movement integrates those values over course/weather boundaries. Candidate discovery resolves target aliases and solves geometric intersections over overlapping physical paths. Pursuit eligibility is not used to suppress physical intersections: `target_not_front` can still yield incidental contact. The full runner remains `allowSequential:false`; BK4 incident chains remain fail-closed.

@@ -316,13 +316,17 @@ function canonicalObjectKeyOrder(keys:string[]):string[]{
     const value=Number(key)
     return Number.isInteger(value)&&value>=0&&value<0xffffffff&&String(value)===key?value:null
   }
-  return keys.sort((left,right)=>{
-    const leftIndex=index(left),rightIndex=index(right)
-    if(leftIndex!==null&&rightIndex!==null)return leftIndex-rightIndex
-    if(leftIndex!==null)return -1
-    if(rightIndex!==null)return 1
-    return left.localeCompare(right)
-  })
+  // Object.keys already emits ECMAScript array-index keys first in ascending
+  // numeric order. Preserve that JSON.stringify order and sort only the
+  // remaining string keys, avoiding repeated regex/Number/locale comparisons
+  // in the comparator for every entry of large receipts.
+  let numericCount=0
+  while(numericCount<keys.length&&index(keys[numericCount])!==null)numericCount+=1
+  if(numericCount===0)return keys.sort((left,right)=>left.localeCompare(right))
+  if(numericCount===keys.length)return keys
+  const numericKeys=keys.slice(0,numericCount),stringKeys=keys.slice(numericCount)
+  stringKeys.sort((left,right)=>left.localeCompare(right))
+  return numericKeys.concat(stringKeys)
 }
 
 /**
