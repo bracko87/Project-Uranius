@@ -1391,3 +1391,36 @@ node .bk6-test-build\legacy-hashes.mjs
 git diff --check
 git show --check --oneline HEAD
 ```
+
+## BK6-C.2 realistic-distance three-stage verification (2026-12-09)
+
+Added a separately invoked `--realistic-distance-stress` case for a deterministic 100-rider synthetic tour: 100 km rolling/hilly BK4, 150 km mountainous BK3, and 150 km mixed hilly BK3, for **400 km actually simulated** at the frozen 30-second tick size. The stage dates are 2026-02-01, 2026-02-03 and 2026-02-05, leaving a rest day on February 2 and February 4. Stage 1 has a frozen, controlled mechanical incident with an actual repair completion and non-neutral equipment performance. All three stages use six-component equipment setups, limited per-team energy-gel allocations, dated recovery, and audited equipment wear. Stage 2 has dynamic wind; Stage 3 additionally traverses severe and moderate cobbles under changing rain/wetness, variable-width echelon roads and individually audited shelter.
+
+**Final bounded native run:** generated the full tour in **27,211.6 ms** and completed independent accounting plus the mandatory physical audit/replay of all three stages in **123,421.0 ms**. The PowerShell guard observed **157.4 seconds** wall time and a sampled peak **2,061.7 MiB RSS**, below the 15-minute and 4-GiB safety limits. The all-stage receipt serialized to **229,628,179 bytes**. `carryoverDigest` on the tour took **1,875.9 ms**; full `JSON.stringify`/byte sizing took **5,469.5 ms**. This confirms stable sorted-object serialization has a material but acceptable bounded-time/allocation cost on this fixture; no optimization or digest-format change was made. Heap observations were 401.4 MiB after generation and 1,662.2 MiB after audit; post-serialization samples were 1,714.6 / 1,800.0 / 1,877.1 MiB. These heap samples are observations, not peak heap claims; RSS peak is separately sampled by the wrapper every 500 ms.
+
+| Stage | Distance | Actual starters | Finishers | OTL | Ticks | Slices | Crosswind splits | Contacts | Incident events | Physical receipt bytes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Rolling/hilly BK4 | 100 km | 100 | 99 | 1 | 499 | 863 | 0 | 0 | 2 (onset, repair complete) | 54,894,802 |
+| Mountain BK3 | 150 km | 99 | 89 | 10 | 692 | 4,285 | 7 | 0 | 0 | 89,570,150 |
+| Mixed/wet cobbled BK3 | 150 km | 89 | 84 | 5 | 680 | 3,875 | 6 | 0 | 0 | 80,723,389 |
+
+The 16 OTLs were produced by the frozen 5% synthetic sporting time-limit policy and actual race/incident results, not inserted into receipts. The audit verified exact stage starter identities against readiness, permanent exclusion from later starts and GC, all three full physical receipts, dated recovery, resource exhaustion without negative stock, equipment condition continuity, workload/fatigue and cumulative GC (**84** finishers). The race had 13 actual crosswind separation events and no physical contacts; this fixture therefore provides no evidence of a successful pursuit/contact. Generation used the canonical BK6 physical runner, and the accounting audit performed its mandatory physical verification/replay for every stage.
+
+The new public-readiness regression directly exercises `bindTourStageReadiness` with a valid one-starter continuation and a forged `minimumStarters: 1` property; the public function rejects it. Only the internal path called by explicit BK6 admission may allow the singleton. Focused BK6 controls passed, including singleton continuation. BK5 compatibility passed **4/4**, the below-floor legacy readiness control passed, and the committed legacy hashes remain exact: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1` (**3/3**).
+
+No 21-stage Grand Tour, long-distance BK6 contact search, hosted database, deployment, merge or official-engine activation was attempted. Owner acceptance remains **330/330** and the formal checklist remains **49/60** pending owner review. The BK6-B sequential-contact race path remains fail-closed. The stress wrapper gates success on the terminal test PASS marker and stops at 15 minutes or sampled RSS >= 4 GiB; its NVM Node launcher does not expose a child exit code through `Start-Process`, so it reports that field as unavailable. The exact terminal PASS marker, absence of stderr, and wrapper exit code 0 were observed.
+
+**Reproduction (Windows CMD):**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedMultistageAccountingAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\multistage-c2-stress.mjs
+node .bk6-test-build\multistage-c2-stress.mjs --offline-only --bk6-only
+node .bk6-test-build\multistage-c2-stress.mjs --offline-only --audit-only
+node .bk6-test-build\multistage-c2-stress.mjs --offline-only --otl-floor-only
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes-c2.mjs
+node .bk6-test-build\legacy-hashes-c2.mjs
+git diff --check
+git show --check --oneline HEAD
+```

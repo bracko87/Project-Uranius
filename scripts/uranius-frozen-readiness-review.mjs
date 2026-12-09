@@ -131,7 +131,7 @@ function bindMixedReceipt({receipt,sha256},input,minimumStarters=2){
 
 // 043AH: full-roster tour receipts, including permanent exclusions and explicit
 // daily recovery chains. Legacy readiness and mixed-stage paths stay unchanged.
-export function bindTourStageReadiness({source,expectedSourceSha256,input,minimumStarters=2}){
+function bindTourStageReadinessInternal({source,expectedSourceSha256,input,minimumStarters=2}){
  req(source?.provenance===P&&source.completeSyntheticEvidence===true&&carryoverDigest(source)===expectedSourceSha256,'tour source digest mismatch')
  const {raceId,stageId,runId,date,stageNumber,difficultyCategory,participants,riderRows,modifierRows,prior,recoveryReceipts}=source
  req([raceId,stageId,runId].every(uuid)&&day(date)&&Number.isInteger(stageNumber)&&stageNumber>=2&&stageNumber<=21&&Number.isInteger(difficultyCategory)&&difficultyCategory>=1&&difficultyCategory<=5,'tour stage scope')
@@ -158,6 +158,12 @@ export function bindTourStageReadiness({source,expectedSourceSha256,input,minimu
  return bindMixedReceipt({receipt,sha256:carryoverDigest(receipt)},input,minimumStarters)
 }
 
+// Preserve the legacy public admission floor. Only the explicit BK6 binder
+// below may request singleton continuation through the private implementation.
+export function bindTourStageReadiness({source,expectedSourceSha256,input}){
+ return bindTourStageReadinessInternal({source,expectedSourceSha256,input})
+}
+
 // 043BK6 explicit full-scale tour opt-in. The source remains a complete
 // historical roster, while the returned physical input contains only eligible
 // starters; unlike the legacy mixed path this safely admits a singleton.
@@ -167,5 +173,5 @@ export function bindBK6TourStageReadiness({source,expectedSourceSha256,input}){
   const ready=buildFrozenReadinessReviewInternal({source,expectedSourceSha256,minimumRosterSize:1})
   return bindMixedReceipt(ready,input,1)
  }
- return bindTourStageReadiness({source,expectedSourceSha256,input,minimumStarters:1})
+  return bindTourStageReadinessInternal({source,expectedSourceSha256,input,minimumStarters:1})
 }

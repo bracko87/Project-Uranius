@@ -3,13 +3,14 @@ import {performance} from 'node:perf_hooks'
 import {reviewCombinedMultistagePhysicalTour,reviewMultistagePhysicalTour} from '../scripts/uranius-multistage-physical-tour-review'
 import {auditCombinedAccountingTour,reviewCombinedSportingProjection} from '../scripts/uranius-combined-multistage-accounting-review'
 import {reviewOfficialRaceNight} from '../scripts/uranius-original-fatigue-review.mjs'
-import {buildFrozenReadinessReview} from '../scripts/uranius-frozen-readiness-review.mjs'
+import {buildFrozenReadinessReview,bindTourStageReadiness} from '../scripts/uranius-frozen-readiness-review.mjs'
 import {createCanonicalHashedValue} from '../src/race-engine/simulation/canonicalSerialization'
 import {carryoverDigest} from '../scripts/uranius-multistage-carryover-review.mjs'
 import {DEFAULT_CROSSWIND_REVIEW_POLICY} from '../scripts/uranius-crosswind-separation-review'
 import {DEFAULT_ECHELON_REVIEW_POLICY} from '../src/race-engine/simulation/echelonFormation'
+import {calculateStageProfileCategory} from '../src/race-engine/simulation/stageProfileCategory'
 assert.ok(process.argv.slice(2).includes('--offline-only'))
-assert.ok(process.argv.slice(2).every(x=>x==='--offline-only'||x==='--three-stage-only'||x==='--otl-floor-only'||x==='--audit-only'||x==='--bk6-only'))
+assert.ok(process.argv.slice(2).every(x=>x==='--offline-only'||x==='--three-stage-only'||x==='--otl-floor-only'||x==='--audit-only'||x==='--bk6-only'||x==='--realistic-distance-stress'))
 const P='synthetic_review_fixture',id=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0'),raceId=id(1),teams=[id(11),id(12)]
 const riders=Array.from({length:25},(_,i)=>({riderId:id(100+i),teamId:teams[i<12?0:1],riderName:`Fictional rider ${i+1}`,teamName:`Fictional team ${i<12?1:2}`,role:i%12?'domestique':'captain',
  attributes:{flat:i===0?35:82,climbing:i===0?98:62,sprint:i===0?34:78,stamina:i===0?55:74,resistance:i===0?58:75,recovery:i===0?76:72,teamwork:i===0?62:78,acceleration:65,timeTrial:68,raceIq:i===0?45:82}}))
@@ -60,7 +61,134 @@ function packet(count:number){
  // BK4 evidence accepts one reviewed card per stage. Keep it small and explicit.
  return {provenance:P,combinedAccounting:true,firstSource:source,initialResources:resources.map(x=>structuredClone(x)),stages}
 }
+function makeBK6RealisticDistancePacket(){
+ const p=packet(3),bulkRiders=Array.from({length:100},(_,i)=>({riderId:id(100+i),teamId:id(11+Math.floor(i/10)),riderName:`Fictional distance rider ${i+1}`,teamName:`Fictional distance team ${Math.floor(i/10)+1}`,
+  role:i%10===0?'captain':'domestique',attributes:{flat:58+(i*7%38),climbing:52+(i*11%45),sprint:48+(i*13%48),stamina:68+(i*3%30),resistance:62+(i*5%36),recovery:55+(i*9%40),teamwork:58+(i*7%40),acceleration:52+(i*11%43),timeTrial:55+(i*13%41),raceIq:56+(i*17%40)}}))
+ const bulkTeams=Array.from({length:10},(_,i)=>({teamId:id(11+i),teamName:`Fictional distance team ${i+1}`,captainRiderId:bulkRiders[i*10].riderId,riderIds:bulkRiders.slice(i*10,(i+1)*10).map(r=>r.riderId)}))
+ const scope=(r:any,stageId:string)=>({race_id:raceId,stage_id:stageId,rider_id:r.riderId,team_id:r.teamId})
+ const bulkPrep=(stageId:string)=>bulkRiders.map(r=>({...scope(r,stageId),preparation_applied:false,equipment_selected:false,in_stage_energy_cost_multiplier:1,post_stage_fatigue_multiplier:1,
+  equipment_fatigue_reduction_pct:0,post_stage_recovery_bonus_points:0,non_neutral_command_capability_bonus:0,equipment_engine_stage_bonus_pct:0,supply_stage_performance_pct:0,
+  health_incident_risk_multiplier:1,mechanical_incident_risk_multiplier:1,mechanical_time_loss_multiplier:1,equipment_condition_factor:1}))
+ const kinds=['frame','wheelset','tires','groupset','helmet','shoes'] as const
+ const bulkResources:any[]=[],bulkSetups:any[]=[],bulkRequests:any[]=[]
+ for(const r of bulkRiders){const components=kinds.map(category=>{const resourceId=`distance-${r.riderId}-${category}`;bulkResources.push({resourceType:'equipment',resourceId,teamId:r.teamId,quantity:null,stageUsesRemaining:null,maxStageUses:null,condition:100,lastUsedDate:null});return {category,resourceId}});bulkSetups.push({riderId:r.riderId,teamId:r.teamId,components})}
+ const bulkSupplies=bulkTeams.map((t:any,i:number)=>{const resourceId=`distance-supply-${i}`;bulkResources.push({resourceType:'supply',resourceId,teamId:t.teamId,quantity:4,stageUsesRemaining:null,maxStageUses:null,condition:null,lastUsedDate:null});return {resourceId,teamId:t.teamId,supplyKey:'energy_gels'}})
+ for(const r of bulkResources)bulkRequests.push({resourceType:r.resourceType,resourceId:r.resourceId,selectedQuantity:r.resourceType==='supply'?2:0,selectedStageUses:0,conditionLossPerRaceDay:r.resourceType==='equipment'?.35:0})
+ p.firstSource=structuredClone(p.firstSource)
+ p.firstSource.participants=bulkRiders.map(r=>({...scope(r,p.stages[0].input.stageId),accepted:true,selected:true,selection_blocked:false}))
+ p.firstSource.riderRows=bulkRiders.map(r=>({...scope(r,p.stages[0].input.stageId),fatigue_before_stage:0,fatigue:0,start_stamina:95,morale:50,recovery:r.attributes.recovery,availability_status:'fit'}))
+ p.firstSource.modifierRows=bulkPrep(p.stages[0].input.stageId)
+ p.firstSource.difficultyCategory=2
+ p.firstSource.date='2026-02-01'
+ p.initialResources=bulkResources.map(x=>structuredClone(x))
+ const configs=[
+  {distance:100,profile:[[0,100],[20,600],[40,100],[60,750],[80,180],[100,120]],mode:'043BK4_combined_incident_equipment_v1'},
+  {distance:150,profile:[[0,180],[25,900],[50,1900],[75,600],[100,2100],[125,700],[150,260]],mode:'043BK3_combined_crosswind_echelon_v1'},
+  {distance:150,profile:[[0,120],[25,820],[50,90],[75,950],[100,160],[125,820],[150,140]],mode:'043BK3_combined_crosswind_echelon_v1'}
+ ]
+ const dates=['2026-02-01','2026-02-03','2026-02-05']
+ for(let i=0;i<3;i++){
+  const s=p.stages[i],cfg=configs[i],input=s.input,stageId=input.stageId,date=dates[i]
+  input.distanceKm=cfg.distance;input.seed=`bk6-c2-400km-stage-${i+1}`;input.riders=bulkRiders.map(r=>structuredClone(r));input.teams=bulkTeams.map(t=>({...t,riderIds:[...t.riderIds]}))
+  input.profilePoints=cfg.profile.map(([kilometre,elevationMetres])=>({kilometre,elevationMetres}))
+  s.date=date;s.difficultyCategory=i===1?4:i===2?3:2;s.policy={...s.policy,timeLimitPercent:5,sprintZoneKm:0,flatFinish:false}
+  s.modifierRows=bulkPrep(stageId);s.resourceRequests=bulkRequests.map(x=>structuredClone(x));s.mechanicalBinding={setups:bulkSetups.map(x=>structuredClone(x)),supports:[]}
+  s.energyBinding={mode:'archived_consumable_fallback_v1',supplies:bulkSupplies.map(x=>structuredClone(x))}
+  if(i===0){const category=calculateStageProfileCategory(input).category;s.equipmentTerrainProfile=category==='mountain'?'mountain':category==='hilly'?'hilly':'flat';s.equipmentPerformanceRows=bulkRiders.map(r=>({riderId:r.riderId,teamId:r.teamId,equipmentStagePerformancePct:1.5}))}
+  else {delete s.equipmentTerrainProfile;delete s.equipmentPerformanceRows}
+  s.combinedPhysical={mode:cfg.mode,evidence:s.combinedPhysical.evidence}
+  const e=s.combinedPhysical.evidence;e.stage=input;e.descendingCapabilities=bulkRiders.map((r,j)=>({riderId:r.riderId,score:62+(j*13%36)}));e.supply=Object.fromEntries(bulkRiders.map(r=>[r.riderId,1]))
+  const weather=i===0?[
+   {id:'c2-rolling-start',fromSecond:0,condition:'clear',windSpeedKmh:8,windFromDegrees:180,averageTemperatureC:16,precipitationMm:0},
+   {id:'c2-rolling-breeze',fromSecond:3600,condition:'drizzle',windSpeedKmh:12,windFromDegrees:250,averageTemperatureC:17,precipitationMm:0}
+  ]:i===1?[
+   {id:'c2-mountain-calm',fromSecond:0,condition:'clear',windSpeedKmh:5,windFromDegrees:0,averageTemperatureC:14,precipitationMm:0},
+   {id:'c2-mountain-crosswind',fromSecond:3600,condition:'drizzle',windSpeedKmh:24,windFromDegrees:90,averageTemperatureC:12,precipitationMm:0},
+   {id:'c2-mountain-calm2',fromSecond:10800,condition:'clear',windSpeedKmh:7,windFromDegrees:180,averageTemperatureC:13,precipitationMm:0}
+  ]:[
+   {id:'c2-mixed-dry',fromSecond:0,condition:'drizzle',windSpeedKmh:10,windFromDegrees:270,averageTemperatureC:16,precipitationMm:0},
+   {id:'c2-mixed-rain',fromSecond:3600,condition:'rain',windSpeedKmh:27,windFromDegrees:90,averageTemperatureC:11,precipitationMm:5},
+   {id:'c2-mixed-easing',fromSecond:10800,condition:'rain',windSpeedKmh:8,windFromDegrees:90,averageTemperatureC:12,precipitationMm:3},
+   {id:'c2-mixed-finish',fromSecond:18000,condition:'drizzle',windSpeedKmh:14,windFromDegrees:180,averageTemperatureC:14,precipitationMm:0}
+  ]
+  const bearings=i===0?[{fromKm:0,toKm:100,courseBearingDegrees:85}]:i===1?[{fromKm:0,toKm:50,courseBearingDegrees:0},{fromKm:50,toKm:100,courseBearingDegrees:90},{fromKm:100,toKm:150,courseBearingDegrees:270}]:[{fromKm:0,toKm:50,courseBearingDegrees:0},{fromKm:50,toKm:100,courseBearingDegrees:90},{fromKm:100,toKm:150,courseBearingDegrees:270}]
+  const surfaces=i===2?[{fromKm:0,toKm:42,surface:'asphalt'},{fromKm:42,toKm:47,surface:'severe_cobble'},{fromKm:47,toKm:88,surface:'asphalt'},{fromKm:88,toKm:94,surface:'moderate_cobble'},{fromKm:94,toKm:150,surface:'asphalt'}]:[{fromKm:0,toKm:cfg.distance,surface:'asphalt'}]
+  e.weatherIntervals=weather;e.materialSegments=surfaces;e.roadGeometry=[{fromKm:0,toKm:cfg.distance,cornerRadiusMeters:null}]
+  e.wetnessIntervals=i===2?[{id:'c2-mixed-dry-surface',fromSecond:0,surface:'dry'},{id:'c2-mixed-wet-surface',fromSecond:3600,surface:'wet'},{id:'c2-mixed-saturated-surface',fromSecond:10800,surface:'saturated'}]:[{id:`c2-stage-${i+1}-dry`,fromSecond:0,surface:'dry'}]
+  const firstWeather=weather[0]
+  e.openingWeather={authority:'stage_weather_snapshot',source:P,condition:firstWeather.condition,summary:null,averageTemperatureC:firstWeather.averageTemperatureC,minimumTemperatureC:firstWeather.averageTemperatureC,maximumTemperatureC:firstWeather.averageTemperatureC,windSpeedKmh:firstWeather.windSpeedKmh,precipitationMm:firstWeather.precipitationMm,hostCity:null,countryCode:null,
+   directionalWind:{scope:'synthetic_constant_bearing',courseBearingDegrees:bearings[0].courseBearingDegrees,windFromDegrees:firstWeather.windFromDegrees},courseBearingSegments:bearings}
+  e.crosswindPolicy={...DEFAULT_CROSSWIND_REVIEW_POLICY,minimumLateralWindKmh:i===0?40:20,requiredExposureSeconds:120,minimumCapabilityGap:6,minimumPaceDeficitKmh:.05,splitCooldownSeconds:60,maximumActiveGroups:3}
+  e.echelon={roadWidthSegments:i===2?[{fromKm:0,toKm:42,widthMeters:8},{fromKm:42,toKm:50,widthMeters:2.5},{fromKm:50,toKm:100,widthMeters:7},{fromKm:100,toKm:150,widthMeters:4}]:[{fromKm:0,toKm:cfg.distance,widthMeters:7}],policy:{...DEFAULT_ECHELON_REVIEW_POLICY,rotationDurationSeconds:60}}
+  if(i===0)e.incident={provenance:P,incidentId:'c2-controlled-technical-repair',riderId:bulkRiders[0].riderId,helperRiderId:null,onsetSecond:1800,repairSeconds:600,energyLossPoints:.75}
+  else delete e.incident
+  if(i){const prev=new Date(Date.parse(dates[i-1]+'T00:00:00Z'));s.recovery=[];for(let d=1;d<=(Date.parse(date+'T00:00:00Z')-prev.getTime())/86400000;d++){
+    const recoveryDate=new Date(prev.getTime()+d*86400000).toISOString().slice(0,10)
+    for(const r of bulkRiders)s.recovery.push({riderId:r.riderId,date:recoveryDate,travelDelta:0,activityLoad:0,consecutiveHeavyDays:0,activityBonus:0,doctorBonus:0,clubType:'main',residentialCampusActive:false})
+   }}else s.recovery=[]
+ }
+ p.bk6={version:'043BK6_combined_multistage_v1',enabled:true}
+ return p
+}
 const run=(p:any)=>reviewCombinedMultistagePhysicalTour({packet:p,expectedPacketSha256:carryoverDigest(p)})
+function runBK6RealisticDistanceStress(){
+ const stress=makeBK6RealisticDistancePacket(),distances=stress.stages.map((s:any)=>s.input.distanceKm)
+ assert.deepEqual(distances,[100,150,150]);assert.equal(distances.reduce((a:number,b:number)=>a+b,0),400)
+ const terrainCategories=stress.stages.map((s:any)=>calculateStageProfileCategory(s.input).category)
+ assert.deepEqual(terrainCategories,['hilly','mountain','hilly'],'course profiles cover rolling/hilly, mountainous and mixed terrain')
+ assert.ok(stress.stages.every((s:any)=>s.input.riders.length===100&&s.input.settings.tickSeconds===30&&s.input.profilePoints[0].kilometre===0&&s.input.profilePoints.at(-1).kilometre===s.input.distanceKm))
+ assert.deepEqual(stress.stages.map((s:any)=>s.date),['2026-02-01','2026-02-03','2026-02-05'],'schedule includes one rest day between each race stage')
+ assert.equal(stress.stages[0].combinedPhysical.evidence.incident.riderId,stress.stages[0].input.riders[0].riderId)
+ assert.ok(stress.stages[2].combinedPhysical.evidence.materialSegments.some((x:any)=>x.surface==='severe_cobble'))
+ const packetBytes=Buffer.byteLength(JSON.stringify(stress),'utf8'),digestStart=performance.now(),packetDigest=carryoverDigest(stress),packetDigestMs=performance.now()-digestStart
+ assert.equal(packetDigest,carryoverDigest(stress),'canonical packet digest remains stable')
+ console.log(`INFO BK6-C.2 frozen input: riders=100 stages=3 distancesKm=${distances.join('/')} totalKm=400 tickSeconds=30 restDates=2026-02-02,2026-02-04 resources=${stress.initialResources.length} packetBytes=${packetBytes} packetDigestMs=${packetDigestMs.toFixed(1)}`)
+ const generationStart=performance.now(),tour=run(stress),generationMs=performance.now()-generationStart
+ const heapAfterGeneration=process.memoryUsage().heapUsed/1048576
+ assert.equal(tour.stages.length,3);assert.equal(tour.stages[0].physicalReceipt.classification.length,100)
+ const eliminatedAcrossTour=new Set<string>()
+ for(const [i,s] of tour.stages.entries()){
+  const expected=s.ready.rows.filter((r:any)=>r.startStatus==='starter').map((r:any)=>r.riderId).sort()
+  const actual=s.physicalReceipt.classification.map((r:any)=>r.riderId).sort()
+  assert.deepEqual(actual,expected,`stage ${i+1} physical receipt must cover exactly the complete prepared starter roster`)
+  assert.ok(actual.every((id:string)=>!eliminatedAcrossTour.has(id)),`stage ${i+1} cannot re-admit a prior OTL rider`)
+  for(const row of s.sportingRows)if(row.status==='otl')eliminatedAcrossTour.add(row.riderId)
+  assert.ok([...eliminatedAcrossTour].every((id:string)=>!tour.gc.some((r:any)=>r.riderId===id)),'all actually OTL riders are excluded from cumulative GC')
+ }
+ const serializedStart=performance.now(),tourJson=JSON.stringify(tour),receiptBytes=Buffer.byteLength(tourJson,'utf8'),receiptDigestStart=performance.now(),receiptDigest=carryoverDigest(tour),receiptDigestMs=performance.now()-receiptDigestStart
+ assert.equal(receiptDigest,carryoverDigest(tour),'canonical complete-receipt digest remains stable');const serializationMs=performance.now()-serializedStart
+ const auditStart=performance.now(),audited=auditCombinedAccountingTour({packet:stress,expectedPacketSha256:packetDigest,receipt:tour}),auditMs=performance.now()-auditStart
+ assert.equal(audited,true,'all three full-scale stages pass independent accounting, physical audit and mandatory deterministic replay')
+ const heapAfterAudit=process.memoryUsage().heapUsed/1048576
+ const rows=tour.stages.map((s:any,i:number)=>{
+  const physical=s.physicalReceipt,ticks=physical.ticks??[],slices=ticks.reduce((n:number,t:any)=>n+(t.groups??[]).reduce((m:number,g:any)=>m+(g.slices?.length??0),0),0)
+  const classification=physical.classification??[],otl=s.sportingRows.filter((r:any)=>r.status==='otl').length
+  return {stage:i+1,distanceKm:distances[i],starters:classification.length,finishers:s.sportingRows.filter((r:any)=>r.status==='finished').length,otl,ticks:ticks.length,slices,
+   contacts:ticks.reduce((n:number,t:any)=>n+(t.contacts?.length??0),0),separations:ticks.reduce((n:number,t:any)=>n+(t.separations?.length??0),0),incidents:physical.incidentEvents?.length??0,
+   physicalReceiptBytes:Buffer.byteLength(JSON.stringify(physical),'utf8'),heapMiB:process.memoryUsage().heapUsed/1048576}
+ })
+ console.log(`INFO BK6-C.2 400km tour: terrain=${terrainCategories.join('/')} generationMs=${generationMs.toFixed(1)} auditAndMandatoryReplayMs=${auditMs.toFixed(1)} auditStages=${tour.stages.length} cumulativeGcFinishers=${tour.gc.length} tourReceiptBytes=${receiptBytes} tourJsonSerializationMs=${serializationMs.toFixed(1)} carryoverDigestMs=${receiptDigestMs.toFixed(1)} heapAfterGenerationMiB=${heapAfterGeneration.toFixed(1)} heapAfterAuditMiB=${heapAfterAudit.toFixed(1)}`)
+ for(const r of rows)console.log(`INFO BK6-C.2 stage${r.stage}: distanceKm=${r.distanceKm} starters=${r.starters} finishers=${r.finishers} OTL=${r.otl} ticks=${r.ticks} slices=${r.slices} contacts=${r.contacts} separations=${r.separations} incidents=${r.incidents} physicalReceiptBytes=${r.physicalReceiptBytes} heapSampleMiB=${r.heapMiB.toFixed(1)}`)
+ const stage1= tour.stages[0].physicalReceipt
+ assert.ok(stage1.incidentEvents.some((e:any)=>e.kind==='incident_onset'),'stage 1 must execute the frozen controlled mechanical incident')
+ assert.ok(stage1.incidentEvents.some((e:any)=>e.kind==='repair_complete'),'the controlled incident must complete its physical repair lifecycle')
+ assert.ok(Object.values(stage1.equipmentAdjustments??{}).some((v:any)=>typeof v==='number'&&v!==0),'stage 1 must apply non-neutral frozen equipment performance')
+ assert.ok(tour.stages.some((s:any)=>s.physicalReceipt.ticks.some((t:any)=>t.separations?.length>0)),'the 400km competition must demonstrate actual physical group separation')
+ const wetCobbleSlices=tour.stages[2].physicalReceipt.ticks.flatMap((t:any)=>t.groups.flatMap((g:any)=>g.slices??[]))
+ assert.ok(wetCobbleSlices.some((s:any)=>s.materialSurface==='severe_cobble'&&['wet','saturated'].includes(s.roadConstraint?.surface)),
+  'stage 3 must physically traverse wet severe cobbles')
+ assert.ok(wetCobbleSlices.some((s:any)=>s.sourceWeatherSnapshotId==='c2-mixed-easing'),'stage 3 must physically cross the dynamic weather transition')
+ assert.ok(wetCobbleSlices.some((s:any)=>Object.values(s.echelonShelterMultiplierByRider??{}).some((v:any)=>v<1)),
+  'stage 3 must exercise individually audited shelter under variable widths')
+ assert.ok(tour.stages[0].receipt.resources.some((r:any)=>r.before.resourceType==='equipment'&&r.after.condition<r.before.condition),'equipment wear must carry forward')
+ assert.ok(tour.stages[0].receipt.resources.some((r:any)=>r.before.resourceType==='supply'&&r.after.quantity<r.before.quantity),'limited supplies must be consumed')
+ assert.ok(tour.stages[2].receipt.resources.filter((r:any)=>r.before.resourceType==='supply').every((r:any)=>r.before.quantity===0&&r.after.quantity===0),
+  'limited team supplies must be exhausted without negative carryover')
+ assert.ok(tour.stages[1].recoveryReceipts.some((r:any)=>r.date==='2026-02-02')&&tour.stages[2].recoveryReceipts.some((r:any)=>r.date==='2026-02-04'),'dated rest-day recovery must be included')
+ const eliminated= tour.stages[0].sportingRows.filter((r:any)=>r.status==='otl').length
+ console.log(`PASS BK6-C.2 400km deterministic three-stage synthetic competition; actualOtlStage1=${eliminated}; actualOtlAllStages=${eliminatedAcrossTour.size}; audited=${tour.stages.length}/3 with mandatory physical replay per stage`)
+}
+if(process.argv.includes('--realistic-distance-stress')){runBK6RealisticDistanceStress();process.exit(0)}
 function rehashTour(tour:any){
  for(let i=0;i<tour.stages.length;i++){
   const stage=tour.stages[i].receipt
@@ -199,6 +327,17 @@ if(process.argv.includes('--bk6-only')){
  const singletonAuditStart=performance.now();assert.equal(auditCombinedAccountingTour({packet:singleton,expectedPacketSha256:carryoverDigest(singleton),receipt:singleOut}),true)
  const singletonAuditMs=performance.now()-singletonAuditStart
  console.log(`INFO BK6 singleton continuation control: starters=${singleOut.stages.map((s:any)=>s.physicalReceipt.classification.length).join('/')} generationMs=${singletonMs.toFixed(1)} auditReplayMs=${singletonAuditMs.toFixed(1)}`)
+ const priorStage=singleOut.stages[0].receipt,priorForReadiness={version:'043AH_tour_stage_receipt_v1',provenance:P,official:false,hostedWriteAllowed:false,accountingAllowed:false,
+  raceId:priorStage.raceId,stageId:priorStage.stageId,runId:priorStage.runId,stageNumber:priorStage.stageNumber,date:priorStage.date,runHistory:priorStage.runHistory,combinedReceiptSha256:carryoverDigest(priorStage),
+  riders:priorStage.riders.map((r:any)=>({riderId:r.riderId,teamId:r.teamId,status:r.status,persistedFatigue:r.persistedFatigue,availabilityStatus:r.availabilityStatus,selectionBlocked:r.selectionBlocked,withdrawal:r.withdrawal,injuries:r.injuries})),resources:priorStage.resources.map((r:any)=>r.after),gc:priorStage.gc}
+ const stage2=singleton.stages[1],stage2Source=structuredClone(singleton.firstSource),readiness2=singleOut.stages[1].ready
+ stage2Source.stageId=stage2.input.stageId;stage2Source.runId=stage2.runId;stage2Source.date=stage2.date;stage2Source.stageNumber=2;stage2Source.difficultyCategory=stage2.difficultyCategory
+ stage2Source.prior=priorForReadiness;stage2Source.expectedPriorSha256=carryoverDigest(priorForReadiness);stage2Source.recoveryReceipts=singleOut.stages[1].recoveryReceipts
+ stage2Source.participants=stage2Source.participants.map((p:any)=>({...p,stage_id:stage2.input.stageId,selection_blocked:priorForReadiness.riders.find((r:any)=>r.riderId===p.rider_id).selectionBlocked}))
+ stage2Source.riderRows=stage2Source.riderRows.map((r:any)=>{const ready=readiness2.rows.find((x:any)=>x.riderId===r.rider_id);return {...r,stage_id:stage2.input.stageId,fatigue_before_stage:ready.condition.fatigueBeforeStage,fatigue:ready.condition.fatigueBeforeStage,start_stamina:null,availability_status:ready.condition.availabilityStatus}})
+ stage2Source.modifierRows=stage2.modifierRows
+ assert.throws(()=>bindTourStageReadiness({source:stage2Source,expectedSourceSha256:carryoverDigest(stage2Source),input:stage2.input,minimumStarters:1}),/unsupported mixed starter readiness/,
+  'public later-stage readiness rejects the caller-supplied singleton floor even with a valid one-starter carryover; BK6 uses its private binder')
 
  const solo=makeBK6Packet(1)
  solo.stages[0].combinedPhysical={mode:'043BK3_combined_crosswind_echelon_v1',evidence:structuredClone(solo.stages[1].combinedPhysical.evidence)}
