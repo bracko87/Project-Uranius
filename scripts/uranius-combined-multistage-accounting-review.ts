@@ -2,20 +2,21 @@
 // physical runners with the existing sporting, fatigue, recovery and resource
 // rules. This adapter has no official, persistence or hosted-write authority.
 import {carryoverDigest} from './uranius-multistage-carryover-review.mjs'
-import {bindLegacyReadiness,bindTourStageReadiness} from './uranius-frozen-readiness-review.mjs'
+import {bindLegacyReadiness,bindTourStageReadiness,bindBK6TourStageReadiness} from './uranius-frozen-readiness-review.mjs'
 import {reviewOfficialRaceNight} from './uranius-original-fatigue-review.mjs'
 import {originalPostStageFatigueReview,originalPhase9ResourceReview} from './uranius-original-engine-effects-review.mjs'
 import {resolveResourceEnergyReview} from './uranius-resource-energy-review'
 import {resolveResourceMechanicalReview} from './uranius-resource-mechanical-review.mjs'
 import {resolveEquipmentPerformanceReview} from './uranius-equipment-performance-review'
-import {COMBINED_SURFACE_POLICY,COMBINED_GROUP_PURSUIT_POLICY,COMBINED_CROSSWIND_ECHELON_POLICY,COMBINED_INCIDENT_EQUIPMENT_POLICY,
+import {COMBINED_SURFACE_POLICY,COMBINED_GROUP_PURSUIT_POLICY,COMBINED_CROSSWIND_ECHELON_POLICY,COMBINED_INCIDENT_EQUIPMENT_POLICY,COMBINED_FULL_SCALE_POLICY,
  runCombinedSurfacePhysicalStage,auditCombinedSurfaceReceipt,runCombinedGroupPursuitPhysicalStage,auditCombinedGroupPursuitReceipt,
  runCombinedCrosswindEchelonPhysicalStage,auditCombinedCrosswindEchelonReceipt,runCombinedIncidentEquipmentPhysicalStage,
- auditCombinedIncidentEquipmentReceipt,verifyCombinedIncidentEquipmentReplay} from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
+ auditCombinedIncidentEquipmentReceipt,verifyCombinedIncidentEquipmentReplay,runCombinedFullScalePhysicalStage,auditCombinedFullScaleReceipt} from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import {isDeepStrictEqual} from 'node:util'
 const P='synthetic_review_fixture'
 function req(x:unknown,m:string):asserts x{if(!x)throw Error('043BK.5 '+m)}
 const flags=()=>({official:false,hostedWriteAllowed:false,accountingAllowed:false,authoritativeSourceVerified:false,finalClassificationVerified:false})
+const BK6_OPT_IN=Object.freeze({version:'043BK6_combined_multistage_v1',enabled:true})
 const uuid=(x:any)=>typeof x==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(x)
 const day=(x:string)=>{req(/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString().slice(0,10)===x,'invalid stage date');return Date.parse(x)/86400000}
 const uniq=(a:any[],f:(x:any)=>string)=>Array.isArray(a)&&new Set(a.map(f)).size===a.length
@@ -28,7 +29,22 @@ function canonicalPhysical(mode:string,e:any){
  if(mode==='043BK4_combined_incident_equipment_v1')return {...e,mode,policy:COMBINED_INCIDENT_EQUIPMENT_POLICY}
  throw Error('043BK.5 unknown combined physical mode')
 }
-function execute(e:any){
+function fullScaleEvidence(mode:string,e:any){
+ req(mode==='043BK3_combined_crosswind_echelon_v1'||mode==='043BK4_combined_incident_equipment_v1',
+  'BK6 opt-in supports only full-scale BK3 and BK4 physical modes')
+ const canonical=canonicalPhysical(mode,e),{mode:_,policy:__,...base}=canonical
+ return {...base,provenance:P,mode:COMBINED_FULL_SCALE_POLICY.id,physicalMode:mode==='043BK3_combined_crosswind_echelon_v1'?'bk3':'bk4',
+  crosswindPolicy:{...base.crosswindPolicy,maximumActiveGroups:COMBINED_FULL_SCALE_POLICY.maximumActiveGroups},
+  topologyPolicy:COMBINED_FULL_SCALE_POLICY,policy:COMBINED_CROSSWIND_ECHELON_POLICY}
+}
+function execute(e:any,bk6=false){
+ if(bk6){const full=fullScaleEvidence(e.mode,e)
+  req(full.provenance===P&&full.mode===COMBINED_FULL_SCALE_POLICY.id&&isDeepStrictEqual(full.topologyPolicy,COMBINED_FULL_SCALE_POLICY)&&
+   (full.physicalMode==='bk3'||full.physicalMode==='bk4')&&(full.physicalMode!=='bk4'||!!full.equipment&&!!full.incident),
+   `constructed BK6 physical evidence lost its frozen identity (${String(full.provenance)},${String(full.mode)},${String(full.physicalMode)},${isDeepStrictEqual(full.topologyPolicy,COMBINED_FULL_SCALE_POLICY)},equipment=${!!full.equipment},incident=${!!full.incident})`)
+  // The enclosing BK6 tour audit invokes auditCombinedFullScaleReceipt once;
+  // do not run a generation-time audit that would cause another full replay.
+  return runCombinedFullScalePhysicalStage(full)}
  if(e.mode==='043BK1_combined_surface_terrain_weather_v1'){const r=runCombinedSurfacePhysicalStage(e);auditCombinedSurfaceReceipt(e,r);return r}
  if(e.mode==='043BK2_combined_group_pursuit_v1'){const r=runCombinedGroupPursuitPhysicalStage(e);auditCombinedGroupPursuitReceipt(e,r);return r}
  if(e.mode==='043BK3_combined_crosswind_echelon_v1'){const r=runCombinedCrosswindEchelonPhysicalStage(e);auditCombinedCrosswindEchelonReceipt(e,r);return r}
@@ -138,7 +154,10 @@ function fatigueMultiplier(receipt:any){
 function resourceState(r:any){req(r&&['equipment','asset','supply'].includes(r.resourceType)&&typeof r.resourceId==='string'&&uuid(r.teamId),'invalid resource identity');return structuredClone(r)}
 export function reviewCombinedAccountingTour({packet,expectedPacketSha256}:{packet:any;expectedPacketSha256:string}):any{
  req(packet?.provenance===P&&packet.combinedAccounting===true&&carryoverDigest(packet)===expectedPacketSha256,'frozen explicit combined accounting opt-in required')
- req(Object.keys(packet).sort().join(',')==='combinedAccounting,firstSource,initialResources,provenance,stages','unknown or mixed accounting package fields')
+ const bk6=packet.bk6!==undefined
+ req(Object.keys(packet).sort().join(',')===(bk6?'bk6,combinedAccounting,firstSource,initialResources,provenance,stages':'combinedAccounting,firstSource,initialResources,provenance,stages'),
+  'unknown or mixed accounting package fields')
+ if(bk6)req(carryoverDigest(packet.bk6)===carryoverDigest(BK6_OPT_IN),'explicit versioned BK6 full-scale tour opt-in required')
  const stages=packet.stages,first=packet.firstSource
  req(Array.isArray(stages)&&stages.length>=3&&stages.length<=21&&first?.stageNumber===1&&first.stageId===stages[0].input.stageId&&first.runId===stages[0].runId,'ordered 3–21 combined stages required')
  const raceId=stages[0].input.raceId
@@ -150,8 +169,10 @@ export function reviewCombinedAccountingTour({packet,expectedPacketSha256}:{pack
   const allowedStageKeys=['combinedPhysical','context','date','difficultyCategory','equipmentPerformanceRows','equipmentTerrainProfile','input','mechanicalBinding','energyBinding','modifierRows','policy','recovery','resourceRequests','runId','weatherCancelled']
   req(Object.keys(s).every((k:string)=>allowedStageKeys.includes(k))&&['combinedPhysical','context','date','difficultyCategory','input','modifierRows','policy','recovery','resourceRequests','runId','weatherCancelled'].every((k:string)=>Object.hasOwn(s,k)),'exact combined stage descriptor required')
   const {input,runId,date,difficultyCategory}=s,mode=s.combinedPhysical?.mode
-  req(Array.isArray(input?.riders)&&input.riders.length>=24&&input.riders.length<=200,'stage roster outside combined physical engine minimum/maximum')
+  req(Array.isArray(input?.riders)&&input.riders.length>=(bk6?1:24)&&input.riders.length<=200,'stage roster outside combined physical engine minimum/maximum')
   req(['043BK1_combined_surface_terrain_weather_v1','043BK2_combined_group_pursuit_v1','043BK3_combined_crosswind_echelon_v1','043BK4_combined_incident_equipment_v1'].includes(mode),'recognized exclusive BK1–BK4 stage mode required')
+  if(bk6)req(mode==='043BK3_combined_crosswind_echelon_v1'||mode==='043BK4_combined_incident_equipment_v1',
+   'BK6 tour physical mode must be BK3 or BK4')
   let source:any=first
   const nights:any[]=[]
   if(index){
@@ -171,13 +192,16 @@ export function reviewCombinedAccountingTour({packet,expectedPacketSha256}:{pack
    source={...first,stageId:input.stageId,runId,date,stageNumber:index+1,difficultyCategory,prior,expectedPriorSha256:carryoverDigest(prior),recoveryReceipts:nights,riderRows,
     participants:first.participants.map((p:any)=>({...p,stage_id:input.stageId,selection_blocked:prior.riders.find((r:any)=>r.riderId===p.rider_id).selectionBlocked})),modifierRows:s.modifierRows}
   }else req(Array.isArray(s.recovery)&&s.recovery.length===0&&carryoverDigest(s.modifierRows)===carryoverDigest(first.modifierRows),'unexpected first-stage recovery or preparation')
-  const bound=(index?bindTourStageReadiness:bindLegacyReadiness)({source,expectedSourceSha256:carryoverDigest(source),input})
+  const bound=bk6?bindBK6TourStageReadiness({source,expectedSourceSha256:carryoverDigest(source),input}):
+   (index?bindTourStageReadiness:bindLegacyReadiness)({source,expectedSourceSha256:carryoverDigest(source),input})
   const ready=bound.receipt,starters=ready.rows.filter((r:any)=>r.startStatus==='starter')
-  req(starters.length>=24,'eligible starters below combined physical engine minimum of 24')
+  req(starters.length>=(bk6?1:24),bk6?'BK6 stage has zero eligible starters':'eligible starters below combined physical engine minimum of 24')
   const reqs=s.resourceRequests
   req(Array.isArray(reqs)&&uniq(reqs,resourceKey)&&reqs.length===resources.length&&resources.every((r:any)=>reqs.some((q:any)=>resourceKey(q)===resourceKey(r))),'complete resource request ledger required')
   const byCurrent=resources.map((r:any)=>({...r}))
-  const energyEvidence=s.energyBinding?{provenance:P,stageId:input.stageId,resources:byCurrent,requests:reqs,supplies:s.energyBinding.supplies,mode:s.energyBinding.mode}:null
+  const activeTeams=new Set(starters.map((r:any)=>r.teamId))
+  const energyEvidence=s.energyBinding?{provenance:P,stageId:input.stageId,resources:byCurrent,requests:reqs,
+   supplies:bk6?s.energyBinding.supplies.filter((x:any)=>activeTeams.has(x.teamId)):s.energyBinding.supplies,mode:s.energyBinding.mode}:null
   const supplyReview=energyEvidence?resolveResourceEnergyReview({evidence:energyEvidence,expectedEvidenceSha256:carryoverDigest(energyEvidence),ready}):null
   const supply=supplyReview?Object.fromEntries(supplyReview.rows.map((r:any)=>[r.riderId,r.roadEnergyMultiplier])):Object.fromEntries(bound.input.riders.map((r:any)=>[r.riderId,1]))
   const mechanicalEvidence=s.mechanicalBinding?{provenance:P,stageId:input.stageId,date,resources:byCurrent,requests:reqs,setups:s.mechanicalBinding.setups,supports:s.mechanicalBinding.supports}:null
@@ -204,7 +228,7 @@ export function reviewCombinedAccountingTour({packet,expectedPacketSha256}:{pack
      components:m.components.map((c:any)=>({category:c.category,resourceId:c.resourceId,conditionPercent:c.condition}))}
    })}
   }
-  const receipt=execute(frozen),physical=stageClass(receipt)
+  const receipt=execute(frozen,bk6),physical=stageClass(receipt)
   req(physical.length===starters.length&&physical.every((r:any)=>starters.some((x:any)=>x.riderId===r.riderId)),'physical result does not cover exactly the eligible starters')
   const sporting=sportingProjection(receipt,s.policy,mode==='043BK4_combined_incident_equipment_v1'?frozen.incident:null)
   const rows=[...sporting.rows,...ready.rows.filter((r:any)=>r.startStatus!=='starter').map((r:any)=>({riderId:r.riderId,teamId:r.teamId,status:'dns',physicalRank:null,physicalElapsedSeconds:null,sportingRank:null,sportingElapsedSeconds:null,sportingGapSeconds:null,protectionIncidentId:null,energy:null}))]
@@ -247,12 +271,12 @@ export function reviewCombinedAccountingTour({packet,expectedPacketSha256}:{pack
   gc=rows.filter((x:any)=>x.status==='finished'&&(!index||oldGc.has(x.riderId))).map((x:any)=>{const old:any=oldGc.get(x.riderId);return {riderId:x.riderId,teamId:x.teamId,totalTimeSeconds:(old?.totalTimeSeconds??0)+x.sportingElapsedSeconds,rankSum:(old?.rankSum??0)+x.sportingRank}})
    .sort((a:any,b:any)=>a.totalTimeSeconds-b.totalTimeSeconds||a.rankSum-b.rankSum||a.riderId.localeCompare(b.riderId)).map((x:any,i:number,all:any[])=>({...x,rank:i+1,gapSeconds:x.totalTimeSeconds-all[0].totalTimeSeconds}))
   req(gc.length>0,'no cumulative finishers')
-  const receiptRow={version:'043BK5_combined_tour_stage_v1',provenance:P,raceId,stageId:input.stageId,stageNumber:index+1,runId,date,scheduleSha256,priorSha256:prior?.combinedReceiptSha256??null,runHistory:[...(prior?.runHistory??[]),runId],riders,resources:resourceRows,gc,
+  const receiptRow={version:bk6?'043BK6_full_scale_tour_stage_v1':'043BK5_combined_tour_stage_v1',provenance:P,raceId,stageId:input.stageId,stageNumber:index+1,runId,date,scheduleSha256,priorSha256:prior?.combinedReceiptSha256??null,runHistory:[...(prior?.runHistory??[]),runId],riders,resources:resourceRows,gc,
    mode,physicalEvidenceSha256:carryoverDigest(frozen),physicalReceiptSha256:carryoverDigest(receipt),physicalClassificationSha256:carryoverDigest(physical),fatiguePolicy:weather,workloadSha256:carryoverDigest(riders.map((x:any)=>x.workload)),...flags()}
   reports.push({stageId:input.stageId,stageNumber:index+1,ready,readinessSha256:bound.readinessSha256,recoveryReceipts:nights,physicalReceipt:receipt,physicalClassification:physical,sportingRows:rows,resources:resourceRows,gc,fatiguePolicy:weather,receipt:receiptRow,receiptSha256:carryoverDigest(receiptRow)})
   prior={version:'043AH_tour_stage_receipt_v1',provenance:P,official:false,hostedWriteAllowed:false,accountingAllowed:false,raceId,stageId:input.stageId,stageNumber:index+1,date,runHistory:receiptRow.runHistory,combinedReceiptSha256:carryoverDigest(receiptRow),riders:riders.map((x:any)=>({riderId:x.riderId,teamId:x.teamId,status:x.status,persistedFatigue:x.persistedFatigue,availabilityStatus:x.availabilityStatus,selectionBlocked:x.selectionBlocked,withdrawal:x.withdrawal,injuries:x.injuries})),resources,gc}
  }
- return {version:'043BK5_combined_multistage_accounting_v1',schedule,scheduleSha256,stages:reports,gc,gcSha256:carryoverDigest(gc),finalReceiptSha256:carryoverDigest(prior),...flags()}
+ return {version:bk6?'043BK6_full_scale_combined_multistage_v1':'043BK5_combined_multistage_accounting_v1',schedule,scheduleSha256,stages:reports,gc,gcSha256:carryoverDigest(gc),finalReceiptSha256:carryoverDigest(prior),...flags()}
  }
 
 /** Independent ledger pass: audits each native physical receipt first, then
@@ -260,22 +284,32 @@ export function reviewCombinedAccountingTour({packet,expectedPacketSha256}:{pack
  * the final deterministic tour replay comparison. */
 export function auditCombinedAccountingTour({packet,expectedPacketSha256,receipt:tour}:{packet:any;expectedPacketSha256:string;receipt:any}){
  req(packet?.combinedAccounting===true&&carryoverDigest(packet)===expectedPacketSha256,'combined tour packet hash mismatch')
- req(tour?.version==='043BK5_combined_multistage_accounting_v1'&&tour.official===false&&tour.hostedWriteAllowed===false&&tour.accountingAllowed===false&&tour.authoritativeSourceVerified===false&&tour.finalClassificationVerified===false&&tour.stages.length===packet.stages.length,'tour authority or complete stage ledger mismatch')
+ const bk6=packet.bk6!==undefined
+ req(Object.keys(packet).sort().join(',')===(bk6?'bk6,combinedAccounting,firstSource,initialResources,provenance,stages':'combinedAccounting,firstSource,initialResources,provenance,stages')&&
+  (bk6?carryoverDigest(packet.bk6)===carryoverDigest(BK6_OPT_IN):packet.bk6===undefined)&&
+  tour?.version===(bk6?'043BK6_full_scale_combined_multistage_v1':'043BK5_combined_multistage_accounting_v1')&&
+  tour.official===false&&tour.hostedWriteAllowed===false&&tour.accountingAllowed===false&&tour.authoritativeSourceVerified===false&&tour.finalClassificationVerified===false&&tour.stages.length===packet.stages.length,
+  'tour authority, versioned opt-in or complete stage ledger mismatch')
  const expectedSchedule=packet.stages.map((s:any,i:number)=>({stageId:s.input.stageId,stageNumber:i+1,runId:s.runId,date:s.date,weatherCancelled:false}))
  req(carryoverDigest(tour.schedule)===carryoverDigest(expectedSchedule)&&tour.scheduleSha256===carryoverDigest(expectedSchedule),'frozen stage schedule differs from the tour header')
  let previous:any=null,previousGc:any[]=[],previousResources=packet.initialResources.map(resourceState),previousDate:string|null=null,previousStageId:string|null=null
  for(const [i,s] of tour.stages.entries()){
   const descriptor=packet.stages[i],stage=s.receipt,physical=s.physicalReceipt,mode=stage.mode,input=descriptor.input
+  if(bk6)req(mode==='043BK3_combined_crosswind_echelon_v1'||mode==='043BK4_combined_incident_equipment_v1',
+   'BK6 audit found a stage outside its admitted BK3/BK4 runner matrix')
   req(stage.stageNumber===i+1&&stage.stageId===input.stageId&&stage.runId===descriptor.runId&&stage.date===descriptor.date&&stage.priorSha256===(previous?carryoverDigest(previous):null)&&
    carryoverDigest(stage.runHistory)===carryoverDigest([...(i?tour.stages[i-1].receipt.runHistory:[]),descriptor.runId]),'stage order or chained prior receipt mismatch')
-  req(carryoverDigest(stage)===s.receiptSha256&&stage.physicalReceiptSha256===carryoverDigest(physical)&&stage.physicalClassificationSha256===carryoverDigest(physical.classification),'stage or physical receipt checksum mismatch')
+  req(stage.version===(bk6?'043BK6_full_scale_tour_stage_v1':'043BK5_combined_tour_stage_v1')&&carryoverDigest(stage)===s.receiptSha256&&stage.physicalReceiptSha256===carryoverDigest(physical)&&stage.physicalClassificationSha256===carryoverDigest(physical.classification),'stage or physical receipt checksum mismatch')
   const e=physical.evidence
-  if(mode==='043BK1_combined_surface_terrain_weather_v1')req(auditCombinedSurfaceReceipt(e,physical),'independent BK1 receipt audit failed')
+  if(bk6){
+   req(mode==='043BK3_combined_crosswind_echelon_v1'||mode==='043BK4_combined_incident_equipment_v1','BK6 audit found a non-BK3/BK4 physical mode')
+   req(auditCombinedFullScaleReceipt(e,physical),'independent mandatory BK6 physical audit and replay failed')
+  }else if(mode==='043BK1_combined_surface_terrain_weather_v1')req(auditCombinedSurfaceReceipt(e,physical),'independent BK1 receipt audit failed')
   else if(mode==='043BK2_combined_group_pursuit_v1')req(auditCombinedGroupPursuitReceipt(e,physical),'independent BK2 receipt audit failed')
   else if(mode==='043BK3_combined_crosswind_echelon_v1')req(auditCombinedCrosswindEchelonReceipt(e,physical),'independent BK3 receipt audit failed')
   else if(mode==='043BK4_combined_incident_equipment_v1')req(auditCombinedIncidentEquipmentReceipt(e,physical)&&verifyCombinedIncidentEquipmentReplay(e,physical),'independent BK4 receipt audit or replay failed')
   else throw Error('043BK.5 unknown audited physical mode')
-  if(mode!=='043BK4_combined_incident_equipment_v1')req(isDeepStrictEqual(physical,execute(e)),'audited physical receipt differs from deterministic mode replay')
+  if(!bk6&&mode!=='043BK4_combined_incident_equipment_v1')req(isDeepStrictEqual(physical,execute(e)),'audited physical receipt differs from deterministic mode replay')
   req(mode===descriptor.combinedPhysical?.mode&&physical.classification?.length>0&&carryoverDigest(s.physicalClassification)===carryoverDigest(physical.classification),
    'physical result identity or classification copy differs from its audited receipt')
 
@@ -313,13 +347,15 @@ export function auditCombinedAccountingTour({packet,expectedPacketSha256,receipt
      selection_blocked:priorRiders.find((r:any)=>r.riderId===p.rider_id).selectionBlocked})),modifierRows:descriptor.modifierRows}
    req(carryoverDigest(s.recoveryReceipts)===carryoverDigest(expectedNights),'recovery receipt differs from independently calculated dated fatigue recovery')
   }
-  const bound=(i?bindTourStageReadiness:bindLegacyReadiness)({source,expectedSourceSha256:carryoverDigest(source),input})
+  const bound=bk6?bindBK6TourStageReadiness({source,expectedSourceSha256:carryoverDigest(source),input}):
+   (i?bindTourStageReadiness:bindLegacyReadiness)({source,expectedSourceSha256:carryoverDigest(source),input})
   req(s.readinessSha256===bound.readinessSha256&&carryoverDigest(s.ready)===carryoverDigest(bound.receipt),
    'readiness or next-stage starting stamina differs from reconstructed prior status and recovery')
   const ready=bound.receipt,starters=ready.rows.filter((r:any)=>r.startStatus==='starter'),starterIds=starters.map((r:any)=>r.riderId).sort()
-  req(starters.length>=24&&physical.classification.length===starters.length&&
+  req(starters.length>=(bk6?1:24)&&physical.classification.length===starters.length&&
    carryoverDigest(physical.classification.map((r:any)=>r.riderId).sort())===carryoverDigest(starterIds),
    'physical starter set differs from independently audited readiness or permanently eliminated riders re-entered')
+  const activeTeams=new Set(starters.map((r:any)=>r.teamId))
 
   // Independently recalculate the sporting projection from the physical
   // classification, accepted time-limit policy, and onset/source-group ticks.
@@ -344,7 +380,8 @@ export function auditCombinedAccountingTour({packet,expectedPacketSha256,receipt
   req(Array.isArray(ledger)&&uniq(ledger,(x:any)=>resourceKey(x.before))&&carryoverDigest(ledger.map((x:any)=>x.before))===carryoverDigest(previousResources)&&
    carryoverDigest(s.resources)===carryoverDigest(ledger),'stage inventory opening state or resource ledger copy differs from audited prior stock')
   const energyEvidence=descriptor.energyBinding?{provenance:P,stageId:input.stageId,resources:previousResources,requests,
-   supplies:descriptor.energyBinding.supplies,mode:descriptor.energyBinding.mode}:null
+   supplies:bk6?descriptor.energyBinding.supplies.filter((x:any)=>activeTeams.has(x.teamId)):descriptor.energyBinding.supplies,
+   mode:descriptor.energyBinding.mode}:null
   const supplyReview=energyEvidence?resolveResourceEnergyReview({evidence:energyEvidence,expectedEvidenceSha256:carryoverDigest(energyEvidence),ready}):null
   const mechanicalEvidence=descriptor.mechanicalBinding?{provenance:P,stageId:input.stageId,date:descriptor.date,resources:previousResources,requests,
    setups:descriptor.mechanicalBinding.setups,supports:descriptor.mechanicalBinding.supports}:null
@@ -368,6 +405,7 @@ export function auditCombinedAccountingTour({packet,expectedPacketSha256,receipt
      components:m.components.map((c:any)=>({category:c.category,resourceId:c.resourceId,conditionPercent:c.condition}))}
    })}
   }
+  if(bk6)expectedEvidence=fullScaleEvidence(mode,expectedEvidence)
   req(carryoverDigest(physical.evidence)===carryoverDigest(expectedEvidence),'physical engine evidence does not use audited readiness, supply, equipment, and carried resource state')
 
   const slices=physical.ticks.flatMap((t:any)=>Array.isArray(t.groups)?t.groups.flatMap((g:any)=>g.slices??[]):t.movement?.slices??[])
@@ -437,7 +475,9 @@ export function auditCombinedAccountingTour({packet,expectedPacketSha256,receipt
   riders:last.riders.map((r:any)=>({riderId:r.riderId,teamId:r.teamId,status:r.status,persistedFatigue:r.persistedFatigue,availabilityStatus:r.availabilityStatus,
    selectionBlocked:r.selectionBlocked,withdrawal:r.withdrawal,injuries:r.injuries})),resources:last.resources.map((r:any)=>r.after),gc:last.gc}
  req(tour.finalReceiptSha256===carryoverDigest(priorFinal),'final chained tour receipt digest mismatch')
- const replay=reviewCombinedAccountingTour({packet,expectedPacketSha256})
- req(isDeepStrictEqual(replay,tour),'combined tour differs from deterministic replay')
+ // BK6 already received one independent full-scale audit and mandatory replay
+ // per stage above; replaying the complete tour here would duplicate those races.
+ if(!bk6){const replay=reviewCombinedAccountingTour({packet,expectedPacketSha256})
+  req(isDeepStrictEqual(replay,tour),'combined tour differs from deterministic replay')}
  return true
 }

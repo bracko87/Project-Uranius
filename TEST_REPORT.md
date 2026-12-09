@@ -1343,3 +1343,29 @@ node .bk6-test-build\legacy-step2d5.mjs
 git diff --check
 git show --check --oneline HEAD
 ```
+
+## BK6-C.1 explicit full-scale multistage integration and reduced-field continuation (2026-12-09)
+
+Added the exact versioned opt-in `043BK6_combined_multistage_v1`. Only opted-in tour stages using BK3 or BK4 are converted to `043BK6_full_scale_combined_physics_v1` with the frozen BK6 topology policy. The wrapper binds the BK6 eight-group policy explicitly, keeps each stage's source race roster and scheduled input intact, and passes readiness-filtered physical riders, supply evidence, descending capability rows, and equipment assignments into the physical runner. A stage with no eligible starters is rejected. Legacy BK1-BK5 mode selection and their minimum-field readiness path remain gated behind the unchanged non-BK6 branch.
+
+The BK6 audit validates the native full-scale receipt, including its independent physical audit and mandatory deterministic replay, for each stage. The tour auditor separately reconstructs sporting classification/OTL, dated recovery, next-stage stamina/readiness, persistent fatigue, terminal energy, equipment mileage wear, resource allocation and carryover, and cumulative GC. It does not rerun an extra full physical tour after these checks. BK4 actual incident receipts retain their equipment evidence and flow through the existing incident-to-sporting protection projection.
+
+**Acceptance evidence:** the deterministic synthetic tour comprised three 2 km stages, 6 km total. It began with 24 eligible riders and physically classified 24 / 23 / 23. One rider was actually classified OTL at stage 1 and remained excluded from stages 2-3 and cumulative GC. Stage modes were BK4 / BK3 / BK3. Generation plus adapter work took **593.1 ms**; independent tour audit plus the three mandatory full-scale receipt replays took **1,545.1 ms**. The first BK4 stage had actual incident onset, frozen equipment adjustments, resource supply consumption and mileage wear. The separate singleton continuation fixture classified **2 / 1 / 1** across three stages after one actual OTL; generation was **78.6 ms**, audit/replay **142.9 ms**. A singleton-from-start BK3 control classified **1 / 1 / 1**; generation was **67.8 ms**, audit/replay **122.5 ms**. All three complete receipts passed `auditCombinedAccountingTour`.
+
+Rehashed adversarial checks reject OTL rider re-entry, altered physical starter filtering, forged cumulative GC, forged/duplicated workload, and invalid resource carryover. The BK5 compatibility control passed its existing 25-rider / 24-rider three-stage integration. The committed historical receipt fixtures still hash exactly to BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1` (**3/3**).
+
+**Verification:** focused BK6 multistage acceptance exited 0; BK5 three-stage compatibility and the sub-floor refusal control both exited 0; legacy hash harness exited 0 (3/3). No full 3,000+ km Grand Tour was run, no BK6 full-distance stage matrix was repeated, and no chained-contact search or sequential-contact enablement occurred. The existing BK6-B chained-contact blocker and fail-closed runner gate remain unchanged. Owner acceptance remains **330/330**, the formal checklist remains **49/60**, and this work does not mark a fixed master-plan task or milestone passed.
+
+**Reproduction (Windows CMD):**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedMultistageAccountingAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\multistage-bk6.mjs
+node .bk6-test-build\multistage-bk6.mjs --offline-only --bk6-only
+node .bk6-test-build\multistage-bk6.mjs --offline-only --three-stage-only
+node .bk6-test-build\multistage-bk6.mjs --offline-only --otl-floor-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes.mjs
+node .bk6-test-build\legacy-hashes.mjs
+git diff --check
+git show --check --oneline HEAD
+```

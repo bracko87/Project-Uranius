@@ -35,12 +35,12 @@ export function normalizeFrozenPreparation(m){
  const workloadCompatible=n===null||(n.postStageFatigueMultiplier>=.75&&n.postStageFatigueMultiplier<=1.35)
  return {modifiers:n,legacyCompatible,workloadCompatible}
 }
-export function buildFrozenReadinessReview({source,expectedSourceSha256}){
+export function buildFrozenReadinessReview({source,expectedSourceSha256,minimumRosterSize=2}){
  req(source?.provenance===P&&source.completeSyntheticEvidence===true&&carryoverDigest(source)===expectedSourceSha256,'frozen source digest mismatch')
  req(fields(source,['provenance','completeSyntheticEvidence','raceId','stageId','runId','date','stageNumber','difficultyCategory','participants','riderRows','modifierRows','prior','expectedPriorSha256','recoveryReceipts']),'unexpected source fields')
  const {raceId,stageId,runId,date,stageNumber,participants,riderRows,modifierRows,prior,recoveryReceipts}=source
  req([raceId,stageId,runId].every(uuid)&&day(date)&&[1,2].includes(stageNumber)&&Number.isInteger(source.difficultyCategory)&&source.difficultyCategory>=1&&source.difficultyCategory<=5,'stage scope')
- req([participants,riderRows,modifierRows,recoveryReceipts].every(x=>uniq(x,r=>r.rider_id??r.riderId))&&participants.length>=2&&riderRows.length===participants.length&&modifierRows.length===participants.length,'complete unique roster required')
+ req(Number.isInteger(minimumRosterSize)&&minimumRosterSize>=1&&[participants,riderRows,modifierRows,recoveryReceipts].every(x=>uniq(x,r=>r.rider_id??r.riderId))&&participants.length>=minimumRosterSize&&riderRows.length===participants.length&&modifierRows.length===participants.length,'complete unique roster required')
  const scope=r=>r.race_id===raceId&&r.stage_id===stageId&&uuid(r.rider_id)&&uuid(r.team_id)
  req([...participants,...riderRows,...modifierRows].every(scope),'foreign stage or rider scope')
  let gap=0
@@ -102,11 +102,12 @@ export function bindMixedStageReadiness({source,expectedSourceSha256,input}){
  req(ready.receipt.stageNumber===2,'mixed stage input scope mismatch')
  return bindMixedReceipt(ready,input)
 }
-function bindMixedReceipt({receipt,sha256},input){
+function bindMixedReceipt({receipt,sha256},input,minimumStarters=2){
  req(input?.raceId===receipt.raceId&&input.stageId===receipt.stageId&&input.stageFormat==='road_race'&&Array.isArray(input.orders)&&input.orders.length===0&&uniq(input.riders,r=>r.riderId)&&input.riders.length===receipt.rows.length,'mixed stage input scope mismatch')
  req(uniq(input.teams,t=>t.teamId),'unique teams required')
  const starters=receipt.rows.filter(r=>r.startStatus==='starter')
- req(starters.length>=2&&starters.every(r=>['fit','not_fully_fit'].includes(r.condition.availabilityStatus)&&r.preparation.legacyCompatible&&r.preparation.workloadCompatible),'unsupported mixed starter readiness')
+ if(minimumStarters===1)req(starters.length>0,'zero eligible starters')
+ req(Number.isInteger(minimumStarters)&&minimumStarters>=1&&starters.length>=minimumStarters&&starters.every(r=>['fit','not_fully_fit'].includes(r.condition.availabilityStatus)&&r.preparation.legacyCompatible&&r.preparation.workloadCompatible),'unsupported mixed starter readiness')
  const ids=new Set(starters.map(r=>r.riderId))
  for(const r of input.riders){
   const x=receipt.rows.find(x=>x.riderId===r.riderId)
@@ -125,7 +126,7 @@ function bindMixedReceipt({receipt,sha256},input){
 
 // 043AH: full-roster tour receipts, including permanent exclusions and explicit
 // daily recovery chains. Legacy readiness and mixed-stage paths stay unchanged.
-export function bindTourStageReadiness({source,expectedSourceSha256,input}){
+export function bindTourStageReadiness({source,expectedSourceSha256,input,minimumStarters=2}){
  req(source?.provenance===P&&source.completeSyntheticEvidence===true&&carryoverDigest(source)===expectedSourceSha256,'tour source digest mismatch')
  const {raceId,stageId,runId,date,stageNumber,difficultyCategory,participants,riderRows,modifierRows,prior,recoveryReceipts}=source
  req([raceId,stageId,runId].every(uuid)&&day(date)&&Number.isInteger(stageNumber)&&stageNumber>=2&&stageNumber<=21&&Number.isInteger(difficultyCategory)&&difficultyCategory>=1&&difficultyCategory<=5,'tour stage scope')
@@ -149,5 +150,17 @@ export function bindTourStageReadiness({source,expectedSourceSha256,input}){
   return {riderId:p.rider_id,teamId:p.team_id,startStatus,priorStatus:old.status,condition:{startingEnergy:clamp(100-fatigue*.45,1,100),fatigueBeforeStage:fatigue,morale:r.morale,availabilityStatus:r.availability_status},staminaSource:'explicit_missing_fatigue_fallback',recoverySkill:r.recovery,preparation:normalizeFrozenPreparation(m),...flags()}
  }).sort(sort)
  const receipt={version:'043AH_tour_readiness_v1',provenance:P,raceId,stageId,runId,date,stageNumber,difficultyCategory,sourceSha256:expectedSourceSha256,priorSha256:source.expectedPriorSha256,rows,...flags()}
- return bindMixedReceipt({receipt,sha256:carryoverDigest(receipt)},input)
+ return bindMixedReceipt({receipt,sha256:carryoverDigest(receipt)},input,minimumStarters)
+}
+
+// 043BK6 explicit full-scale tour opt-in. The source remains a complete
+// historical roster, while the returned physical input contains only eligible
+// starters; unlike the legacy mixed path this safely admits a singleton.
+export function bindBK6TourStageReadiness({source,expectedSourceSha256,input}){
+ req(source?.provenance===P&&source.completeSyntheticEvidence===true&&carryoverDigest(source)===expectedSourceSha256,'BK6 frozen tour source digest mismatch')
+ if(source.stageNumber===1){
+  const ready=buildFrozenReadinessReview({source,expectedSourceSha256,minimumRosterSize:1})
+  return bindMixedReceipt(ready,input,1)
+ }
+ return bindTourStageReadiness({source,expectedSourceSha256,input,minimumStarters:1})
 }

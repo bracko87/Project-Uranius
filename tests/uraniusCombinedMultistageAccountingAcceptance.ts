@@ -8,7 +8,7 @@ import {carryoverDigest} from '../scripts/uranius-multistage-carryover-review.mj
 import {DEFAULT_CROSSWIND_REVIEW_POLICY} from '../scripts/uranius-crosswind-separation-review'
 import {DEFAULT_ECHELON_REVIEW_POLICY} from '../src/race-engine/simulation/echelonFormation'
 assert.ok(process.argv.slice(2).includes('--offline-only'))
-assert.ok(process.argv.slice(2).every(x=>x==='--offline-only'||x==='--three-stage-only'||x==='--otl-floor-only'||x==='--audit-only'))
+assert.ok(process.argv.slice(2).every(x=>x==='--offline-only'||x==='--three-stage-only'||x==='--otl-floor-only'||x==='--audit-only'||x==='--bk6-only'))
 const P='synthetic_review_fixture',id=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0'),raceId=id(1),teams=[id(11),id(12)]
 const riders=Array.from({length:25},(_,i)=>({riderId:id(100+i),teamId:teams[i<12?0:1],riderName:`Fictional rider ${i+1}`,teamName:`Fictional team ${i<12?1:2}`,role:i%12?'domestique':'captain',
  attributes:{flat:i===0?35:82,climbing:i===0?98:62,sprint:i===0?34:78,stamina:i===0?55:74,resistance:i===0?58:75,recovery:i===0?76:72,teamwork:i===0?62:78,acceleration:65,timeTrial:68,raceIq:i===0?45:82}}))
@@ -137,6 +137,116 @@ console.log('PASS actual BK4 sprint-zone incident protection: inside, outside an
 console.log(`PASS 1/4 combined physical mode, BK4 incident-to-sporting/fatigue projection, reserve once, equipment wear, supply, permanent OTL and 3-stage GC (${threeMs.toFixed(1)} ms)`)
 if(process.argv.includes('--three-stage-only')){console.log('PASS targeted 25-rider initial / 24-rider continuing mixed three-stage integration');process.exit(0)}
 if(process.argv.includes('--otl-floor-only')){verifyMinimumFieldRefusal();console.log('PASS sub-floor roster fails closed');process.exit(0)}
+
+function makeBK6Packet(rosterSize:number){
+ const p=packet(3),chosen=riders.slice(0,rosterSize),riderIds=new Set(chosen.map(r=>r.riderId)),teamIds=new Set(chosen.map(r=>r.teamId))
+ p.firstSource=structuredClone(p.firstSource)
+ const keepResources=new Set<string>()
+ for(const setup of setups.filter(x=>riderIds.has(x.riderId)))for(const component of setup.components)keepResources.add(component.resourceId)
+ for(const [teamIndex,teamId] of teams.entries())if(teamIds.has(teamId))keepResources.add(`supply-${teamIndex}`)
+ p.bk6={version:'043BK6_combined_multistage_v1',enabled:true}
+ p.firstSource.participants=p.firstSource.participants.filter((x:any)=>riderIds.has(x.rider_id))
+ p.firstSource.riderRows=p.firstSource.riderRows.filter((x:any)=>riderIds.has(x.rider_id))
+ p.firstSource.modifierRows=p.firstSource.modifierRows.filter((x:any)=>riderIds.has(x.rider_id))
+ p.initialResources=p.initialResources.filter((x:any)=>keepResources.has(x.resourceId))
+ for(let i=0;i<p.stages.length;i++){
+  const s=p.stages[i]
+  s.input.riders=s.input.riders.filter((x:any)=>riderIds.has(x.riderId))
+  s.input.teams=s.input.teams.map((t:any)=>{const members=t.riderIds.filter((id:string)=>riderIds.has(id));return {...t,riderIds:members,captainRiderId:members.includes(t.captainRiderId)?t.captainRiderId:members[0]}}).filter((t:any)=>t.riderIds.length)
+  s.resourceRequests=s.resourceRequests.filter((x:any)=>keepResources.has(x.resourceId))
+  s.modifierRows=s.modifierRows.filter((x:any)=>riderIds.has(x.rider_id))
+  s.energyBinding.supplies=s.energyBinding.supplies.filter((x:any)=>teamIds.has(x.teamId))
+  s.mechanicalBinding.setups=s.mechanicalBinding.setups.filter((x:any)=>riderIds.has(x.riderId))
+  if(s.equipmentPerformanceRows)s.equipmentPerformanceRows=s.equipmentPerformanceRows.filter((x:any)=>riderIds.has(x.riderId))
+  s.recovery=s.recovery.filter((x:any)=>riderIds.has(x.riderId))
+  let evidence=s.combinedPhysical.evidence
+  if(i===2){evidence=structuredClone(p.stages[1].combinedPhysical.evidence);s.combinedPhysical={mode:'043BK3_combined_crosswind_echelon_v1',evidence}}
+  evidence.stage=s.input
+  evidence.descendingCapabilities=evidence.descendingCapabilities.filter((x:any)=>riderIds.has(x.riderId))
+  evidence.supply=Object.fromEntries(Object.entries(evidence.supply).filter(([id])=>riderIds.has(id)))
+ }
+ return p
+}
+if(process.argv.includes('--bk6-only')){
+ const bk6=makeBK6Packet(24),started=performance.now(),bk6Out=run(bk6),bk6Ms=performance.now()-started
+ assert.deepEqual(bk6.stages.map((s:any)=>s.input.distanceKm),[2,2,2])
+ assert.deepEqual(bk6Out.stages.map((s:any)=>s.physicalReceipt.physicalMode),['bk4','bk3','bk3'])
+ assert.equal(bk6Out.stages[0].physicalReceipt.classification.length,24)
+ assert.ok(bk6Out.stages[0].physicalReceipt.incidentEvents.some((e:any)=>e.kind==='incident_onset'))
+ assert.ok(bk6Out.stages[0].physicalReceipt.equipmentAdjustments&&bk6Out.stages[0].receipt.physicalEvidenceSha256,
+  'BK6 BK4 must retain the frozen equipment evidence in the audited physical receipt')
+ assert.ok(bk6Out.stages[0].sportingRows.some((x:any)=>x.status==='otl'))
+ const eliminated=bk6Out.stages[0].sportingRows.filter((x:any)=>x.status==='otl').map((x:any)=>x.riderId)
+ assert.ok(bk6Out.stages[1].physicalReceipt.classification.length<24,'BK6 must continue below the legacy 24-rider floor')
+ assert.ok(bk6Out.stages.slice(1).every((s:any)=>eliminated.every((id:string)=>!s.physicalReceipt.classification.some((r:any)=>r.riderId===id))),
+  'an actual OTL rider must remain excluded from later physical starts')
+ assert.ok(eliminated.every((id:string)=>!bk6Out.gc.some((r:any)=>r.riderId===id)),'permanent OTL riders cannot enter cumulative GC')
+ assert.equal(bk6Out.stages[1].recoveryReceipts.length,24,'full-roster dated recovery includes prior OTL records')
+ assert.ok(bk6Out.stages[0].receipt.resources.some((r:any)=>r.before.resourceType==='supply'&&r.after.quantity<r.before.quantity),
+  'BK6 physical starters consume allocated synthetic supplies once')
+ assert.ok(bk6Out.stages[0].receipt.resources.some((r:any)=>r.before.resourceType==='equipment'&&r.after.condition<r.before.condition),
+  'BK6 BK4 equipment assignments accrue existing mileage wear')
+ const bk6AuditStart=performance.now();assert.equal(auditCombinedAccountingTour({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),receipt:bk6Out}),true)
+ const bk6AuditMs=performance.now()-bk6AuditStart
+ console.log(`INFO BK6 three-stage continuation: distances=${bk6.stages.map((s:any)=>s.input.distanceKm).join('/')}km starters=${bk6Out.stages.map((s:any)=>s.physicalReceipt.classification.length).join('/')} OTL=${eliminated.length} stage1Mode=bk4 laterModes=bk3 generationMs=${bk6Ms.toFixed(1)} auditReplayMs=${bk6AuditMs.toFixed(1)}`)
+
+ const singleton=makeBK6Packet(2),singleStart=performance.now(),singleOut=run(singleton),singletonMs=performance.now()-singleStart
+ assert.equal(singleOut.stages[0].physicalReceipt.classification.length,2)
+ assert.ok(singleOut.stages[0].sportingRows.some((x:any)=>x.status==='otl'))
+ assert.deepEqual(singleOut.stages.slice(1).map((s:any)=>s.physicalReceipt.classification.length),[1,1],
+  'actual BK4 sporting OTL must produce singleton BK6 continuation on both subsequent stages')
+ const singletonAuditStart=performance.now();assert.equal(auditCombinedAccountingTour({packet:singleton,expectedPacketSha256:carryoverDigest(singleton),receipt:singleOut}),true)
+ const singletonAuditMs=performance.now()-singletonAuditStart
+ console.log(`INFO BK6 singleton continuation control: starters=${singleOut.stages.map((s:any)=>s.physicalReceipt.classification.length).join('/')} generationMs=${singletonMs.toFixed(1)} auditReplayMs=${singletonAuditMs.toFixed(1)}`)
+
+ const solo=makeBK6Packet(1)
+ solo.stages[0].combinedPhysical={mode:'043BK3_combined_crosswind_echelon_v1',evidence:structuredClone(solo.stages[1].combinedPhysical.evidence)}
+ solo.stages[0].combinedPhysical.evidence.stage=solo.stages[0].input
+ const soloStart=performance.now(),soloOut=run(solo),soloMs=performance.now()-soloStart
+ assert.deepEqual(soloOut.stages.map((s:any)=>s.physicalReceipt.classification.length),[1,1,1],
+  'an explicit BK6 first-stage singleton must remain eligible across the frozen tour schedule')
+ const soloAuditStart=performance.now();assert.equal(auditCombinedAccountingTour({packet:solo,expectedPacketSha256:carryoverDigest(solo),receipt:soloOut}),true)
+ const soloAuditMs=performance.now()-soloAuditStart
+ console.log(`INFO BK6 singleton-from-start control: starters=1/1/1 generationMs=${soloMs.toFixed(1)} auditReplayMs=${soloAuditMs.toFixed(1)}`)
+
+ const zero=makeBK6Packet(2);zero.firstSource.participants=zero.firstSource.participants.map((p:any)=>({...p,selected:false}))
+ assert.throws(()=>run(zero),/zero eligible starters/)
+ const malformed=structuredClone(bk6);malformed.bk6.version='unrecognized'
+ assert.throws(()=>run(malformed),/versioned BK6 full-scale tour opt-in/)
+ const legacyOptIn=structuredClone(bk6);delete legacyOptIn.bk6
+ assert.throws(()=>run(legacyOptIn),'removing the BK6 opt-in must not authorize the BK6 fixture under legacy BK5 rules')
+ const rehashStageChain=(tour:any)=>{
+  for(let i=0;i<tour.stages.length;i++){const stage=tour.stages[i].receipt;if(i)stage.priorSha256=carryoverDigest(tour.stages[i-1].receipt)
+   stage.workloadSha256=carryoverDigest(stage.riders.map((r:any)=>r.workload));tour.stages[i].receiptSha256=carryoverDigest(stage)}
+  tour.gcSha256=carryoverDigest(tour.gc);const last=tour.stages.at(-1).receipt
+  const prior={version:'043AH_tour_stage_receipt_v1',provenance:P,official:false,hostedWriteAllowed:false,accountingAllowed:false,raceId:last.raceId,
+   stageId:last.stageId,stageNumber:last.stageNumber,date:last.date,runHistory:last.runHistory,combinedReceiptSha256:carryoverDigest(last),
+   riders:last.riders.map((r:any)=>({riderId:r.riderId,teamId:r.teamId,status:r.status,persistedFatigue:r.persistedFatigue,availabilityStatus:r.availabilityStatus,
+    selectionBlocked:r.selectionBlocked,withdrawal:r.withdrawal,injuries:r.injuries})),resources:last.resources.map((r:any)=>r.after),gc:last.gc}
+  tour.finalReceiptSha256=carryoverDigest(prior);return tour
+ }
+ const reentry=structuredClone(bk6Out),otlId=eliminated[0],lastReport=reentry.stages.at(-1)
+ lastReport.physicalClassification.push({...bk6Out.stages[0].physicalClassification.find((x:any)=>x.riderId===otlId)})
+ lastReport.receipt.physicalClassificationSha256=carryoverDigest(lastReport.physicalClassification);rehashStageChain(reentry)
+ assert.throws(()=>auditCombinedAccountingTour({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),receipt:reentry}),/physical receipt checksum|classification copy/,
+  'rehashed OTL rider re-entry is refused against the audited physical receipt')
+ const wrongFilter=structuredClone(bk6Out),dnsRow=wrongFilter.stages[1].ready.rows.find((x:any)=>x.riderId===otlId);dnsRow.startStatus='starter'
+ assert.throws(()=>auditCombinedAccountingTour({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),receipt:rehashStageChain(wrongFilter)}),/readiness or next-stage starting stamina/,
+  'a forged starter set cannot re-admit a permanently eliminated rider')
+ const forgedGc=structuredClone(bk6Out);forgedGc.gc[0].totalTimeSeconds+=1
+ const lastGc=forgedGc.stages.at(-1);lastGc.gc=structuredClone(forgedGc.gc);lastGc.receipt.gc=structuredClone(forgedGc.gc)
+ assert.throws(()=>auditCombinedAccountingTour({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),receipt:rehashStageChain(forgedGc)}),/independent cumulative classification/,
+  'rehashed cumulative GC forgery is independently rejected')
+ const duplicateWork=structuredClone(bk6Out);duplicateWork.stages[0].receipt.riders[0].workload.startEnergy+=1
+ assert.throws(()=>auditCombinedAccountingTour({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),receipt:rehashStageChain(duplicateWork)}),/workload inputs|persistent fatigue calculation/,
+  'duplicated or forged physical workload is independently rejected')
+ const invalidResource=structuredClone(bk6Out);invalidResource.stages[1].receipt.resources[0].before.quantity+=1
+ assert.throws(()=>auditCombinedAccountingTour({packet:bk6,expectedPacketSha256:carryoverDigest(bk6),receipt:rehashStageChain(invalidResource)}),/resource allocation quantity, consumption, mileage wear, ownership, or condition continuity/,
+  'incorrect cross-stage inventory carryover is independently rejected')
+ console.log('PASS BK6 adversarial tour checks reject OTL re-entry, wrong starter filtering, forged cumulative GC, duplicated workload and invalid resource carryover')
+ console.log('PASS BK6.1 versioned BK3/BK4 full-scale tour integration, sub-24 OTL continuation and singleton continuation')
+ process.exit(0)
+}
 
 if(!process.argv.includes('--audit-only')){
 const grand=packet(21),g0=performance.now(),grandOut=run(grand),grandMs=performance.now()-g0
