@@ -1318,6 +1318,34 @@ node .bk6-test-build\legacy-step2d4.mjs
 git show --check --oneline HEAD
 ```
 
+## BK6-B contact boundary hardening (2026-12-10)
+
+At published task start `92c1a1ae4a4031df5df14b2da7d908c45d639557`, the BK6 equal-opening branch allowed a follower up to `1e-9 km` ahead of its target. Tightened that BK6-only guard to reject every strictly positive opening inversion; exact equal positions still reach the existing strict, positive-time trajectory crossing solver. The legacy guard and the public `allowSequential:false` setting are unchanged. BK4 extension paths remain outside the equal-opening exception.
+
+Focused fixture evidence: the retained natural rejoin still starts level at 0.264160 km, is 0.835 m behind at 31 s, and physically reconnects at 32.683966 s / 0.276845 km. Its full receipt passed independent BK2/BK3 audit and mandatory deterministic replay. The existing equal-opening/no-rejoin fixture starts at 0.264160267 km, separates naturally, and finishes the 30-second tick 87.288 m apart with no contact; its receipt also passed independent audit/replay. Rehashed insertion of a contact at the equal-position opening and a sub-tolerance forged opening-position inversion were both rejected by the independent audit. A rehashed omission of the natural rejoin was rejected by the chronology audit before replay. Direct controls retained exact tick-end intersection and rejected a positive near miss.
+
+Verification on this working tree: focused natural BK6 boundary test PASS; BK6 full-scale acceptance controls PASS; BK2 4/4; BK3 4/4; BK4 4/4; committed legacy receipt hashes PASS 3/3 exact: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. No full-distance race or Grand Tour was run. The natural-contact fixtures do not demonstrate a same-tick chain, so public sequential contacts remain disabled. Owner acceptance remains 330/330; formal checklist remains 49/60.
+
+**Windows CMD reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6NaturalSequentialCandidateReview.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-contact-boundary.mjs
+node .bk6-test-build\bk6-contact-boundary.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-contact-controls.mjs
+node .bk6-test-build\bk6-contact-controls.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedGroupPursuitAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk2-contact-controls.mjs
+node .bk6-test-build\bk2-contact-controls.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-contact-controls.mjs
+node .bk6-test-build\bk3-contact-controls.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-contact-controls.mjs
+node .bk6-test-build\bk4-contact-controls.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-contact-hashes.mjs
+node .bk6-test-build\legacy-contact-hashes.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
 ## BK6-B early gap-compression follow-up (2026-12-10)
 
 Recovered task state before continuing: branch `review/043bk6-full-scale-physics-stress` at `abf977174d04c03a5a421c7fdea783ee3a7cab1c`; the uncommitted runner-gate probe was present and was reverted before verification. The existing base fixture was rerun as the required negative sequential-contact control. It retained 24/24 classified riders, the two natural cobble splits at 30 s / 0.264160 km and 60 s / 0.468576 km, and one A-to-B catch at 112.984467 s / 0.818569 km. No same-tick second contact occurred; the normal independent audit and mandatory replay passed.

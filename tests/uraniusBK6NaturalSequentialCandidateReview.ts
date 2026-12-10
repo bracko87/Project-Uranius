@@ -1,12 +1,20 @@
 import assert from 'node:assert/strict'
 import type {StageInput,StageWeatherInput} from '../src/race-engine/domain/StageInput'
 import {COMBINED_CROSSWIND_ECHELON_POLICY,COMBINED_FULL_SCALE_POLICY,
- auditCombinedFullScaleReceipt,runCombinedFullScalePhysicalStage,type CombinedFullScaleEvidence} from
+ auditCombinedFullScaleReceipt,runCombinedFullScalePhysicalStage,solveCombinedGroupContactSeconds,type CombinedFullScaleEvidence} from
  '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import {DEFAULT_CROSSWIND_REVIEW_POLICY} from '../scripts/uranius-crosswind-separation-review'
 import {DEFAULT_ECHELON_REVIEW_POLICY} from '../src/race-engine/simulation/echelonFormation'
+import {createCanonicalHashedValue} from '../src/race-engine/simulation/canonicalSerialization'
 
 const uid=(n:number)=>'6b6b6000-0000-4000-8000-'+String(n).padStart(12,'0')
+const rehashFullScale=(r:any)=>{
+ const digest={receiptVersion:r.receiptVersion,evidenceSha256:r.evidenceSha256,physicalMode:r.physicalMode,ticks:r.ticks,
+  classification:r.classification,classificationSha256:r.classificationSha256,terminalEnergy:r.terminalEnergy,echelonTicks:r.echelonTicks,
+  ...(r.physicalMode==='bk4'?{incidentEvents:r.incidentEvents,equipmentAdjustments:r.equipmentAdjustments}:{}),
+  official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
+ r.hash=createCanonicalHashedValue(digest).hash;return r
+}
 const cohorts=[
  {count:4,name:'A-flat-fast-cobble-weak',attributes:{flat:100,sprint:0,climbing:100,stamina:0,resistance:0,recovery:100,
   acceleration:100,teamwork:70,timeTrial:100,raceIq:0},descending:100},
@@ -146,7 +154,14 @@ assert.ok(separationMetres>0,'the paths must first form a positive physical gap 
 assert.ok(physicalPositionAt(openingFollower,reconnectEvent.atSecond)>=physicalPositionAt(openingTarget,reconnectEvent.atSecond)-1e-9,
  'the follower must close the measured gap at the recorded physical contact')
 assert.equal(auditCombinedFullScaleReceipt(earlyCornerEvidence,candidateReceipt),true,'natural rejoin must pass ordinary independent audit and mandatory replay')
+const omittedNaturalRejoin=structuredClone(candidateReceipt) as any
+const omittedContactTick=omittedNaturalRejoin.ticks.find((tick:any)=>tick.raceSecond===candidateContacts[0].tickSecond)
+omittedContactTick.contacts.splice(0,1);rehashFullScale(omittedNaturalRejoin)
+assert.throws(()=>auditCombinedFullScaleReceipt(earlyCornerEvidence,omittedNaturalRejoin),
+ /contact|intersection|merged|chronology|replay|opening|group/i,
+ 'the independent audit must reconstruct and reject omission of the physically required natural rejoin after the receipt is rehashed')
 console.log(`DERIVED CANDIDATE 1/3: separated=${separationMetres.toFixed(3)}m at ${separatedAtSecond}s; rejoined=${reconnectEvent.atSecond.toFixed(6)}s/${reconnectEvent.atKm.toFixed(6)}km; full independent audit/replay passed; subsequentSplits=${candidateSplits.length}`)
+console.log('PASS equal-opening natural rejoin and rehashed omitted-contact rejection')
 
 // Derived candidate 2/3: retain the base flat-to-split approach, but put the
 // wet descent/corner and a short steep climb at the front group's observed
@@ -184,3 +199,55 @@ assert.equal(transitionContacts.length,0,'candidate 2 produced no physical conta
 assert.equal(transitionChain,undefined,'candidate 2 produced no same-tick chain')
 assert.equal(candidate2AuditError,'','candidate 2 must pass ordinary independent audit and mandatory replay')
 console.log(`DERIVED CANDIDATE 2/3: ${transitionChain?'same-tick chain observed':''}${candidate2AuditError?` audit/replay rejected: ${candidate2AuditError}`:transitionChain?' full independent audit/replay passed':' no same-tick chain; standard audit/replay passed'}`)
+
+// Equal-position opening is valid only as an opening condition. The observed
+// paths must first establish a real positive gap, and an event injected at
+// that shared opening instant is not a physical intersection.
+const equalOpeningTick=transitionReceipt.ticks.find((tick:any)=>{
+ const openingRows=tick.groups.filter((row:any)=>Math.abs(row.fromSecond-tick.raceSecond)<=1e-10)
+ return openingRows.some((follower:any)=>openingRows.some((target:any)=>target!==follower&&
+  follower.pursuitTargetGroupId===target.groupId&&Math.abs(follower.fromKm-target.fromKm)<=1e-12))
+})
+assert.ok(equalOpeningTick,'candidate 2 must contain a naturally formed equal-position pursuit opening')
+const equalOpeningRows=equalOpeningTick.groups.filter((row:any)=>Math.abs(row.fromSecond-equalOpeningTick.raceSecond)<=1e-10),
+ equalFollower=equalOpeningRows.find((row:any)=>equalOpeningRows.some((target:any)=>target.groupId===row.pursuitTargetGroupId&&
+  Math.abs(row.fromKm-target.fromKm)<=1e-12))!,equalTarget=equalOpeningRows.find((row:any)=>row.groupId===equalFollower.pursuitTargetGroupId)!
+const equalOpeningGapAt=(second:number)=>physicalPositionAt(equalTarget,second)-physicalPositionAt(equalFollower,second)
+assert.equal(equalFollower.fromKm,equalTarget.fromKm,'the no-rejoin control begins at exactly the same position')
+assert.ok(equalOpeningGapAt(equalOpeningTick.raceSecond+1)>0&&
+ equalOpeningGapAt(equalOpeningTick.raceSecond+equalOpeningTick.elapsedSeconds)>0,
+ 'the equal-opening no-rejoin control must physically separate and remain apart through the tick')
+assert.equal(equalOpeningTick.contacts.length,0,'separation without intersection must not emit a contact')
+
+const forgedImmediateContact=structuredClone(transitionReceipt) as any
+const forgedTick=forgedImmediateContact.ticks.find((tick:any)=>tick.raceSecond===equalOpeningTick.raceSecond)!
+const forgedFollower=forgedTick.groups.find((row:any)=>row.groupId===equalFollower.groupId)!,
+ forgedTarget=forgedTick.groups.find((row:any)=>row.groupId===equalTarget.groupId)!
+const forgedMembers=[...forgedFollower.riderIds,...forgedTarget.riderIds].sort(),forgedMergedId=`merge:${forgedTick.raceSecond}:${
+ [forgedFollower.groupId,forgedTarget.groupId].sort().join(':')}`
+forgedTick.contacts.push({atSecond:forgedTick.raceSecond,atKm:forgedFollower.fromKm,followerGroupId:forgedFollower.groupId,
+ targetGroupId:forgedTarget.groupId,mergedGroupId:forgedMergedId,riderIds:forgedMembers,
+ pursuitEligibility:forgedFollower.pursuitEligibility??null,
+ contactKind:forgedFollower.pursuitEligibility?.eligible?'eligible_pursuit_rejoin':'incidental_physical_contact'})
+rehashFullScale(forgedImmediateContact)
+assert.throws(()=>auditCombinedFullScaleReceipt(transitionEvidence,forgedImmediateContact),
+ /contact|intersection|merged|chronology|replay/i,
+ 'independent physical auditing must reject a rehashed contact inserted at the equal-position opening without positive movement')
+
+const forgedOpeningInversion=structuredClone(transitionReceipt) as any
+const inversionTick=forgedOpeningInversion.ticks.find((tick:any)=>tick.raceSecond===equalOpeningTick.raceSecond)!
+const invertedRow=inversionTick.groups.find((row:any)=>row.groupId===equalFollower.groupId)!
+invertedRow.fromKm=equalTarget.fromKm+1e-10;rehashFullScale(forgedOpeningInversion)
+assert.throws(()=>auditCombinedFullScaleReceipt(transitionEvidence,forgedOpeningInversion),
+ /position|opening|contact|movement|chronology|replay/i,
+ 'a rehashed sub-tolerance immediate position inversion cannot be accepted as a valid opening state')
+
+const tickEndContact=solveCombinedGroupContactSeconds([{fromKm:0,speedKmh:36,seconds:.5},{fromKm:.005,speedKmh:36,seconds:.5}],
+ [{fromKm:.006,speedKmh:14.4,seconds:.5},{fromKm:.008,speedKmh:14.4,seconds:.5}],1)
+assert.equal(tickEndContact,1,'an actual intersection at the shared tick-end boundary remains valid')
+assert.equal(solveCombinedGroupContactSeconds([{fromKm:0,speedKmh:36,seconds:1}],
+ [{fromKm:.010000000001,speedKmh:0,seconds:1}],1),null,
+ 'a positive near miss at the tick boundary remains a non-contact')
+console.log(`PASS equal-opening split without rejoin: tick=${equalOpeningTick.raceSecond}-${equalOpeningTick.raceSecond+equalOpeningTick.elapsedSeconds}s;`+
+ `opening=${equalFollower.fromKm.toFixed(9)}km; ending gap=${(equalOpeningGapAt(equalOpeningTick.raceSecond+equalOpeningTick.elapsedSeconds)*1000).toFixed(3)}m;`+
+ `immediate inversion/contact forgeries rejected; exact tick-end contact retained; near miss rejected`)
