@@ -1318,6 +1318,44 @@ node .bk6-test-build\legacy-step2d4.mjs
 git show --check --oneline HEAD
 ```
 
+## BK6-B final contact architecture integration (2026-12-10)
+
+At task start the isolated review branch was at `84420072896e9f38777775eb64138ea18dec4f6a`. Implemented the explicit evidence opt-in `contactScheduling: 'bk6_bk3_sequential_contacts_v1'` for offline BK6/BK3 only. The validated setting now reaches canonical generation, independent BK2 and BK3 chronological auditors, and mandatory deterministic replay. The full-scale output receipt schema is unchanged. BK4, BK1–BK5 legacy entry points, unknown mode strings and controlled acceptance envelopes in ordinary full-stage evidence remain excluded. BK4 incident-related sequential contacts remain fail-closed.
+
+The focused ordinary-runner test used the already admitted 24-rider / 6 km validated mass-start packet. With the opt-in it produced one physical contact over 34 ticks; its complete classification passed the ordinary BK6 independent audit and mandatory replay. This verifies mode consistency and ordinary evidence admission. It did **not** produce or establish a sequential contact chain.
+
+| Original BK6 contact requirement | Evidence and result | Scope status |
+|---|---|---|
+| Shared physical solver, chronological scheduler, receipt construction and next-tick finalization | Controlled canonical runner tests use the shared production functions and standard BK3 receipt; 2 disjoint and 2 sequential contacts, then 22/23 continuation ticks and 8/8 finishers. | Verified for controlled integration |
+| Independent BK2/BK3 audit and mandatory deterministic replay | Controlled disjoint/sequential receipts pass independent chronology, workload/exposure checks and replay; rehashed omitted/reordered/forged contacts reject. Ordinary opted-in mass-start receipt also passes. | Verified for tested fixtures |
+| Disjoint contacts in one tick | Controlled canonical test demonstrates 2 independent pair contacts and unaffected-rider continuation. | Natural mass-start version not demonstrated |
+| Sequential/chained contacts in one tick | Controlled canonical test demonstrates merged-group participation in a second contact, recomputed trajectory and consumed intermediate identity. | Natural mass-start version not demonstrated |
+| Ordinary BK6/BK3 opt-in and consistent generation/audit/replay admission | Exact versioned field on frozen synthetic mass-start evidence; unknown selector and BK4 use reject; ordinary schema and full classification preserved. | Verified for explicit offline BK6/BK3 mode |
+| Contact time/order, aliases, membership, movement intervals, once-only workload and terminal reserve | Controlled audit adversaries; the accepted boundary suite covers equal-start separation/rejoin, immediate inversion rejection, near miss, exact tick-end contact and omitted event. | Verified within cited fixtures |
+| Maximum contacts per tick, group bound, topology and unsupported simultaneous connected contacts | Runtime maximum is four contacts, maximum eight active groups; independent auditor checks chronological identities. Ambiguous connected contacts fail closed. Receipt controls assert per-tick count <=4. | Guards and bounded controls verified; no four-contact saturation fixture claimed |
+| BK4 incident/helper chained contacts | No selector admitted; all BK4 runner/audit calls retain false/default policy. BK4 4/4 regression suite passes. | Fail-closed by design |
+
+Natural same-tick mass-start disjoint and sequential contacts remain unproven and are not passed. No acceptance ledger count or checklist item changed. Owner baseline remains **330/330** and formal checklist **49/60**. No candidate search, full-distance benchmark, Grand Tour, host access, deployment, merge or official activation was performed.
+
+Focused Windows CMD reproduction (run from the isolated review directory):
+
+```cmd
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-final-contact-architecture.mjs
+node .bk6-test-build\bk6-final-contact-architecture.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusCombinedGroupPursuitAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk2-final-contact-architecture.mjs
+node .bk6-test-build\bk2-final-contact-architecture.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-final-contact-architecture.mjs
+node .bk6-test-build\bk3-final-contact-architecture.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-final-contact-architecture.mjs
+node .bk6-test-build\bk4-final-contact-architecture.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-final-contact-architecture.mjs
+node .bk6-test-build\legacy-final-contact-architecture.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+Observed results: BK6 offline controls passed, including explicit mass-start opt-in, shared controlled disjoint/sequential execution and audit, ordinary receipt schema equality, mode rejection and contact boundary safeguards; BK2 **4/4**, BK3 **4/4**, BK4 **4/4**; legacy receipt hashes exact: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`.
+
 ## BK6-B contact boundary hardening (2026-12-10)
 
 At published task start `92c1a1ae4a4031df5df14b2da7d908c45d639557`, the BK6 equal-opening branch allowed a follower up to `1e-9 km` ahead of its target. Tightened that BK6-only guard to reject every strictly positive opening inversion; exact equal positions still reach the existing strict, positive-time trajectory crossing solver. The legacy guard and the public `allowSequential:false` setting are unchanged. BK4 extension paths remain outside the equal-opening exception.

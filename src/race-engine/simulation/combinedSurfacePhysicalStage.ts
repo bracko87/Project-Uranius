@@ -371,6 +371,8 @@ export const COMBINED_FULL_SCALE_POLICY=Object.freeze({
 })
 export type CombinedFullScaleEvidence=Readonly<{
  provenance:'synthetic_review_fixture';mode:'043BK6_full_scale_combined_physics_v1';physicalMode:'bk3'|'bk4'
+  /** Explicit offline-only BK6/BK3 chronological-contact admission. */
+  contactScheduling?:'bk6_bk3_sequential_contacts_v1'
  topologyPolicy:typeof COMBINED_FULL_SCALE_POLICY
  stage:StageInput;openingWeather:StageWeatherInput;weatherIntervals:readonly WeatherInterval[]
  materialSegments:readonly CobbledSegment[];roadGeometry:readonly CombinedRoadGeometry[]
@@ -1057,12 +1059,14 @@ function validateBK6AcceptanceGroups(openingGroups:readonly BK6ContactComponentO
  * paths; merged membership receives a fresh remainder, or starts at the next
  * tick opening when contact is exactly on the world-tick boundary. */
 function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3Context,extension?:BK4Runtime,topology:BK2Topology=BK2_LEGACY_TOPOLOGY,
- compactWorkloadRefs=false,acceptanceRun?:BK6AcceptanceRun):CombinedGroupPursuitReceipt{
+ compactWorkloadRefs=false,acceptanceRun?:BK6AcceptanceRun,allowSequentialContacts=false):CombinedGroupPursuitReceipt{
  combinedDiagnostics.physicalSimulationInvocations+=1
   const {initial,weather,caps,base}=validateBK2(e,topology),combined=combineTimelines(base,weather,context?.echelonPolicy.rotationDurationSeconds,
    topology===BK6_TOPOLOGY?2048:512),ids=initial.groups[Object.keys(initial.groups)[0]].riderIds.slice().sort(),boundaries=allSpatialBoundaries(base,context?.roadWidths)
  bk2Fail(!acceptanceRun||topology===BK6_TOPOLOGY&&!!context&&!extension&&compactWorkloadRefs,
   'controlled opening groups are restricted to the test-only BK6 BK3 canonical path')
+  bk2Fail(!allowSequentialContacts||topology===BK6_TOPOLOGY&&!!context&&!extension,
+   'sequential contact admission is restricted to explicit offline BK6 BK3 execution')
  const controlledGroups=acceptanceRun?validateBK6AcceptanceGroups(acceptanceRun.openingGroups,acceptanceRun.contactMode,ids,initial.riders,e.stage.distanceKm):null
  let groups:BK2Group[]=controlledGroups??[{groupId:'g0',riderIds:ids,position:0,energy:Object.fromEntries(ids.map(id=>[id,initial.riders[id].energy])),
   exposure:Object.fromEntries(ids.map(id=>[id,0])),crosswindExposure:context?Object.fromEntries(ids.map(id=>[id,0])):undefined,targetGroupId:null,finished:false}]
@@ -1122,7 +1126,7 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
    const pre=active.map(g=>({group:g,...bk2Movement(base,caps,g,weather,combined,second,e.stage.settings.tickSeconds,boundaries,context,extension,compactWorkloadRefs)}))
    const schedule=scheduleChronologicalContactPairs(pre,{base,caps,weather,combined,tickSecond:second,tickSeconds:e.stage.settings.tickSeconds,boundaries,
     context,extension,compactWorkloadRefs,usedIds,terminalEnergy,finishedAt,tickIncidentEvents,maximumContacts:topology.maximumContactsPerTick,
-    allowSequential:acceptanceRun?.contactMode==='sequential',allowEqualOpening:topology===BK6_TOPOLOGY&&!!context&&!extension})
+     allowSequential:acceptanceRun?.contactMode==='sequential'||allowSequentialContacts,allowEqualOpening:topology===BK6_TOPOLOGY&&!!context&&!extension})
    const contacts=schedule.processed
    const rows:any[]=[];const next:BK2Group[]=[];const tickElapsed=e.stage.settings.tickSeconds
     const contactMergeIds=new Set(contacts.map((processed:any)=>processed.mergeId))
@@ -1251,8 +1255,8 @@ export function runCombinedGroupPursuitPhysicalStage(e:CombinedGroupPursuitEvide
  return runCombinedGroupPursuitCore(e)
 }
 function runCombinedCrosswindEchelonCore(e:CombinedCrosswindEchelonEvidence,topology:BK2Topology=BK2_LEGACY_TOPOLOGY,
- acceptanceRun?:BK6AcceptanceRun):CombinedCrosswindEchelonReceipt{
-  const {context}=validateBK3(e,topology),baseReceipt=runCombinedGroupPursuitCore(bk3AsBK2(e),context,undefined,topology,!!acceptanceRun,acceptanceRun)
+ acceptanceRun?:BK6AcceptanceRun,allowSequentialContacts=false):CombinedCrosswindEchelonReceipt{
+  const {context}=validateBK3(e,topology),baseReceipt=runCombinedGroupPursuitCore(bk3AsBK2(e),context,undefined,topology,!!acceptanceRun,acceptanceRun,allowSequentialContacts)
  const ticks=baseReceipt.ticks.map((tick:any)=>tick)
  const rotationHistory=new Map<string,{ordinal:number;members:string;eligible:string;front:string}>()
  const echelonTicks=baseReceipt.ticks.map((tick:any)=>{
@@ -1329,7 +1333,7 @@ export function runCombinedIncidentEquipmentPhysicalStage(e:CombinedIncidentEqui
   return {...value,evidence:e,hash:deterministicHashValue(value)}
 }
 function fullScaleAsBK3(e:CombinedFullScaleEvidence):CombinedCrosswindEchelonEvidence{
- const {mode:_,physicalMode:__,topologyPolicy:___,equipment:____,incident:_____,...base}=e
+  const {mode:_,physicalMode:__,contactScheduling:___,topologyPolicy:____,equipment:_____,incident:______,...base}=e
  return {...base,mode:'043BK3_combined_crosswind_echelon_v1',policy:COMBINED_CROSSWIND_ECHELON_POLICY}
 }
 function fullScaleAsBK4(e:CombinedFullScaleEvidence):CombinedIncidentEquipmentEvidence{
@@ -1341,16 +1345,21 @@ function validateFullScale(e:CombinedFullScaleEvidence){
  bk2Fail(e&&e.provenance==='synthetic_review_fixture'&&e.mode===COMBINED_FULL_SCALE_POLICY.id&&
   eq(e.topologyPolicy,COMBINED_FULL_SCALE_POLICY)&&['bk3','bk4'].includes(e.physicalMode),
   'explicit frozen 043BK.6 full-scale mode and topology policy are required')
+  const fullScaleFields=['contactScheduling','crosswindPolicy','descendingCapabilities','echelon','equipment','incident','materialSegments','mode',
+   'openingWeather','physicalMode','policy','provenance','roadGeometry','stage','supply','topologyPolicy','weatherIntervals','wetnessIntervals']
+  bk2Fail(Object.keys(e).every(key=>fullScaleFields.includes(key))&&
+   (e.contactScheduling===undefined||e.contactScheduling==='bk6_bk3_sequential_contacts_v1'&&e.physicalMode==='bk3'),
+   'unknown full-scale fields or unsupported sequential-contact mode; sequential contacts are BK6/BK3 offline only')
  if(e.physicalMode==='bk3')bk2Fail(e.equipment===undefined&&e.incident===undefined,
   'BK3 full-scale mode cannot carry incident or equipment evidence')
  if(e.physicalMode==='bk4')bk2Fail(e.equipment!==undefined&&e.incident!==undefined,
   'BK4 full-scale mode requires complete equipment and incident evidence')
   if(e.physicalMode==='bk3'){
    const base=fullScaleAsBK3(e),v=validateBK3(base,BK6_TOPOLOGY)
-   return {base,context:v.context,runtime:undefined as BK4Runtime|undefined}
+    return {base,context:v.context,runtime:undefined as BK4Runtime|undefined,allowSequentialContacts:e.contactScheduling==='bk6_bk3_sequential_contacts_v1'}
   }
   const v=validateBK4(fullScaleAsBK4(e),BK6_TOPOLOGY)
-  return {base:v.base,context:v.context,runtime:v.runtime}
+   return {base:v.base,context:v.context,runtime:v.runtime,allowSequentialContacts:false}
 }
 /** Full-scale mode is explicit and opt-in. The same canonical BK3/BK4 movement,
  * workload and audit primitives are used with bounded eight-group topology. */
@@ -1358,7 +1367,7 @@ export function runCombinedFullScalePhysicalStage(e:CombinedFullScaleEvidence):C
  combinedDiagnostics.fullScaleRunnerInvocations+=1
   const validated=validateFullScale(e),base=validated.base
  let core:CombinedGroupPursuitReceipt
-  core=runCombinedGroupPursuitCore(bk3AsBK2(base),validated.context,validated.runtime,BK6_TOPOLOGY,true)
+   core=runCombinedGroupPursuitCore(bk3AsBK2(base),validated.context,validated.runtime,BK6_TOPOLOGY,true,undefined,validated.allowSequentialContacts)
   const incidentEvents=core.ticks.flatMap((tick:any)=>tick.incidentEvents??[])
   // BK6 stores one ordered pointer per physical tick. Formation, slot, rotation,
   // pursuit and split evidence remain on the canonical physical slices/events.
@@ -1994,7 +2003,8 @@ function auditBK2ChronologicalContactRows(opening:ReadonlyMap<string,BK2AuditGro
   return true
  }
 function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:CombinedGroupPursuitReceipt,context?:BK3Context,extension?:BK4Runtime,
- topology:BK2Topology=BK2_LEGACY_TOPOLOGY,outerDigestBound=false,compactWorkloadRefs=false,acceptanceRun?:BK6AcceptanceRun):true{
+ topology:BK2Topology=BK2_LEGACY_TOPOLOGY,outerDigestBound=false,compactWorkloadRefs=false,acceptanceRun?:BK6AcceptanceRun,
+ allowSequentialContacts=false):true{
  const {initial,weather,caps,base}=validateBK2(e,topology);bk2Fail(receipt&&receipt.official===false&&receipt.hostedWriteAllowed===false&&receipt.sportingAllowed===false&&receipt.accountingAllowed===false,'authority flags are invalid')
  if(!outerDigestBound)bk2Fail(eq(receipt.evidence,e)&&receipt.evidenceSha256===deterministicHashValue(e),'receipt is not bound to exact frozen evidence')
  bk2Fail(Array.isArray(receipt.ticks)&&receipt.ticks.length>0,'empty or malformed race receipt')
@@ -2006,6 +2016,8 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
   const combined=combineTimelines(base,weather,context?.echelonPolicy.rotationDurationSeconds,topology===BK6_TOPOLOGY?2048:512)
   bk2Fail(!acceptanceRun||topology===BK6_TOPOLOGY&&!!context&&!extension&&compactWorkloadRefs,
    'independent controlled-state audit is restricted to the test-only BK6 BK3 canonical path')
+  bk2Fail(!allowSequentialContacts||topology===BK6_TOPOLOGY&&!!context&&!extension,
+   'independent sequential audit admission is restricted to explicit offline BK6 BK3 execution')
   const openingIds=initial.groups[Object.keys(initial.groups)[0]].riderIds.slice().sort(),controlledGroups=acceptanceRun?
    validateBK6AcceptanceGroups(acceptanceRun.openingGroups,acceptanceRun.contactMode,openingIds,initial.riders,e.stage.distanceKm):null
  type AuditGroup={riderIds:string[];position:number;energy:Record<string,number>;targetGroupId:string|null;finished:boolean}
@@ -2227,7 +2239,7 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
    'separation event list does not exactly match the per-group split decisions')
    const independentChronology=auditBK2ChronologicalContactRows(activeState,tick.groups,tick.contacts,tick.raceSecond,
     tick.raceSecond+tick.elapsedSeconds,!!auditExtension)
-   const contactSources=new Set<string>(),targetAliases=new Map<string,string>(),nextState=new Map<string,AuditGroup>(),
+    const contactSources=new Set<string>(),targetAliases=new Map<string,string>(),nextState=new Map<string,AuditGroup>(),
     chronologicalState=new Map(activeState),splitBySource=new Map<string,any>(),mergeLifecycle=new Map<string,{createdAt:number;consumedAt:number|null}>()
    const rowPositionAt=(row:any,absoluteSecond:number)=>{
     if(absoluteSecond<=row.fromSecond)return row.fromKm
@@ -2239,7 +2251,11 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
    const tickCostByRider:Record<string,number>={}
    for(const row of tick.groups)for(const work of row.riders)tickCostByRider[work.riderId]=(tickCostByRider[work.riderId]??0)+work.uncappedCost
   for(const event of tick.separations){bk2Fail(!splitBySource.has(event.sourceGroupId),'multiple splits from one source group in a tick are unsupported');splitBySource.set(event.sourceGroupId,event)}
-   for(const event of tick.contacts){
+    const createdThisTick=new Set<string>()
+    for(const event of tick.contacts){
+     bk2Fail(allowSequentialContacts||acceptanceRun?.contactMode==='sequential'||
+      !createdThisTick.has(event.followerGroupId)&&!createdThisTick.has(event.targetGroupId),
+      'BK6/BK3 chronological contact reuse requires explicit sequential-contact admission')
     bk2Fail(chronologicalState.has(event.followerGroupId)&&chronologicalState.has(event.targetGroupId)&&event.followerGroupId!==event.targetGroupId&&
      !contactSources.has(event.followerGroupId)&&!contactSources.has(event.targetGroupId),
      'contact topology reuses an absent or already consumed chronological group')
@@ -2316,6 +2332,7 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
     if(consumedFollower)consumedFollower.consumedAt=event.atSecond
     if(consumedTarget)consumedTarget.consumedAt=event.atSecond
     mergeLifecycle.set(event.mergedGroupId,{createdAt:event.atSecond,consumedAt:null})
+     createdThisTick.add(event.mergedGroupId)
     if(mergedRow?.finished){
      for(const id of event.riderIds){finishTimes[id]=mergedRow.toSecond;finishEnergy[id]=mergedRow.riders.find((work:any)=>work.riderId===id)?.tickTerminalEnergy??
       mergedRow.riders.find((work:any)=>work.riderId===id)?.energy}
@@ -2440,9 +2457,9 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
  const classificationMismatch=receipt.classification.findIndex((row,index)=>!eq(row,auditedClassification[index]))
  bk2Fail(classificationMatches&&classificationHashMatches&&terminalMatches,
   `final classification or terminal reserve does not follow audited rider paths (rows=${classificationMatches}; hash=${classificationHashMatches}; terminal=${terminalMatches}; mismatch=${classificationMismatch}; actual=${JSON.stringify(receipt.classification[classificationMismatch])}; expected=${JSON.stringify(auditedClassification[classificationMismatch])})`)
-   if(!outerDigestBound){const replay=runCombinedGroupPursuitCore(e,context,extension?{...extension,started:false,phase:'pending',affectedGroupId:undefined,
+    if(!outerDigestBound){const replay=runCombinedGroupPursuitCore(e,context,extension?{...extension,started:false,phase:'pending',affectedGroupId:undefined,
      helperGroupId:undefined,parentGroupId:undefined,repairUntil:undefined,helperReleased:false,events:[]}:undefined,topology,
-     compactWorkloadRefs,acceptanceRun)
+      compactWorkloadRefs,acceptanceRun,allowSequentialContacts)
    bk2Fail(eq(receipt,replay),'independent topology, movement, contact, workload or classification replay differs')}
  return true
 }
@@ -2580,10 +2597,12 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
   return {endById,expectedEligibility,expectedMergedTarget,expectedMergedEligibility,active,aliases,createdAt}
  }
   function auditCombinedCrosswindChronology(e:CombinedCrosswindEchelonEvidence,r:CombinedCrosswindEchelonReceipt,context:BK3Context,extension?:BK4Runtime,
-   topology:BK2Topology=BK2_LEGACY_TOPOLOGY,acceptanceRun?:BK6AcceptanceRun){
+   topology:BK2Topology=BK2_LEGACY_TOPOLOGY,acceptanceRun?:BK6AcceptanceRun,allowSequentialContacts=false){
  const {initial,weather,caps,base}=validateBK2(bk3AsBK2(e),topology),ids=initial.groups[Object.keys(initial.groups)[0]].riderIds.slice().sort()
   type State=BK3ChronologyState
   bk2Fail(!acceptanceRun||topology===BK6_TOPOLOGY&&!extension,'BK3 controlled opening state is restricted to the test-only BK6 race path')
+  bk2Fail(!allowSequentialContacts||topology===BK6_TOPOLOGY&&!extension,
+   'BK3 sequential chronology is restricted to explicit offline BK6 execution')
   const controlledGroups=acceptanceRun?validateBK6AcceptanceGroups(acceptanceRun.openingGroups,acceptanceRun.contactMode,ids,initial.riders,e.stage.distanceKm):null
   const openingGroups:BK2Group[]=controlledGroups??[{groupId:'g0',riderIds:ids,position:0,energy:Object.fromEntries(ids.map(id=>[id,initial.riders[id].energy])),
    exposure:Object.fromEntries(ids.map(id=>[id,0])),crosswindExposure:Object.fromEntries(ids.map(id=>[id,0])),targetGroupId:null,finished:false}]
@@ -2683,8 +2702,14 @@ function auditCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,receipt:Co
     tick.raceSecond,tick.raceSecond+tick.elapsedSeconds,e.stage.distanceKm,topology.maximumGroups)
    const endById=bk3Chronology?.endById??new Map<string,{crosswindExposure:Record<string,number>;cobbleExposure:Record<string,number>}>()
    if(extension){for(const [groupId,state] of states){const row=rowById.get(groupId);endById.set(groupId,advance(row,state))}}
-  const contactSources=new Set<string>()
-  for(const contact of tick.contacts){contactSources.add(contact.followerGroupId);contactSources.add(contact.targetGroupId)}
+   const contactSources=new Set<string>(),createdThisTick=new Set<string>()
+   for(const contact of tick.contacts){
+    bk2Fail(allowSequentialContacts||acceptanceRun?.contactMode==='sequential'||
+     !createdThisTick.has(contact.followerGroupId)&&!createdThisTick.has(contact.targetGroupId),
+     'BK3 chronological contact reuse requires explicit sequential-contact admission')
+    contactSources.add(contact.followerGroupId);contactSources.add(contact.targetGroupId)
+    createdThisTick.add(contact.mergedGroupId)
+   }
   for(const row of tick.groups.filter((candidate:any)=>!states.has(candidate.groupId))){
    const contact=tick.contacts.find((event:any)=>event.mergedGroupId===row.groupId)
    if(!contact)continue
@@ -2858,7 +2883,7 @@ function bk4ReceiptAsBK3(e:CombinedCrosswindEchelonEvidence,r:CombinedIncidentEq
 // final replay. This private option is never exposed by the public audit APIs;
 // the standalone BK3/BK4 contracts always perform their own replay.
 function auditCombinedCrosswindEchelonReceiptInternal(e:CombinedCrosswindEchelonEvidence,r:CombinedCrosswindEchelonReceipt,topology:BK2Topology,
- outerDigestBound=false,compactWorkloadRefs=false,acceptanceRun?:BK6AcceptanceRun):true{
+ outerDigestBound=false,compactWorkloadRefs=false,acceptanceRun?:BK6AcceptanceRun,allowSequentialContacts=false):true{
   const {context}=validateBK3(e,topology)
  bk2Fail(r&&r.official===false&&r.hostedWriteAllowed===false&&r.sportingAllowed===false&&r.accountingAllowed===false,
   '043BK.3 remains non-authoritative and offline-only')
@@ -2870,7 +2895,7 @@ function auditCombinedCrosswindEchelonReceiptInternal(e:CombinedCrosswindEchelon
  const baseReceipt=outerDigestBound?{evidence:bk3AsBK2(e),evidenceSha256:'',ticks:r.ticks,classification:r.classification,
   classificationSha256:r.classificationSha256,terminalEnergy:r.terminalEnergy,hash:'',official:false as const,
   hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const} as CombinedGroupPursuitReceipt:bk3ReceiptAsBK2(e,r)
-   auditCombinedCrosswindChronology(e,r,context,undefined,topology,acceptanceRun)
+    auditCombinedCrosswindChronology(e,r,context,undefined,topology,acceptanceRun,allowSequentialContacts)
   if(!outerDigestBound){const rotationHistory=new Map<string,{ordinal:number;members:string;eligible:string}>()
  for(let i=0;i<r.ticks.length;i++){
   const tick=r.ticks[i],audit=r.echelonTicks[i]
@@ -2900,8 +2925,8 @@ function auditCombinedCrosswindEchelonReceiptInternal(e:CombinedCrosswindEchelon
     atKm:event.kilometre,riderIds:event.riderIds,exposureByRider:event.crosswindExposureByRider??{},overlapResolution:event.overlapResolution??null}))),
     'independent split reason evidence differs from physical separation events')
   }}
-     auditCombinedGroupPursuitCore(baseReceipt.evidence,baseReceipt,context,undefined,topology,outerDigestBound,compactWorkloadRefs,acceptanceRun)
-    if(!outerDigestBound){const replay=runCombinedCrosswindEchelonCore(e,topology,acceptanceRun)
+    auditCombinedGroupPursuitCore(baseReceipt.evidence,baseReceipt,context,undefined,topology,outerDigestBound,compactWorkloadRefs,acceptanceRun,allowSequentialContacts)
+   if(!outerDigestBound){const replay=runCombinedCrosswindEchelonCore(e,topology,acceptanceRun,allowSequentialContacts)
     bk2Fail(eq(r,replay),'independent BK3 replay differs from the frozen physical simulation')}
  return true
 }
@@ -3049,7 +3074,7 @@ export function auditCombinedFullScaleReceipt(e:CombinedFullScaleEvidence,r:Comb
    const receipt={evidence:base,evidenceSha256:'',ticks:r.ticks,classification:r.classification,
     classificationSha256:r.classificationSha256,terminalEnergy:r.terminalEnergy,echelonTicks:fullEchelon,hash:'',
     official:false as const,hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const} as CombinedCrosswindEchelonReceipt
-    auditCombinedCrosswindEchelonReceiptInternal(base,receipt,BK6_TOPOLOGY,true,true)
+     auditCombinedCrosswindEchelonReceiptInternal(base,receipt,BK6_TOPOLOGY,true,true,undefined,validated.allowSequentialContacts)
  }else{
    const full=fullScaleAsBK4(e)
    const receipt={evidence:full,evidenceSha256:'',ticks:r.ticks,classification:r.classification,

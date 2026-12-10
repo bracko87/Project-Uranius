@@ -527,6 +527,24 @@ assert.throws(()=>auditBK6CanonicalContactRaceForAcceptance(sequentialRaceEviden
 console.log(`PASS BK6 canonical full-runner sequential chain: contacts=${sequentialRace.race.ticks[0].contacts.map((contact:any)=>`${contact.atSecond.toFixed(6)}s/${contact.atKm.toFixed(6)}km`).join(',')}; subsequentTicks=${sequentialRace.race.ticks.length-1}; finishers=${sequentialRace.race.classification.length}; crosswindSplits=${sequentialCrosswindSplits.length}; maxCooldownUntil=${Math.max(0,...sequentialCooldowns)}s; intermediate identity consumed; rehashed omissions/order rejected`)
 const topologyStart=performance.now(),topologyReceipt=runCombinedFullScalePhysicalStage(topologyEvidence),topologyElapsed=performance.now()-topologyStart
 assert.equal(auditCombinedFullScaleReceipt(topologyEvidence,topologyReceipt),true)
+// The explicitly versioned BK6/BK3 mode uses the ordinary validated mass-start
+// packet and receipt. It enables the shared chronological scheduler in both
+// generation and independent audit/replay; it does not admit controlled starts.
+const sequentialModeEvidence={...topologyEvidence,contactScheduling:'bk6_bk3_sequential_contacts_v1'} as const
+assert.throws(()=>runCombinedFullScalePhysicalStage({...topologyEvidence,contactScheduling:'unknown'} as any),/sequential-contact|unknown full-scale/i,
+ 'the ordinary runner must fail closed on unknown contact scheduling modes')
+assert.throws(()=>runCombinedFullScalePhysicalStage({...sequentialModeEvidence,physicalMode:'bk4'} as any),/BK6\/BK3|sequential-contact/i,
+ 'the sequential scheduling opt-in must remain unavailable to BK4 incident/equipment races')
+const sequentialModeStart=performance.now(),sequentialModeReceipt=runCombinedFullScalePhysicalStage(sequentialModeEvidence),
+ sequentialModeElapsed=performance.now()-sequentialModeStart
+assert.equal(sequentialModeReceipt.receiptVersion,topologyReceipt.receiptVersion,'sequential mode retains the canonical BK6 receipt version')
+assert.deepEqual(Object.keys(sequentialModeReceipt).sort(),Object.keys(topologyReceipt).sort(),
+ 'the opt-in must not change the ordinary full-scale receipt schema')
+assert.equal(sequentialModeReceipt.classification.length,24,'ordinary mass-start admission and complete classification remain intact')
+assert.ok(sequentialModeReceipt.ticks.every((tick:any)=>tick.contacts.length<=4),'ordinary mode enforces the fixed per-tick contact bound')
+assert.equal(auditCombinedFullScaleReceipt(sequentialModeEvidence,sequentialModeReceipt),true,
+ 'independent BK2/BK3 chronology, contact admission and mandatory replay must use the same explicit BK6/BK3 mode')
+console.log(`PASS BK6 explicit offline sequential mode on ordinary mass start: contacts=${sequentialModeReceipt.ticks.reduce((n:number,t:any)=>n+t.contacts.length,0)}; ticks=${sequentialModeReceipt.ticks.length}; generation=${sequentialModeElapsed.toFixed(1)}ms; independent audit+replay passed; ordinary receipt schema unchanged; natural same-tick chain not asserted`)
 const rehashTopology=(r:any)=>{
  const digest={evidenceSha256:r.evidenceSha256,physicalMode:r.physicalMode,ticks:r.ticks,classification:r.classification,
   receiptVersion:r.receiptVersion,classificationSha256:r.classificationSha256,terminalEnergy:r.terminalEnergy,echelonTicks:r.echelonTicks,
