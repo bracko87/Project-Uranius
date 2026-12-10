@@ -1318,6 +1318,39 @@ node .bk6-test-build\legacy-step2d4.mjs
 git show --check --oneline HEAD
 ```
 
+## BK6-B canonical controlled multiple-contact integration (2026-12-10)
+
+This verifies the runner integration path from explicitly validated synthetic opening states. It is **not** a naturally occurring multi-contact full-race fixture and does not close that requirement.
+
+The test-only acceptance entry admits only BK3 controlled starts with exact roster conservation and unique groups: four groups in two independent front-target pursuit pairs, or three groups in one A→B→C chain. Rider energy is taken from the frozen stage start; callers cannot inject energy, workload, contact events or receipt rows. It calls the same `runCombinedGroupPursuitCore` used by the full-scale runner, including canonical movement, scheduler, contact-prefix receipt construction, consumed-group removal, next-tick state, splits and finish classification. The ordinary full-stage entry passes no acceptance state, so sequential scheduling remains fail-closed. BK4 is rejected by this test entry and incident chains remain closed.
+
+The independent test auditor binds the synthetic start into an acceptance envelope, then runs the existing independent BK2/BK3 receipt auditors and their mandatory deterministic replay from that same opening topology. Each complete receipt was also regenerated standalone and compared exactly. The changed-weather schedule begins after the contact tick to exercise subsequent-state continuation, sheltered movement, exposure accumulation, real crosswind splits and cooldowns without changing the calibrated first-tick fixtures.
+
+| Controlled opening | First-tick physical contacts | Subsequent canonical ticks | Classified riders | Later crosswind splits / maximum cooldown timestamp |
+|---|---|---:|---:|---:|
+| Existing four-group disjoint fixture | 3.703704 s / 1.026893 km; 7.407407 s / 4.053786 km | 22 | 8/8 | 3 / 390 s |
+| Existing three-group sequential fixture | 3.508772 s / 1.024951 km; 3.578947 s / 1.025550 km | 23 | 8/8 | 3 / 540 s |
+
+The independent audit verified chronological memberships and aliases, removal of consumed/intermediate identities before the next tick, recomputed movement, complete rider conservation, per-rider workload and energy, post-contact crosswind exposure, echelon shelter, cooldown continuity and finish classification. Rehashed omitted contacts, reversed contact ordering and forged contact position were rejected by independent BK2/BK3 verification. The existing speculative six-variant natural-race fixture loop was removed; no new random search was run.
+
+Focused results: the BK6 offline acceptance suite exited 0, including explicit admission/legacy isolation, both controlled canonical races, independent audit/replay, compact workload and the natural eight-group control; BK3 crosswind suite **4/4 PASS**; BK4 incident/equipment suite **4/4 PASS**; committed legacy receipt hashes **3/3 exact** (`72635c295073dc23`, `759b80c5036471bb`, `a2766d3c06125cd1`). No full-distance benchmark, Grand Tour, host, deployment or official-engine path was run. Natural full-race sequential contacts remain unverified and disabled; owner acceptance stays **330/330**, checklist **49/60**.
+
+**Windows CMD — focused reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-canonical-contact.mjs
+node .bk6-test-build\bk6-canonical-contact.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-crosswind.mjs
+node .bk6-test-build\bk3-crosswind.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-incident.mjs
+node .bk6-test-build\bk4-incident.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes.mjs
+node .bk6-test-build\legacy-hashes.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
 ## BK6-C.3A bounded-memory Grand Tour preparation (2026-12-09)
 
 Implemented an explicit BK6-only `stageSink` path in `reviewCombinedAccountingTour`. With the sink enabled, each complete stage report (physical receipt, movement/chronology evidence, sporting/readiness rows, stage receipt and accounting ledger) is written by the caller and the tour retains only ordered stage identity/hash/storage references. Added `auditCombinedAccountingTourFromStageStore`, which loads one report at a time and calls the existing independent accounting and BK6 physical auditors; it does not skip any stage audit or mandatory deterministic physical replay. The ordinary in-memory path and BK1–BK5 receipt shape remain unchanged. The stage-store auditor checks the exact reference schema/order/identity and full report digest before continuing through existing authority, schedule, resource, recovery, OTL, fatigue, GC and physical audit checks.

@@ -7,7 +7,8 @@ import {COMBINED_CROSSWIND_ECHELON_POLICY,COMBINED_FULL_SCALE_POLICY,
  auditCombinedFullScaleReceipt,runCombinedFullScalePhysicalStage,type CombinedFullScaleEvidence} from
  '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import {runBK6DisjointContactComponentForAcceptance,runBK6SequentialContactComponentForAcceptance,
- auditBK6SequentialContactComponentForAcceptance,auditBK6DisjointContactComponentForAcceptance} from
+ auditBK6SequentialContactComponentForAcceptance,auditBK6DisjointContactComponentForAcceptance,
+ runBK6CanonicalContactRaceForAcceptance,auditBK6CanonicalContactRaceForAcceptance} from
  '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import {readCombinedPhysicalDiagnostics,resetCombinedPhysicalDiagnostics} from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import {DEFAULT_CROSSWIND_REVIEW_POLICY} from '../scripts/uranius-crosswind-separation-review'
@@ -434,6 +435,82 @@ const forgedAlias=structuredClone(aliasChain) as any;forgedAlias.contacts[1].tar
 assert.throws(()=>auditBK6SequentialContactComponentForAcceptance(aliasEvidence,aliasGroups,forgedAlias,0,30),/chronology|alias|membership/i)
 console.log('PASS BK6 independent sequential audit reconstructs target aliases after consumed-group merges')
 console.log(`PASS BK6 controlled sequential-contact scheduler: contacts=${sequential.contacts.map(c=>`${c.atSecond.toFixed(6)}s/${c.atKm.toFixed(6)}km`).join(',')}; recomputed merged trajectory, 8-rider membership and once-only tick workload verified`)
+
+// Test-only canonical runner integration: these reuse the successful controlled
+// openings above, then exercise the actual full-race loop, receipt construction,
+// next-tick topology and independent BK2/BK3 audit/replay.
+const continuedWeather=(base:CombinedFullScaleEvidence)=>({...base,weatherIntervals:[
+ base.weatherIntervals[0],{id:'controlled-post-contact-crosswind',fromSecond:30,condition:'clear' as const,windSpeedKmh:28,
+  windFromDegrees:90,averageTemperatureC:16,precipitationMm:0}]})
+const controlledEnvelopeDigest=(race:any)=>({evidenceSha256:race.evidenceSha256,ticks:race.ticks,classification:race.classification,
+ classificationSha256:race.classificationSha256,terminalEnergy:race.terminalEnergy,echelonTicks:race.echelonTicks,
+ official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false})
+const rehashControlledEnvelope=(envelope:any)=>{
+ envelope.race.hash=createCanonicalHashedValue(controlledEnvelopeDigest(envelope.race)).hash
+ const {hash:_,...body}=envelope;envelope.hash=createCanonicalHashedValue(body).hash;return envelope
+}
+const disjointRaceEvidence=continuedWeather(componentEvidence)
+const disjointRace=runBK6CanonicalContactRaceForAcceptance(disjointRaceEvidence,openingGroups,'disjoint')
+assert.equal(disjointRace.race.ticks[0].contacts.length,2,'canonical runner must process both independent opening contacts in one tick')
+assert.ok(disjointRace.race.ticks.length>1&&disjointRace.race.classification.length===8&&
+ disjointRace.race.classification.every((row:any)=>Number.isFinite(row.finishTimeSeconds)),'disjoint merged groups must continue and finish the actual course')
+assert.ok(disjointRace.race.ticks[1].groups.every((row:any)=>!openingGroups.some(group=>group.groupId===row.groupId)),
+ 'the canonical next-tick state must remove all consumed opening identities')
+assert.ok(disjointRace.race.ticks.some((tick:any)=>tick.groups.some((row:any)=>row.slices.some((slice:any)=>
+ slice.echelonShelterMultiplierByRider&&Object.values(slice.echelonShelterMultiplierByRider).some((factor:any)=>factor<1)))),
+ 'continued physical rows must retain canonical shelter evidence')
+assert.ok(disjointRace.race.ticks.some((tick:any)=>tick.groups.some((row:any)=>Object.values(row.crosswindExposureAfterByRider??{}).some((value:any)=>value>0))),
+ 'continued groups must carry exposure through the exact post-contact weather transition')
+const disjointCrosswindSplits=disjointRace.race.ticks.flatMap((tick:any)=>tick.separations).filter((event:any)=>event.trigger==='crosswind')
+const disjointCooldowns=disjointRace.race.ticks.flatMap((tick:any)=>tick.groups.map((row:any)=>row.crosswindCooldownUntilSecond??0))
+assert.ok(disjointCrosswindSplits.length>0&&Math.max(...disjointCooldowns)>0,
+ 'the continued canonical disjoint race must preserve actual crosswind split cooldown state across later ticks')
+console.log(`INFO BK6 controlled disjoint continuation: crosswindSplits=${disjointCrosswindSplits.length} maxCooldownUntil=${Math.max(0,...disjointCooldowns)}s`)
+assert.equal(auditBK6CanonicalContactRaceForAcceptance(disjointRaceEvidence,openingGroups,disjointRace),true,
+ 'independent BK2/BK3 chronology audit and mandatory deterministic replay must accept the canonical disjoint race')
+assert.deepEqual(runBK6CanonicalContactRaceForAcceptance(disjointRaceEvidence,openingGroups,'disjoint'),disjointRace,
+ 'controlled disjoint full-runner receipt must replay exactly from the same validated opening topology')
+const omittedCanonicalContact=structuredClone(disjointRace) as any;omittedCanonicalContact.race.ticks[0].contacts.splice(0,1);rehashControlledEnvelope(omittedCanonicalContact)
+assert.throws(()=>auditBK6CanonicalContactRaceForAcceptance(disjointRaceEvidence,openingGroups,omittedCanonicalContact),/contact|topology|chronology|replay|opening group/i,
+ 'independent full-race audit must reject a rehashed omitted disjoint contact')
+const reorderedCanonicalContact=structuredClone(disjointRace) as any;reorderedCanonicalContact.race.ticks[0].contacts.reverse();rehashControlledEnvelope(reorderedCanonicalContact)
+assert.throws(()=>auditBK6CanonicalContactRaceForAcceptance(disjointRaceEvidence,openingGroups,reorderedCanonicalContact),/contact|chronology|order|replay|opening group/i,
+ 'independent full-race audit must reject rehashed reordered disjoint contacts')
+const forgedCanonicalContact=structuredClone(disjointRace) as any;forgedCanonicalContact.race.ticks[0].contacts[0].atKm+=.001;rehashControlledEnvelope(forgedCanonicalContact)
+assert.throws(()=>auditBK6CanonicalContactRaceForAcceptance(disjointRaceEvidence,openingGroups,forgedCanonicalContact),/contact|position|intersection|chronology|replay|opening group/i,
+ 'independent full-race audit must reject a rehashed forged physical contact position')
+console.log(`PASS BK6 canonical full-runner disjoint contacts: firstTick=2; subsequentTicks=${disjointRace.race.ticks.length-1}; finishers=${disjointRace.race.classification.length}; exposure/shelter continued; rehashed event forgeries rejected`)
+
+const sequentialRaceEvidence=continuedWeather(sequentialEvidence)
+const sequentialRace=runBK6CanonicalContactRaceForAcceptance(sequentialRaceEvidence,sequentialGroups,'sequential')
+assert.equal(sequentialRace.race.ticks[0].contacts.length,2,'canonical runner must process both chained contacts in chronological order in one tick')
+assert.ok(sequentialRace.race.ticks[0].contacts[1].followerGroupId===sequentialRace.race.ticks[0].contacts[0].mergedGroupId,
+ 'the first canonical merged group must physically participate in the second contact')
+assert.ok(sequentialRace.race.ticks.length>1&&sequentialRace.race.classification.length===8&&
+ sequentialRace.race.classification.every((row:any)=>Number.isFinite(row.finishTimeSeconds)),'the final chained group must continue to the real course finish')
+const sequentialIntermediate=sequentialRace.race.ticks[0].contacts[0].mergedGroupId
+assert.ok(!sequentialRace.race.ticks[1].groups.some((row:any)=>row.groupId===sequentialIntermediate),
+ 'consumed intermediate merge identity must be absent from canonical next-tick topology')
+assert.ok(!sequentialRace.race.ticks[1].groups.some((row:any)=>row.groupId.startsWith('sequence-')),
+ 'all consumed opening sequential identities must be absent after the canonical tick transition')
+const sequentialCrosswindSplits=sequentialRace.race.ticks.flatMap((tick:any)=>tick.separations).filter((event:any)=>event.trigger==='crosswind')
+const sequentialCooldowns=sequentialRace.race.ticks.flatMap((tick:any)=>tick.groups.map((row:any)=>row.crosswindCooldownUntilSecond??0))
+assert.ok(sequentialRace.race.ticks.some((tick:any)=>tick.groups.some((row:any)=>Object.values(row.crosswindExposureAfterByRider??{}).some((value:any)=>value>0)))&&
+ sequentialRace.race.ticks.some((tick:any)=>tick.groups.some((row:any)=>row.slices.some((slice:any)=>slice.echelonShelterMultiplierByRider&&
+  Object.values(slice.echelonShelterMultiplierByRider).some((factor:any)=>factor<1))))&&
+ sequentialCrosswindSplits.length>0&&Math.max(...sequentialCooldowns)>0,
+ 'the chained race must continue per-rider crosswind exposure, shelter and split cooldown state after its two contacts')
+assert.equal(auditBK6CanonicalContactRaceForAcceptance(sequentialRaceEvidence,sequentialGroups,sequentialRace),true,
+ 'independent full-race BK2/BK3 audits and mandatory deterministic replay must accept the canonical chain')
+assert.deepEqual(runBK6CanonicalContactRaceForAcceptance(sequentialRaceEvidence,sequentialGroups,'sequential'),sequentialRace,
+ 'controlled chained full-runner receipt must replay exactly from the same validated opening topology')
+const omittedCanonicalChain=structuredClone(sequentialRace) as any;omittedCanonicalChain.race.ticks[0].contacts.splice(1,1);rehashControlledEnvelope(omittedCanonicalChain)
+assert.throws(()=>auditBK6CanonicalContactRaceForAcceptance(sequentialRaceEvidence,sequentialGroups,omittedCanonicalChain),/contact|topology|chronology|replay|opening group/i,
+ 'independent full-race audit must reject a rehashed omitted chained contact')
+const reorderedCanonicalChain=structuredClone(sequentialRace) as any;reorderedCanonicalChain.race.ticks[0].contacts.reverse();rehashControlledEnvelope(reorderedCanonicalChain)
+assert.throws(()=>auditBK6CanonicalContactRaceForAcceptance(sequentialRaceEvidence,sequentialGroups,reorderedCanonicalChain),/contact|chronology|order|replay|opening group/i,
+ 'independent full-race audit must reject rehashed reordered chained contacts')
+console.log(`PASS BK6 canonical full-runner sequential chain: contacts=${sequentialRace.race.ticks[0].contacts.map((contact:any)=>`${contact.atSecond.toFixed(6)}s/${contact.atKm.toFixed(6)}km`).join(',')}; subsequentTicks=${sequentialRace.race.ticks.length-1}; finishers=${sequentialRace.race.classification.length}; crosswindSplits=${sequentialCrosswindSplits.length}; maxCooldownUntil=${Math.max(0,...sequentialCooldowns)}s; intermediate identity consumed; rehashed omissions/order rejected`)
 const topologyStart=performance.now(),topologyReceipt=runCombinedFullScalePhysicalStage(topologyEvidence),topologyElapsed=performance.now()-topologyStart
 assert.equal(auditCombinedFullScaleReceipt(topologyEvidence,topologyReceipt),true)
 const rehashTopology=(r:any)=>{
@@ -466,65 +543,6 @@ if(topologyContactTick){
   console.log(`INFO BK6 contact-tick group: id=${group.groupId} members=[${topologyLabels(group.riderIds)}] interval=${group.fromSecond}-${group.toSecond}s km=${group.fromKm}-${group.toKm} atContactKm=${atPosition} speedAtContactKmh=${topologySpeedAt(group,event.atSecond)} avgEnergyOpening=${(group.riders.reduce((sum:number,work:any)=>sum+work.openingEnergy,0)/group.riders.length).toFixed(6)} avgEnergyEnd=${(energy.reduce((sum:number,value:number)=>sum+value,0)/energy.length).toFixed(6)} pursuitTarget=${group.pursuitTargetGroupId??'none'} pursuitEligibility=${JSON.stringify(group.pursuitEligibility??null)} targetGapKm=${targetPosition===null?null:targetPosition-atPosition} endGapKm=${endGap}`)
  }
 }
-const runTargetedTopologyVariant=(label:string,variant:CombinedFullScaleEvidence)=>{
- try{
-  assert.equal(variant.stage.distanceKm,6,`${label} must preserve the approved 6 km topology fixture`)
-  assert.equal(variant.stage.riders.length,24,`${label} must preserve all 24 riders`)
-  assert.ok(variant.stage.riders.every(r=>Object.values(r.attributes).every(v=>Number.isFinite(v)&&v>=0&&v<=100)),`${label} rider attributes must be valid`)
-  const surfaces=variant.materialSegments.slice().sort((a,b)=>a.fromKm-b.fromKm)
-  assert.equal(surfaces[0]?.fromKm,0,`${label} surface coverage must start at zero`)
-  assert.equal(surfaces.at(-1)?.toKm,variant.stage.distanceKm,`${label} surface coverage must reach the finish`)
-  for(let i=1;i<surfaces.length;i++)assert.equal(surfaces[i-1].toKm,surfaces[i].fromKm,`${label} surfaces must be contiguous`)
-  const weather=variant.weatherIntervals.slice().sort((a,b)=>a.fromSecond-b.fromSecond)
-  assert.equal(weather[0]?.fromSecond,0,`${label} weather coverage must start at race time zero`)
-  assert.ok(weather.every(w=>Number.isFinite(w.windSpeedKmh)&&w.windSpeedKmh>=0&&Number.isFinite(w.windFromDegrees)),`${label} weather values must be valid`)
-  const started=performance.now(),result=runCombinedFullScalePhysicalStage(variant),generatedMs=performance.now()-started
-  const auditStarted=performance.now();auditCombinedFullScaleReceipt(variant,result);const auditedMs=performance.now()-auditStarted,
-   splits=result.ticks.flatMap((tick:any)=>tick.separations),contacts=result.ticks.flatMap((tick:any)=>tick.contacts),multi=result.ticks.filter((tick:any)=>tick.contacts.length>1)
-  console.log(`INFO BK6 targeted variant ${label}: distance=${variant.stage.distanceKm}km riders=${variant.stage.riders.length} splits=${splits.length} contacts=${contacts.length} multiContactTicks=${multi.length} generation=${generatedMs.toFixed(2)}ms independentAuditAndReplay=${auditedMs.toFixed(2)}ms`)
-  for(const tick of result.ticks.filter((candidate:any)=>candidate.contacts.length))for(const event of tick.contacts){
-   console.log(`INFO BK6 targeted variant ${label} contact: tick=${tick.raceSecond}-${tick.raceSecond+tick.elapsedSeconds}s event=${event.atSecond}s/${event.atKm}km ${event.followerGroupId}->${event.targetGroupId}`)
-   for(const group of tick.groups){const at=Math.max(group.fromSecond,Math.min(event.atSecond,group.toSecond)),position=topologyPositionAt(group,at),target=tick.groups.find((candidate:any)=>candidate.groupId===group.pursuitTargetGroupId),
-     targetPosition=target?topologyPositionAt(target,at):null,speed=topologySpeedAt(group,at),meanEnergy=group.riders.reduce((sum:number,work:any)=>sum+work.openingEnergy,0)/group.riders.length
-    console.log(`INFO BK6 targeted variant ${label} group: id=${group.groupId} members=[${topologyLabels(group.riderIds)}] at=${at}s km=${position} speed=${speed}kmh meanOpeningEnergy=${meanEnergy.toFixed(6)} target=${group.pursuitTargetGroupId??'none'} gapKm=${targetPosition===null?null:targetPosition-position}`)
-   }
-  }
-  return {result,chain:multi.some((tick:any)=>tick.contacts.some((event:any)=>event.followerGroupId.startsWith('merge:')||event.targetGroupId.startsWith('merge:')))}
- }catch(error){
-  const message=(error as Error).message
-  if(message.includes('overlapping connected contacts require sequential independent audit support')){
-   console.log(`CANDIDATE BK6 targeted variant ${label}: production runner found a chained physical contact and refused it at the intentional fail-closed gate`)
-   return {result:null,chain:true}
-  }
-  console.log(`INFO BK6 targeted variant ${label} rejected by validation or execution: ${message}`)
-  return {result:null,chain:false}
- }
-}
-const targetedRiders=topologyRiders.map((r,index)=>index<4?{...r,attributes:{...r.attributes,flat:60,sprint:60,climbing:95,stamina:25,
- resistance:25,recovery:80,timeTrial:95,raceIq:25}}:r)
-const targetedVariants:[string,CombinedFullScaleEvidence][]=[
- ['cobble-onset-1.50km',{...topologyEvidence,materialSegments:[{fromKm:0,toKm:1.5,surface:'asphalt'},
-  {fromKm:1.5,toKm:5.8,surface:'severe_cobble'},{fromKm:5.8,toKm:6,surface:'asphalt'}]}],
- ['cobble-onset-1.75km',{...topologyEvidence,materialSegments:[{fromKm:0,toKm:1.75,surface:'asphalt'},
-  {fromKm:1.75,toKm:5.8,surface:'severe_cobble'},{fromKm:5.8,toKm:6,surface:'asphalt'}]}],
- ['cobble-onset-2.00km',{...topologyEvidence,materialSegments:[{fromKm:0,toKm:2,surface:'asphalt'},
-  {fromKm:2,toKm:5.8,surface:'severe_cobble'},{fromKm:5.8,toKm:6,surface:'asphalt'}]}],
- ['weak-cobble-fast-climb-cohort',{...topologyEvidence,stage:{...topologyStage,riders:targetedRiders,
-  profilePoints:[{kilometre:0,elevationMetres:900},{kilometre:1,elevationMetres:900},{kilometre:1.6,elevationMetres:1010},
-   {kilometre:1.89,elevationMetres:1060},{kilometre:3,elevationMetres:1320},{kilometre:6,elevationMetres:1320}]} }],
- ['lower-opening-energy-of-front',{...topologyEvidence,stage:{...topologyStage,riders:topologyRiders.map((r,index)=>index<4?r:
-  {...r,condition:{...r.condition,startingEnergy:18}})}}],
- ['weaken-wind-before-target-tick',{...topologyEvidence,weatherIntervals:[topologyEvidence.weatherIntervals[0],
-  {...topologyEvidence.weatherIntervals[1],fromSecond:180},
-  {id:'late-calm',fromSecond:270,condition:'clear',windSpeedKmh:0,windFromDegrees:0,averageTemperatureC:16,precipitationMm:0}]}],
-]
-let sequentialRaceCandidate:any=null
-for(const [label,variant] of targetedVariants){
- const outcome=runTargetedTopologyVariant(label,variant)
- if(outcome.chain){sequentialRaceCandidate={label,evidence:variant,receipt:outcome.result};break}
-}
-if(sequentialRaceCandidate)console.log(`FOUND BK6 full-race chain candidate: ${sequentialRaceCandidate.label}`)
-else console.log(`BLOCKED BK6 targeted contact fixture: ${targetedVariants.length} valid, bounded variants produced no merge-participating contact`)
 assert.ok(topologySplitEvents.length>0,'BK6 admission must preserve natural physical group formation')
 assert.ok(topologyContacts.length>0,'BK6 physical groups must pursue and contact through the accepted movement solver')
 assert.ok(topologyReceipt.ticks.some((t:any)=>t.groups.length>=3),'the full-scale topology must retain multiple active physical groups')
