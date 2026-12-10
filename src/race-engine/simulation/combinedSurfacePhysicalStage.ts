@@ -752,9 +752,10 @@ function detectDisjointContactCandidates(paths:readonly BK2ContactPath[],tickSec
   // from natural splits. Let the strict solver determine whether the follower
   // drops behind and later recatches. Preserve the legacy guard in other modes.
   // Equal openings are admitted only when they are actually equal or the
-  // pursuit group is behind. Even a sub-tolerance positive inversion is not
-  // a valid opening state from which a later catch may be inferred.
-  if(allowEqualOpening?fOpening>tOpening:fOpening>=tOpening-1e-9)continue
+  // pursuit group is behind. A positive inversion is an unsupported topology;
+  // fail closed instead of silently omitting its contact candidate.
+  if(allowEqualOpening)bk2Fail(fOpening<=tOpening,'BK6 contact detector found an unsupported opening position inversion')
+  else if(fOpening>=tOpening-1e-9)continue
   // Keep the accepted opening-path arithmetic byte-for-byte when a path is
   // already positioned at the common interval start. Only crop trajectories
   // that are being resumed after an earlier same-tick contact.

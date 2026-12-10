@@ -1782,3 +1782,39 @@ node .bk6-test-build\legacy-final.mjs
 git diff --check
 git show --check --oneline HEAD
 ```
+
+## BK6-B natural sequential-contact bounded completion attempt (2026-12-10)
+
+At task start `dcb650bbed489b8418738a8b503c7ac3be5317e9`, changed the BK6 `allowEqualOpening` detector from silently skipping an inverted target pair to failing closed with `BK6 contact detector found an unsupported opening position inversion`. This guard is only used for BK6/BK3 (no BK4 extension); the legacy branch and public `allowSequential:false` setting are unchanged. The natural mass-start regression runs the ordinary generator for the preserved contact fixtures and checks each generated overlapping target opening is not inverted and no contact is stamped at a tick opening. Rehashed inverted-opening receipts remain rejected by the independent audit.
+
+The saved equal-start/no-rejoin fixture remained a normal 24-rider mass start: second split at 60 s / 0.462444 km; B and C both opened at 0.462444 km, while A was 87.288 m ahead. At 90 s the canonical paths had A-B = 45.243 m and B-C = 2.122 m. Over the next 30 s B-C widened to 4.790 m. Closing the 90-second B-C gap in 30 s requires C to average at least 0.2546 km/h faster than B. Catching A from its 90-second gap in a full 30 s would require merged BC to average at least 5.4291 km/h faster than A; a later first catch leaves less time and raises that requirement.
+
+Three fixed, analytically selected course transitions were run; no randomized search or additional candidate was used. All preserved the natural 30 s and 60 s splits, formed three groups before the first contact, classified all 24 riders and passed ordinary `auditCombinedFullScaleReceipt` independent verification and mandatory deterministic replay:
+
+- Delayed/extended wet descent: C caught B at **86.111334 s / 0.625349 km** in the 60–90 s tick. The merged BC group was **38.518 m** behind A at contact with **3.889 s** left; it closed at a mean **1.785 km/h**, leaving **36.590 m** at tick end. The merged group later caught A at **163.787277 s / 0.920656 km**, in a separate tick.
+- Later long descent: C caught B at **90.509545 s / 0.658418 km** in the 90–120 s tick. The merged group was **57.418 m** behind A with **29.490 s** left; mean suffix closure was **1.780 km/h**, leaving **42.839 m** at tick end. No later contact was recorded.
+- Longer, steeper descent: C caught B at **81.363866 s / 0.596735 km** in the 60–90 s tick. The merged group was **40.207 m** behind A with **8.636 s** left; mean suffix closure was **1.780 km/h**, leaving **35.938 m** at tick end. It later caught A at **162.694833 s / 0.907054 km**, in a separate tick.
+
+No variant produced a second physical contact in the first-contact tick, so no naturally occurring sequential-contact receipt was available for a chain-specific audit. The public gate remains fail-closed; no private runner bypass or opening-group injection was used. This bounded attempt does not complete natural sequential-contact acceptance. Natural same-tick disjoint contacts also remain an independent open item: controlled disjoint runner tests pass, but these mass-start fixtures did not produce two independent contacts in one tick. Existing focused BK6 adversarial controls reject rehashed omitted/reordered contacts, stale identities, forged positions, duplicate workload and incorrect terminal energy.
+
+Final focused verification: natural candidate review PASS (preserved rejoin, no-rejoin control and all three variants); BK6 full-scale acceptance controls PASS; BK2 4/4; BK3 4/4; BK4 4/4; historical hashes PASS 3/3 exact (BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`). No full-distance benchmark or Grand Tour was run. Owner acceptance remains 330/330 and formal checklist remains 49/60.
+
+**Windows CMD reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6NaturalSequentialCandidateReview.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-natural-sequential-completion.mjs
+node .bk6-test-build\bk6-natural-sequential-completion.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-contact-final.mjs
+node .bk6-test-build\bk6-contact-final.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedGroupPursuitAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk2-contact-final.mjs
+node .bk6-test-build\bk2-contact-final.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-contact-final.mjs
+node .bk6-test-build\bk3-contact-final.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-contact-final.mjs
+node .bk6-test-build\bk4-contact-final.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-contact-final.mjs
+node .bk6-test-build\legacy-contact-final.mjs
+git diff --check
+git show --check --oneline HEAD
+```

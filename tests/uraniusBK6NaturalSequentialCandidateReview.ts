@@ -149,6 +149,21 @@ const physicalPositionAt=(group:any,second:number)=>{
  }
  return group.toKm
 }
+const assertGeneratedTargetOrder=(value:any,label:string)=>{
+ for(const tick of value.ticks){
+  for(const event of tick.contacts)assert.ok(event.atSecond>tick.raceSecond+1e-8,
+   `${label} generator emitted an unsupported immediate contact at the tick opening`)
+  for(const follower of tick.groups){
+   const target=tick.groups.find((row:any)=>row.groupId===follower.pursuitTargetGroupId)
+   if(!target)continue
+   const overlapStart=Math.max(follower.fromSecond,target.fromSecond),overlapEnd=Math.min(follower.toSecond,target.toSecond)
+   if(overlapEnd<=overlapStart)continue
+   assert.ok(physicalPositionAt(follower,overlapStart)<=physicalPositionAt(target,overlapStart),
+    `${label} generator emitted a receipt with an unsupported follower-ahead opening inversion at ${overlapStart}s`)
+  }
+ }
+}
+assertGeneratedTargetOrder(candidateReceipt,'natural rejoin candidate')
 const separatedAtSecond=31,separationMetres=(physicalPositionAt(openingTarget,separatedAtSecond)-physicalPositionAt(openingFollower,separatedAtSecond))*1000
 assert.ok(separationMetres>0,'the paths must first form a positive physical gap after their equal-position start')
 assert.ok(physicalPositionAt(openingFollower,reconnectEvent.atSecond)>=physicalPositionAt(openingTarget,reconnectEvent.atSecond)-1e-9,
@@ -198,7 +213,91 @@ catch(error){candidate2AuditError=error instanceof Error?error.message:String(er
 assert.equal(transitionContacts.length,0,'candidate 2 produced no physical contacts')
 assert.equal(transitionChain,undefined,'candidate 2 produced no same-tick chain')
 assert.equal(candidate2AuditError,'','candidate 2 must pass ordinary independent audit and mandatory replay')
+assertGeneratedTargetOrder(transitionReceipt,'equal-opening no-rejoin candidate')
 console.log(`DERIVED CANDIDATE 2/3: ${transitionChain?'same-tick chain observed':''}${candidate2AuditError?` audit/replay rejected: ${candidate2AuditError}`:transitionChain?' full independent audit/replay passed':' no same-tick chain; standard audit/replay passed'}`)
+
+const transitionTick90=transitionReceipt.ticks.find((tick:any)=>tick.raceSecond===90)!,
+ transitionA=transitionTick90.groups.find((row:any)=>row.groupId==='g0')!,
+ transitionB=transitionTick90.groups.find((row:any)=>row.groupId==='g0:cobble:30')!,
+ transitionC=transitionTick90.groups.find((row:any)=>row.groupId==='g0:cobble:30:cobble:60')!
+const gapABAt90=(physicalPositionAt(transitionA,90)-physicalPositionAt(transitionB,90))*1000,
+ gapBCAt90=(physicalPositionAt(transitionB,90)-physicalPositionAt(transitionC,90))*1000,
+ bFrom90=physicalPositionAt(transitionB,120),cFrom90=physicalPositionAt(transitionC,120),
+ gapBCAt120=(bFrom90-cFrom90)*1000
+assert.ok(gapABAt90>0&&gapBCAt90>0&&gapBCAt120>gapBCAt90,
+ 'the preserved three-group reference must have ordered, non-contact paths before transition analysis')
+console.log(`CANONICAL PRE-VARIANT TRAJECTORY: at 90s A-B=${gapABAt90.toFixed(3)}m; B-C=${gapBCAt90.toFixed(3)}m;`+
+ ` over next 30s B-C becomes ${gapBCAt120.toFixed(3)}m. Required C-over-B average speed advantage to close opening gap in 30s=`+
+ `${(gapBCAt90*3.6/30).toFixed(4)}km/h; required merged-BC-over-A advantage to close A-B gap in 30s=`+
+ `${(gapABAt90*3.6/30).toFixed(4)}km/h before accounting for later first contact.`)
+for(const row of [transitionA,transitionB,transitionC])console.log(`CANONICAL SECTOR PATH ${row.groupId}: `+
+ row.slices.map((slice:any)=>`${slice.fromKm.toFixed(6)}-${slice.toKm.toFixed(6)}km@${slice.speedKmh.toFixed(4)}km/h`).join(' | '))
+
+// Three fixed transition designs are derived from those measured gaps: keep
+// both 30/60-second splits, then extend or delay the wet descent so the
+// low-descending-capability lead cohort is constrained after three groups
+// exist. No randomization, changed tick length or coefficient change is used.
+const transitionVariants=[
+ {name:'delayed wet descent after second split',points:[{kilometre:0,elevationMetres:1000},{kilometre:.55,elevationMetres:1000},
+   {kilometre:.60,elevationMetres:995},{kilometre:.95,elevationMetres:960},{kilometre:distanceKm,elevationMetres:960}],
+  roads:[{fromKm:0,toKm:.55,cornerRadiusMeters:null},{fromKm:.55,toKm:.60,cornerRadiusMeters:25},
+   {fromKm:.60,toKm:.95,cornerRadiusMeters:5},{fromKm:.95,toKm:distanceKm,cornerRadiusMeters:null}]},
+ {name:'later long descent after third-group opening',points:[{kilometre:0,elevationMetres:1000},{kilometre:.65,elevationMetres:1000},
+   {kilometre:.95,elevationMetres:955},{kilometre:distanceKm,elevationMetres:955}],
+  roads:[{fromKm:0,toKm:.65,cornerRadiusMeters:null},{fromKm:.65,toKm:.95,cornerRadiusMeters:5},
+   {fromKm:.95,toKm:distanceKm,cornerRadiusMeters:null}]},
+ {name:'longer steeper descent after natural splits',points:[{kilometre:0,elevationMetres:1000},{kilometre:.55,elevationMetres:1000},
+   {kilometre:.58,elevationMetres:997},{kilometre:.95,elevationMetres:941.5},{kilometre:1.05,elevationMetres:961.5},
+   {kilometre:distanceKm,elevationMetres:961.5}],
+  roads:[{fromKm:0,toKm:.55,cornerRadiusMeters:null},{fromKm:.55,toKm:.58,cornerRadiusMeters:25},
+   {fromKm:.58,toKm:.90,cornerRadiusMeters:5},{fromKm:.90,toKm:.95,cornerRadiusMeters:10},
+   {fromKm:.95,toKm:distanceKm,cornerRadiusMeters:null}]}
+] as const
+assert.equal(transitionVariants.length,3,'the bounded route exploration may execute at most three fixed variants')
+for(const variant of transitionVariants){
+ for(let i=1;i<variant.points.length;i++)assert.ok(variant.points[i].kilometre>variant.points[i-1].kilometre,
+  `${variant.name} course stations must be strictly ordered before simulation`)
+ const variantEvidence:CombinedFullScaleEvidence={...transitionEvidence,
+  stage:{...stage,stageName:`BK6 derived ${variant.name}`,profilePoints:[...variant.points]},
+  roadGeometry:[...variant.roads]}
+ const began=performance.now();let variantReceipt:any=null,variantFailure=''
+ try{variantReceipt=runCombinedFullScalePhysicalStage(variantEvidence)}
+ catch(error){variantFailure=error instanceof Error?error.message:String(error)}
+ const elapsed=performance.now()-began
+ if(variantFailure){
+  console.log(`BOUNDED VARIANT ${variant.name}: generator stopped after ${elapsed.toFixed(1)}ms: ${variantFailure}`)
+  continue
+ }
+ const splits=variantReceipt.ticks.flatMap((tick:any)=>tick.separations),contacts=variantReceipt.ticks.flatMap((tick:any)=>
+  tick.contacts.map((contact:any)=>({tickSecond:tick.raceSecond,contact})))
+ const chained=variantReceipt.ticks.find((tick:any)=>tick.contacts.length>=2&&tick.contacts.some((contact:any)=>
+  tick.contacts.some((later:any)=>later!==contact&&(later.followerGroupId===contact.mergedGroupId||later.targetGroupId===contact.mergedGroupId))))
+ assert.equal(variantReceipt.classification.length,24,`${variant.name} must classify the entire mass-start roster`)
+ assert.equal(auditCombinedFullScaleReceipt(variantEvidence,variantReceipt),true,`${variant.name} must pass ordinary independent audit and replay`)
+ assertGeneratedTargetOrder(variantReceipt,variant.name)
+ const afterSecondSplit=contacts.filter(({contact}:any)=>contact.atSecond>60+1e-8),
+  groupsBeforeContact=afterSecondSplit.length?variantReceipt.ticks.filter((tick:any)=>tick.raceSecond<afterSecondSplit[0].contact.atSecond)
+   .flatMap((tick:any)=>tick.groups).some((row:any)=>row.groupId.includes(':cobble:60')):false
+ const firstContactTick=contacts.length?variantReceipt.ticks.find((tick:any)=>tick.raceSecond===contacts[0].tickSecond):null,
+  openingGroupCount=firstContactTick?.groups.filter((row:any)=>Math.abs(row.fromSecond-firstContactTick.raceSecond)<=1e-8).length??0
+ let firstSuffixEvidence=''
+ if(firstContactTick&&contacts.length){
+  const first=contacts[0].contact,mergedRow=firstContactTick.groups.find((row:any)=>row.groupId===first.mergedGroupId),
+   targetId=mergedRow?.pursuitTargetGroupId,targetRow=firstContactTick.groups.find((row:any)=>row.groupId===targetId),
+   tickEnd=firstContactTick.raceSecond+firstContactTick.elapsedSeconds
+  if(mergedRow&&targetRow&&first.atSecond<tickEnd){
+   const gapAtContact=(physicalPositionAt(targetRow,first.atSecond)-first.atKm)*1000,
+    gapAtEnd=(physicalPositionAt(targetRow,tickEnd)-physicalPositionAt(mergedRow,tickEnd))*1000,
+    remaining=tickEnd-first.atSecond,meanClosureKmh=(gapAtContact-gapAtEnd)*3.6/remaining
+   firstSuffixEvidence=`; first-merge-to-target=${targetId} gap=${gapAtContact.toFixed(3)}m at contact, `+
+    `${gapAtEnd.toFixed(3)}m at tick end; remaining=${remaining.toFixed(3)}s; suffix mean closing=${meanClosureKmh.toFixed(3)}km/h`
+  }
+ }
+ console.log(`BOUNDED VARIANT ${variant.name}: ${elapsed.toFixed(1)}ms; splits=${splits.map((x:any)=>`${x.raceSecond}s/${x.kilometre.toFixed(6)}km`).join(',')};`+
+  ` contacts=${contacts.map(({tickSecond,contact}:any)=>`${tickSecond}s ${contact.followerGroupId}->${contact.targetGroupId} at ${contact.atSecond.toFixed(6)}s/${contact.atKm.toFixed(6)}km`).join(' | ')||'none'};`+
+  ` post-second-split-contact=${afterSecondSplit.length>0}; groups-at-first-contact-tick-opening=${openingGroupCount}; chained=${!!chained}; split-group-evidence=${groupsBeforeContact};`+
+  ` classification=24; independent-audit/replay=PASS${firstSuffixEvidence}`)
+}
 
 // Equal-position opening is valid only as an opening condition. The observed
 // paths must first establish a real positive gap, and an event injected at
