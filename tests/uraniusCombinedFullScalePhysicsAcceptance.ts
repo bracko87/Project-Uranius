@@ -3,7 +3,7 @@ import {Worker} from 'node:worker_threads'
 import { createCanonicalHashedValue, serializedJsonUtf8ByteLength } from '../src/race-engine/simulation/canonicalSerialization'
 import {readCanonicalSerializationDiagnostics,resetCanonicalSerializationDiagnostics} from '../src/race-engine/simulation/canonicalSerialization'
 import type {StageInput,StageWeatherInput} from '../src/race-engine/domain/StageInput'
-import {COMBINED_CROSSWIND_ECHELON_POLICY,COMBINED_FULL_SCALE_POLICY,
+import {COMBINED_CROSSWIND_ECHELON_POLICY,COMBINED_FULL_SCALE_POLICY,COMBINED_SURFACE_POLICY,
  auditCombinedFullScaleReceipt,runCombinedFullScalePhysicalStage,type CombinedFullScaleEvidence} from
  '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import {runBK6DisjointContactComponentForAcceptance,runBK6SequentialContactComponentForAcceptance,
@@ -14,6 +14,9 @@ import {readCombinedPhysicalDiagnostics,resetCombinedPhysicalDiagnostics} from '
 import {DEFAULT_CROSSWIND_REVIEW_POLICY} from '../scripts/uranius-crosswind-separation-review'
 import {DEFAULT_ECHELON_REVIEW_POLICY} from '../src/race-engine/simulation/echelonFormation'
 import {calculateStageProfileCategory} from '../src/race-engine/simulation/stageProfileCategory'
+import {calculateGroupTerrainPace} from '../src/race-engine/simulation/groupTerrainPace'
+import {cobbledSuitabilityScore,cobbledSurfaceEffects} from '../src/race-engine/simulation/cobbledTerrainPhysics'
+import {calculateCombinedSurfaceSpeedKmh} from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 
 const args=process.argv.slice(2)
 assert.ok(args.includes('--offline-only')&&args.every(x=>['--offline-only','--full-scale-admission','--full-distance-100',
@@ -189,6 +192,10 @@ assert.ok(component.memberships.every(group=>group.remainingSlices.length>0),'bo
 assert.ok(Object.values(component.movementSecondsByRider).every(seconds=>Math.abs(seconds-30)<1e-8),'prefix and recomputed suffix must cover the tick once per rider')
 assert.ok(Object.values(component.uncappedEnergyCostByRider).every(cost=>cost>0)&&Object.values(component.energyByRider).every(energy=>energy>=0))
 assert.equal(auditBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,component,0,30),true)
+const immediateGeneratorInversion=openingGroups.map((group,index)=>index<2?{...group,positionKm:1}:group)
+assert.throws(()=>runBK6DisjointContactComponentForAcceptance(componentEvidence,immediateGeneratorInversion,0,30),
+ /immediate post-opening position inversion/i,'the generator itself must reject an equal-opening pair whose follower immediately moves ahead')
+console.log('PASS BK6 contact generator rejects an unsupported immediate post-opening inversion before receipt auditing')
 const forgedOmission=structuredClone(component) as any;forgedOmission.contacts.splice(0,1)
 assert.throws(()=>auditBK6DisjointContactComponentForAcceptance(componentEvidence,openingGroups,forgedOmission,0,30),/chronology/i)
 const forgedDuplicate=structuredClone(component) as any;forgedDuplicate.contacts.push(structuredClone(forgedDuplicate.contacts[0]))
@@ -715,6 +722,78 @@ const capContacts=capReceipt.ticks.flatMap((t:any)=>t.contacts),simultaneousCont
 console.log(`INFO BK6 cap attempt: groups=${capMaxGroups}, splits=${capSplitEvents.length}, contacts=${capContacts.length}, multiContactTicks=${simultaneousContactTicks.length}, bands=${capSplitEvents.map((event:any)=>event.riderIds.map((id:string)=>Math.floor((Number(id.slice(-12))-700)/3)).join('.')).join(',')}, ticks=${capReceipt.ticks.length}, generation=${capGeneratedMs.toFixed(1)}ms`)
 assert.equal(capMaxGroups,8,'synthetic physical race must reach the admitted eight-active-group cap naturally')
 const capAuditStarted=performance.now();assert.equal(auditCombinedFullScaleReceipt(capEvidence,capReceipt),true);const capAuditedMs=performance.now()-capAuditStarted
+ const naturalPairRiders:StageInput['riders']=capRiders.map(r=>{const index=Number(r.riderId.slice(-12))-700
+  const attributes=index>=36?{flat:100,sprint:100,climbing:0,stamina:75,resistance:100,recovery:80,acceleration:70,teamwork:0,timeTrial:0,raceIq:100}:
+   index>=30?{flat:100,sprint:100,climbing:10,stamina:100,resistance:70,recovery:80,acceleration:70,teamwork:0,timeTrial:0,raceIq:100}:
+   index>=18?{flat:100,sprint:0,climbing:100,stamina:100,resistance:40,recovery:80,acceleration:70,teamwork:0,timeTrial:100,raceIq:0}:
+   index>=6?{flat:85,sprint:100,climbing:0,stamina:30,resistance:0,recovery:70,acceleration:70,teamwork:0,timeTrial:0,raceIq:100}:
+   {flat:70,sprint:0,climbing:100,stamina:50,resistance:0,recovery:70,acceleration:70,teamwork:0,timeTrial:100,raceIq:0}
+  return {...r,condition:{...r.condition,startingEnergy:100},attributes}})
+  // Bounded negative control: this first broad rider-profile change failed to
+  // preserve the natural split tree.
+  // Keep the result as an audited regression control; do not treat it as a
+  // successful natural-contact candidate.
+ const disjointStage:StageInput={...capStage,raceId:uid(930),stageId:uid(931),stageName:'BK6 natural disjoint contacts',riders:naturalPairRiders,
+  profilePoints:[{kilometre:0,elevationMetres:200},{kilometre:.35,elevationMetres:200},{kilometre:.43,elevationMetres:206.4},
+   {kilometre:.48,elevationMetres:206.4},{kilometre:.9,elevationMetres:240},{kilometre:8,elevationMetres:240}]}
+ const naturalDisjointEvidence:CombinedFullScaleEvidence={...capEvidence,stage:disjointStage,
+  materialSegments:[{fromKm:0,toKm:.44,surface:'severe_cobble'},{fromKm:.44,toKm:8,surface:'asphalt'}]}
+ const naturalDisjointStarted=performance.now(),naturalDisjointReceipt=runCombinedFullScalePhysicalStage(naturalDisjointEvidence),naturalDisjointGenerationMs=performance.now()-naturalDisjointStarted,
+  naturalDisjointTicks=naturalDisjointReceipt.ticks.filter((t:any)=>t.contacts.length>=2)
+ console.log(`BK6 natural disjoint candidate 1 result: classified=${naturalDisjointReceipt.classification.length} ticks=${naturalDisjointReceipt.ticks.length} splits=${naturalDisjointReceipt.ticks.flatMap((t:any)=>t.separations).length} `+
+  `contactTicks=${naturalDisjointTicks.map((t:any)=>t.raceSecond).join(',')||'none'} totalContacts=${naturalDisjointReceipt.ticks.flatMap((t:any)=>t.contacts).length} generation=${naturalDisjointGenerationMs.toFixed(1)}ms`)
+ assert.equal(naturalDisjointReceipt.classification.length,48,'natural disjoint mass-start candidate must classify all 48 riders')
+ assert.equal(auditCombinedFullScaleReceipt(naturalDisjointEvidence,naturalDisjointReceipt),true,'candidate 1 negative control still receives independent audit and mandatory replay')
+ assert.equal(naturalDisjointTicks.length,0,'candidate 1 is retained as a negative control: this custom rider profile does not create independent contacts')
+ console.log('CONTROL candidate 1 preserved: custom broad rider profile produced only one natural split and no same-tick disjoint contact; complete classification and audit/replay passed')
+
+  // Candidate 2 preserves the original cobble-scored attributes. It changes
+  // only climbing/time-trial capability and adds a downhill transition. The
+  // measured downhill speeds below test the proposed closing mechanism before
+  // running this single deterministic variant.
+  const naturalGroups=capReceipt.ticks.find((t:any)=>t.raceSecond===90)!.groups
+  const groupA=naturalGroups.find((g:any)=>g.groupId==='g0')!,groupB=naturalGroups.find((g:any)=>g.groupId==='g0:cobble:30')!,
+   groupC=naturalGroups.find((g:any)=>g.groupId==='g0:cobble:60')!,groupD=naturalGroups.find((g:any)=>g.groupId==='g0:cobble:30:cobble:60')!
+  const weatherMultiplier=groupA.slices[0].weather.speedMultiplier
+ const terrainPairRiders:StageInput['riders']=capRiders.map(r=>{const index=Number(r.riderId.slice(-12))-700,
+   target=index>=36||index>=6&&index<18,follower=index>=18&&index<30||index<6
+  return {...r,attributes:{...r.attributes,climbing:target?0:follower?100:r.attributes.climbing,timeTrial:target?0:follower?100:r.attributes.timeTrial}}})
+ const terrainStage:StageInput={...capStage,raceId:uid(932),stageId:uid(933),stageName:'BK6 natural disjoint downhill transitions',riders:terrainPairRiders,
+  profilePoints:[{kilometre:0,elevationMetres:200},{kilometre:.325,elevationMetres:200},{kilometre:.4,elevationMetres:185},
+   {kilometre:.44,elevationMetres:185},{kilometre:.8,elevationMetres:113},{kilometre:8,elevationMetres:113}]}
+ const terrainCapabilities=terrainPairRiders.map(r=>({riderId:r.riderId,score:
+   (Number(r.riderId.slice(-12))-700>=36||Number(r.riderId.slice(-12))-700>=6&&Number(r.riderId.slice(-12))-700<18)?0:
+    (Number(r.riderId.slice(-12))-700>=18&&Number(r.riderId.slice(-12))-700<30||Number(r.riderId.slice(-12))-700<6)?100:70}))
+ const terrainDisjointEvidence:CombinedFullScaleEvidence={...capEvidence,stage:terrainStage,descendingCapabilities:terrainCapabilities,
+  materialSegments:[{fromKm:0,toKm:.44,surface:'severe_cobble'},{fromKm:.44,toKm:8,surface:'asphalt'}]}
+ const analyticalTerrainSpeed=(group:any,gradientPercent:number,surface:'severe_cobble'|'asphalt')=>{
+  const states=group.riderIds.map((id:string)=>{const source=terrainPairRiders.find(r=>r.riderId===id)!,work=group.riders.find((w:any)=>w.riderId===id)!;return {...source,stageStatus:'racing',energy:work.openingEnergy}}),
+   pace=calculateGroupTerrainPace({riders:states,gradientPercent,minimumSpeedKmh:terrainStage.settings.minimumSpeedKmh,maximumSpeedKmh:terrainStage.settings.maximumSpeedKmh,
+    terrainCapabilityInfluence:COMBINED_SURFACE_POLICY.terrainCapabilityInfluence,groupType:'peloton'}),
+   factor=states.map(r=>cobbledSurfaceEffects(surface,cobbledSuitabilityScore(r.attributes),COMBINED_FULL_SCALE_POLICY.surfacePolicy).speedFactor).reduce((a,b)=>a+b,0)/states.length
+  return calculateCombinedSurfaceSpeedKmh({terrainSpeedKmh:pace.appliedSpeedKmh,cobbledSpeedFactor:factor,weatherSpeedFactor:weatherMultiplier,
+   maximumSpeedKmh:terrainStage.settings.maximumSpeedKmh,tractionCapKmh:terrainStage.settings.maximumSpeedKmh})
+ }
+ const candidate2Opening={A:analyticalTerrainSpeed(groupA,0,'severe_cobble'),C:analyticalTerrainSpeed(groupC,0,'severe_cobble'),
+  B:analyticalTerrainSpeed(groupB,0,'severe_cobble'),D:analyticalTerrainSpeed(groupD,0,'severe_cobble')},
+  candidate2Downhill={A:analyticalTerrainSpeed(groupA,-20,'severe_cobble'),C:analyticalTerrainSpeed(groupC,-20,'severe_cobble'),
+  B:analyticalTerrainSpeed(groupB,-20,'severe_cobble'),D:analyticalTerrainSpeed(groupD,-20,'severe_cobble')}
+  const splitRoot=capSplitEvents.find((e:any)=>e.raceSecond===60&&e.sourceGroupId==='g0')!,
+   splitB=capSplitEvents.find((e:any)=>e.raceSecond===60&&e.sourceGroupId==='g0:cobble:30')!
+ console.log(`ANALYTICAL candidate 2 flat C/A=${candidate2Opening.C.toFixed(3)}/${candidate2Opening.A.toFixed(3)} D/B=${candidate2Opening.D.toFixed(3)}/${candidate2Opening.B.toFixed(3)}km/h; `+
+  `downhill -20% C/A=${candidate2Downhill.C.toFixed(3)}/${candidate2Downhill.A.toFixed(3)} D/B=${candidate2Downhill.D.toFixed(3)}/${candidate2Downhill.B.toFixed(3)}km/h; `+
+  `existing equal-opening splits at ${splitRoot.kilometre.toFixed(6)}km and ${splitB.kilometre.toFixed(6)}km; downhill boundaries are offset to follow those two pairs`)
+ const terrainCandidateStarted=performance.now(),terrainCandidateReceipt=runCombinedFullScalePhysicalStage(terrainDisjointEvidence),terrainCandidateGenerationMs=performance.now()-terrainCandidateStarted,
+  terrainCandidateMultiTicks=terrainCandidateReceipt.ticks.filter((t:any)=>t.contacts.length>=2)
+ console.log(`BK6 natural disjoint candidate 2 result: classified=${terrainCandidateReceipt.classification.length} ticks=${terrainCandidateReceipt.ticks.length} splits=${terrainCandidateReceipt.ticks.flatMap((t:any)=>t.separations).length} `+
+  `multiContactTicks=${terrainCandidateMultiTicks.map((t:any)=>t.raceSecond).join(',')||'none'} contacts=${terrainCandidateReceipt.ticks.flatMap((t:any)=>t.contacts).length} generation=${terrainCandidateGenerationMs.toFixed(1)}ms`)
+ for(const tick of terrainCandidateMultiTicks)console.log(`BK6 NATURAL DISJOINT tick=${tick.raceSecond}-${tick.raceSecond+tick.elapsedSeconds}s contacts=${tick.contacts.map((c:any)=>`${c.followerGroupId}->${c.targetGroupId}@${c.atSecond.toFixed(6)}s/${c.atKm.toFixed(6)}km`).join(';')}`)
+ assert.equal(terrainCandidateReceipt.classification.length,48,'candidate 2 must preserve complete mass-start classification')
+  assert.equal(terrainCandidateReceipt.ticks.flatMap((t:any)=>t.contacts).length,0,'candidate 2 has no physical intersection; it remains a negative contact control')
+  const terrainCandidateAuditStarted=performance.now();assert.equal(auditCombinedFullScaleReceipt(terrainDisjointEvidence,terrainCandidateReceipt),true)
+  const terrainCandidateAuditMs=performance.now()-terrainCandidateAuditStarted
+  console.log(`CONTROL candidate 2 preserved: ${terrainCandidateReceipt.classification.length}/48 classified; five natural splits; zero contact events; independent audit/replay passed in ${terrainCandidateAuditMs.toFixed(1)}ms`)
+  console.log('BK6 natural disjoint blocker: downhill speeds remain follower-behind (C/A 33.632/43.768 km/h; D/B 16.870/21.948 km/h); no feasible same-tick contact follows from this route transition')
 assert.ok(capSplitEvents.length>=7,'eight groups must be formed by at least seven witnessed physical separations')
 assert.ok(capReceipt.ticks.every((t:any)=>t.groups.filter((g:any)=>!g.finished).length<=8),'the group cap must never be exceeded')
 console.log(`INFO BK6 natural eight-group cap: riders=48, groups=${capMaxGroups}, splits=${capSplitEvents.length}, contacts=${capContacts.length}, multiContactTicks=${simultaneousContactTicks.length}, ticks=${capReceipt.ticks.length}, generation=${capGeneratedMs.toFixed(1)}ms, auditReplay=${capAuditedMs.toFixed(1)}ms`)

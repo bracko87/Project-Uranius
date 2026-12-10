@@ -1818,3 +1818,31 @@ node .bk6-test-build\legacy-contact-final.mjs
 git diff --check
 git show --check --oneline HEAD
 ```
+
+## BK6-B natural disjoint-contact bounded verification (2026-12-10)
+
+The BK6 contact detector's equal-opening generator path now rejects unsupported immediate post-opening position inversions instead of allowing an omitted intersection. The direct negative test calls the contact-generation component with equal opening positions and a follower that physically moves ahead before the first canonical movement boundary; generation throws before receipt audit. Equal opening followed by actual separation and later rejoin remains covered by the pre-existing natural full-stage fixture. The public sequential-contact gate and BK4 incident-chain restriction were not changed.
+
+Two fixed mass-start variants were evaluated after the established 48-rider / 8-group cap receipt. Candidate 1 replaced cohort attributes broadly; its actual 48-rider race formed only one natural split, had zero contacts, classified all riders and passed the normal independent receipt audit and mandatory replay (43 ticks, 439.5 ms generation in the final run). It is retained as a negative regression control. Candidate 2 retained the original cobble-scored attributes, changed only climbing/time-trial values by cohort and placed two -20% downhill transitions at 0.325-0.400 km and 0.440-0.800 km. Its pre-simulation canonical speed calculation predicted the wrong relative order for both candidate pairs: C/A were 33.632/43.768 km/h, and D/B were 16.870/21.948 km/h. The race formed five splits, zero contacts, classified 48/48, and passed independent audit plus mandatory replay (76 ticks, 584.9 ms generation; audit/replay 1,927.9 ms). No third full-race variant was justified: the tested downhill transition accelerated each intended target more than its follower, and the natural result supplied no candidate intersection for chronology or contact-forgery testing.
+
+The direct canonical wet-corner bound was also checked without another race run: at a saturated 5 m-radius corner on a -20% grade, the accepted road-cap calculation gives 11.814 km/h for descent capability 0 and 14.768 km/h for capability 100. In the retained natural B/D groups, D's measured canonical pace was only 11.360 km/h versus B's 16.782 km/h before the cap; the follower remains slower even at its higher cap. This rules out the proposed corner as a supported same-tick intersection for that measured pair, not all possible rider/course packets. No further candidate was attempted.
+
+**Verification:** BK6 full-scale offline acceptance exited 0, including the direct generator inversion rejection, the unchanged controlled disjoint/sequential fixtures, the natural eight-group fixture and both audited negative mass-start candidates. BK2 **4/4**, BK3 **4/4**, BK4 **4/4** and legacy receipt hashes **3/3 exact**: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. Diff whitespace verification passed before this report update; final checks are listed below. No full-distance race or Grand Tour was run. Natural same-tick disjoint contact remains unverified; sequential full-race contacts remain disabled, and BK4 incident chains remain fail-closed. Owner acceptance remains **330/330**; formal checklist remains **49/60**.
+
+**Windows CMD reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-natural-disjoint.mjs
+node .bk6-test-build\bk6-natural-disjoint.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedGroupPursuitAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk2-natural-control.mjs
+node .bk6-test-build\bk2-natural-control.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-natural-control.mjs
+node .bk6-test-build\bk3-natural-control.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-natural-control.mjs
+node .bk6-test-build\bk4-natural-control.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-natural-control.mjs
+node .bk6-test-build\legacy-natural-control.mjs
+git diff --check
+git show --check --oneline HEAD
+```

@@ -756,6 +756,21 @@ function detectDisjointContactCandidates(paths:readonly BK2ContactPath[],tickSec
   // fail closed instead of silently omitting its contact candidate.
   if(allowEqualOpening)bk2Fail(fOpening<=tOpening,'BK6 contact detector found an unsupported opening position inversion')
   else if(fOpening>=tOpening-1e-9)continue
+  if(allowEqualOpening&&Math.abs(fOpening-tOpening)<=1e-12){
+   // A natural split can leave both groups at the same line at a tick opening,
+   // but the follower must first physically fall behind before a later catch
+   // can be valid. Inspect the first canonical movement boundary so an
+   // immediate post-opening position reversal cannot be silently omitted by
+   // the strict intersection solver.
+   const boundaries=[...new Set([...follower.movement.slices,...target.movement.slices]
+    .map(slice=>slice.weather!.toSecond-tickSecond).filter(value=>value>overlapStart+1e-12&&value<=overlapEnd+1e-12))].sort((a,b)=>a-b)
+   for(const boundary of boundaries){
+    const followerPosition=bk2PositionAt(follower.movement.slices,follower.group.position,boundary-fStart),
+     targetPosition=bk2PositionAt(target.movement.slices,target.group.position,boundary-tStart),difference=followerPosition-targetPosition
+    if(difference<-1e-12)break
+    if(difference>1e-12)bk2Fail(false,'BK6 contact detector found an immediate post-opening position inversion')
+   }
+  }
   // Keep the accepted opening-path arithmetic byte-for-byte when a path is
   // already positioned at the common interval start. Only crop trajectories
   // that are being resumed after an earlier same-tick contact.
@@ -1726,7 +1741,7 @@ export function runBK6DisjointContactComponentForAcceptance(e:CombinedFullScaleE
  const groups:BK2Group[]=openingGroups.map(g=>({groupId:g.groupId,riderIds:[...g.riderIds].sort(),position:g.positionKm,
   energy:Object.fromEntries(g.riderIds.map(id=>[id,initial.riders[id].energy])),exposure:Object.fromEntries(g.riderIds.map(id=>[id,0])),
   crosswindExposure:Object.fromEntries(g.riderIds.map(id=>[id,0])),targetGroupId:g.targetGroupId,finished:false}))
- bk2Fail(groups.every(g=>g.targetGroupId===null||groups.some(t=>t.groupId===g.targetGroupId&&t.groupId!==g.groupId&&t.position>g.position))&&
+  bk2Fail(groups.every(g=>g.targetGroupId===null||groups.some(t=>t.groupId===g.targetGroupId&&t.groupId!==g.groupId&&t.position>=g.position))&&
   groups.every(g=>g.targetGroupId===null||groups.find(t=>t.groupId===g.targetGroupId)?.targetGroupId===null),
   'controlled pursuit targets must be directed, ahead and frontmost')
  for(const group of groups)group.pursuitEligibility=pursuitEligibilityAt(base,weather,groups,group,tickSecond,context)
