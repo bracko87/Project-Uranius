@@ -1000,6 +1000,7 @@ type BK6AcceptanceContactMode='disjoint'|'sequential'
 type BK6AcceptanceRun=Readonly<{contactMode:BK6AcceptanceContactMode;openingGroups:readonly BK6ContactComponentOpeningGroup[]}>
 function validateBK6AcceptanceGroups(openingGroups:readonly BK6ContactComponentOpeningGroup[],mode:BK6AcceptanceContactMode,
  ids:readonly string[],initialRiders:Readonly<Record<string,RiderState>>,distanceKm:number):BK2Group[]{
+ bk2Fail(mode==='disjoint'||mode==='sequential','controlled contact mode must be exactly disjoint or sequential')
  const expectedCount=mode==='disjoint'?4:3
  bk2Fail(Array.isArray(openingGroups)&&openingGroups.length===expectedCount,
   `controlled ${mode} acceptance requires exactly ${expectedCount} explicitly supplied opening groups`)

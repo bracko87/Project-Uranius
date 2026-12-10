@@ -1695,3 +1695,31 @@ node .bk6-test-build\legacy-hashes-bk6-chain.mjs
 git diff --check
 git show --check --oneline HEAD
 ```
+
+## BK6-B natural multiple-contact integration review (2026-12-10)
+
+Added runtime validation that controlled contact mode is exactly `disjoint` or `sequential`; unknown strings are rejected by both the test-only runner and its independent audit. Regression coverage also confirms that an acceptance envelope cannot be passed to the ordinary full-stage auditor. Public BK6/BK3 scheduling remains fail-closed and BK4 sequential incident chains remain closed.
+
+One deterministic mass-start candidate used 24 synthetic riders in three cobble-suitability cohorts (4 A, 4 B, 16 C), severe cobble until 0.8 km, rain/wetness beginning at 90 s, then a constrained wet descent to 1.0 km followed by flat terrain. It naturally formed A -> B -> C through the splits at 30 s / 0.264160 km and 60 s / 0.468576 km. The actual BK6 full-stage runner then produced one contact: A caught B at **112.984467 s / 0.818569 km**. The normal receipt passed `auditCombinedFullScaleReceipt`, including the independent full-stage verification and mandatory deterministic replay, with all **24** riders classified.
+
+The second contact was not physically feasible in this candidate's same tick. At the first contact, C was at **0.921336 km**, **0.102768 km** ahead. AB speed was **17.0317 km/h**, C speed **14.8102 km/h**, giving **2.2215 km/h** instantaneous closure. Only **0.078664 km** remained before the flat boundary at 1.0 km, or **19.121 s** at C's measured speed. At most **0.011800 km** could close before then, leaving **0.090968 km**. After the boundary the canonical wet-road constrained speeds equalized at **18.6951599619 km/h**. The one-candidate budget was honored; no alternate packet, broad search, long-distance run or Grand Tour was attempted.
+
+Consequently this is evidence for one natural catch and natural ancestry, not a natural two-contact tick. The public BK6/BK3 runner still passes `allowSequential:false`; the controlled canonical harness remains test-only, and BK4 incident chains remain fail-closed. Focused BK6 passed, BK3 **4/4**, BK4 **4/4**, and historical BK2/BK3/BK4 hashes **3/3 exact** (`72635c295073dc23`, `759b80c5036471bb`, `a2766d3c06125cd1`). No full-distance benchmark was repeated. Owner acceptance remains **330/330** and checklist **49/60**.
+
+**Windows CMD — exact fixed-candidate and focused reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6NaturalSequentialCandidateReview.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-natural-review.mjs
+node .bk6-test-build\bk6-natural-review.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-natural-mode-guards.mjs
+node .bk6-test-build\bk6-natural-mode-guards.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-final.mjs
+node .bk6-test-build\bk3-final.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-final.mjs
+node .bk6-test-build\bk4-final.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-final.mjs
+node .bk6-test-build\legacy-final.mjs
+git diff --check
+git show --check --oneline HEAD
+```

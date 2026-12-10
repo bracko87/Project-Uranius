@@ -451,6 +451,13 @@ const rehashControlledEnvelope=(envelope:any)=>{
 }
 const disjointRaceEvidence=continuedWeather(componentEvidence)
 const disjointRace=runBK6CanonicalContactRaceForAcceptance(disjointRaceEvidence,openingGroups,'disjoint')
+assert.throws(()=>runBK6CanonicalContactRaceForAcceptance(disjointRaceEvidence,openingGroups,'unknown' as any),/contact mode/i,
+ 'controlled harness must reject unknown runtime contact modes')
+const forgedModeEnvelope=structuredClone(disjointRace) as any;forgedModeEnvelope.contactMode='unknown'
+assert.throws(()=>auditBK6CanonicalContactRaceForAcceptance(disjointRaceEvidence,openingGroups,forgedModeEnvelope),/contact mode/i,
+ 'independent harness audit must reject unknown runtime contact modes before processing receipt evidence')
+assert.throws(()=>auditCombinedFullScaleReceipt(disjointRaceEvidence,disjointRace as any),/receiptVersion|BK6 receipt/i,
+ 'controlled acceptance envelopes must not be admitted by the ordinary BK6 full-stage auditor')
 assert.equal(disjointRace.race.ticks[0].contacts.length,2,'canonical runner must process both independent opening contacts in one tick')
 assert.ok(disjointRace.race.ticks.length>1&&disjointRace.race.classification.length===8&&
  disjointRace.race.classification.every((row:any)=>Number.isFinite(row.finishTimeSeconds)),'disjoint merged groups must continue and finish the actual course')
