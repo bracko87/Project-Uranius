@@ -1318,6 +1318,37 @@ node .bk6-test-build\legacy-step2d4.mjs
 git show --check --oneline HEAD
 ```
 
+## BK6-B early gap-compression follow-up (2026-12-10)
+
+Recovered task state before continuing: branch `review/043bk6-full-scale-physics-stress` at `abf977174d04c03a5a421c7fdea783ee3a7cab1c`; the uncommitted runner-gate probe was present and was reverted before verification. The existing base fixture was rerun as the required negative sequential-contact control. It retained 24/24 classified riders, the two natural cobble splits at 30 s / 0.264160 km and 60 s / 0.468576 km, and one A-to-B catch at 112.984467 s / 0.818569 km. No same-tick second contact occurred; the normal independent audit and mandatory replay passed.
+
+Two deliberately derived candidates were executed (within the three-candidate maximum):
+
+1. A wet, 5 m-radius downhill corner from 0.27–0.38 km, followed by a 15% climb, with the original split surface and rider cohorts. It preserved two splits and 24 classifications, but the 8-rider `g0:cobble:30` cohort passed the 16-rider `g0` cohort without a contact: both started at 0.264160 km and ended at 0.380560 km versus 0.367149 km by 60 s. The resulting 13.411 m target inversion was rejected by the independent audit (`pursuit target is behind its active group`). This candidate is not valid chained-contact evidence.
+2. A wet corner at 0.55–0.60 km (25 m radius), followed immediately by a 20% climb, with the original rider roster, 30 s tick and two natural cobble splits. The complete 24-rider race passed the ordinary full-stage independent audit and mandatory deterministic replay, but had zero physical contacts. At 60 s, C was 0.549731 km and B/A were 0.462444 km: an 87.287 m B–C gap and zero A–B gap. At 90 s, C/B/A were 0.669589/0.624346/0.622225 km. B closed 42.044 m on C during the tick (mean relative closure 5.0453 km/h), but 45.243 m remained at tick end; A fell 2.121 m behind B (mean relative pace −0.2545 km/h), so the required first A–B contact did not occur. During 90–120 s, the B–C gap widened from 45.243 to 66.008 m (−2.4918 km/h relative closure), while A–B widened from 2.121 to 4.790 m (−0.3203 km/h). Both contacts therefore remained absent, including the feasible B–C first-contact route.
+
+The runner's sequential switch was restored to its prior fail-closed setting before verification. Sequential contacts remain disabled in public BK6/BK3; legacy modes and BK4 incident chains remain fail-closed. No chained receipt existed, so sequential rehashed-contact adversaries were not applicable. The accepted pursuit rule, physics, legacy receipt hashes and existing independent assertions were not changed. No third variant, full-distance benchmark or Grand Tour was run. Owner acceptance remains 330/330; formal checklist remains 49/60.
+
+The focused candidate test asserts that the pass-through variant is independently rejected and the audit-clean candidate has no contact chain. Verification exited successfully: BK6 offline controls passed (including the 100-rider/10 km audit/replay, controlled contact fixtures and natural eight-group control; sampled RSS 308 MiB); BK3 passed **4/4**; BK4 passed **4/4**; historical receipt hashes passed **3/3 exact** (BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`). `git diff --check` and committed-tree `git show --check --oneline HEAD` passed. The candidate itself did not produce sequential contacts, so chain-specific omission/reordering/stale-identity/position/workload/terminal-energy adversaries were not run. No application build or full-distance benchmark was requested or run.
+
+**Windows CMD reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6NaturalSequentialCandidateReview.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-early-gap-compression.mjs
+node .bk6-test-build\bk6-early-gap-compression.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-offline.mjs
+node .bk6-test-build\bk6-offline.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-offline.mjs
+node .bk6-test-build\bk3-offline.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-offline.mjs
+node .bk6-test-build\bk4-offline.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-legacy-hashes.mjs
+node .bk6-test-build\bk6-legacy-hashes.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
 ## BK6-B canonical controlled multiple-contact integration (2026-12-10)
 
 This verifies the runner integration path from explicitly validated synthetic opening states. It is **not** a naturally occurring multi-contact full-race fixture and does not close that requirement.

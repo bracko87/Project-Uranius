@@ -55,7 +55,7 @@ const contacts=receipt.ticks.flatMap(tick=>tick.contacts.map((contact:any)=>({ti
 const chainedTick=receipt.ticks.find(tick=>tick.contacts.length>=2&&tick.contacts.some((contact:any)=>
  tick.contacts.some((later:any)=>later!==contact&&(later.followerGroupId===contact.mergedGroupId||later.targetGroupId===contact.mergedGroupId))))
 console.log(`NATURAL BK6 fixed candidate: generation=${generationMs.toFixed(1)}ms ticks=${receipt.ticks.length} splits=${receipt.ticks.flatMap(t=>t.separations).length} contacts=${contacts.length} sameTickChains=${chainedTick?.contacts.length??0}`)
-for(const tick of receipt.ticks.filter(row=>row.separations.length||row.contacts.length)){
+for(const tick of receipt.ticks.filter(row=>row.raceSecond>=30&&row.raceSecond<120)){
  console.log(`TICK ${tick.raceSecond}-${tick.raceSecond+tick.elapsedSeconds}s splits=${tick.separations.map((x:any)=>`${x.sourceGroupId}->${x.droppedGroupId} ${x.trigger} ${x.raceSecond}s/${x.kilometre.toFixed(6)}km`).join(';')} contacts=${tick.contacts.map((x:any)=>`${x.followerGroupId}->${x.targetGroupId} ${x.atSecond.toFixed(6)}s/${x.atKm.toFixed(6)}km`).join(';')}`)
  for(const group of tick.groups){
   const end=group.slices.at(-1),startSlice=group.slices[0]
@@ -92,5 +92,80 @@ if(!chainedTick){
   ` nextTerrainBoundary=${nextProfileBoundary.toFixed(3)}km availableDownhill=${wetDownhillKm.toFixed(6)}km/`+
   `${secondsBeforeTerrainChange.toFixed(3)}s maximumGapClosure=${maximumClosingKm.toFixed(6)}km residualAtFlat=${residualGapAtFlat.toFixed(6)}km;`+
   ` laterFlatSpeeds=${JSON.stringify(flatSpeeds)}; followerEligibility=${JSON.stringify(follower?.pursuitEligibility??null)}`)
- console.log('The single fixed natural candidate formed the A→B→C ancestry and A physically caught B, but AB did not reach C in that tick; no additional candidate was attempted. The public sequential gate remains fail-closed.')
+ console.log('The preserved base candidate is the negative sequential-contact control: A caught B, but AB did not reach C in that tick. Derived early-compression variants are reported separately. The public sequential gate remains fail-closed.')
 }
+
+// Derived candidate 1/3: preserve the mass-start roster, cobble split inputs,
+// normal tick size and race geometry scale. Move a short downhill wet corner
+// immediately after the first split, followed by a steep climb, to test whether
+// the rear A cohort's higher descending capability can compress the gaps while
+// B and C are still within the constrained sector.
+const earlyCornerEvidence:CombinedFullScaleEvidence={...evidence,
+ stage:{...stage,stageName:'Early wet-corner gap-compression candidate 1',
+  profilePoints:[{kilometre:0,elevationMetres:1000},{kilometre:.27,elevationMetres:1000},
+   {kilometre:.38,elevationMetres:989},{kilometre:.55,elevationMetres:1014.5},
+   {kilometre:distanceKm,elevationMetres:1014.5}]},
+ weatherIntervals:[{id:'dry-opening',fromSecond:0,condition:'clear',windSpeedKmh:0,windFromDegrees:0,averageTemperatureC:18,precipitationMm:0},
+  {id:'rain-at-early-corner',fromSecond:30,condition:'rain',windSpeedKmh:0,windFromDegrees:0,averageTemperatureC:12,precipitationMm:5}],
+ materialSegments:[{fromKm:0,toKm:.8,surface:'severe_cobble'},{fromKm:.8,toKm:distanceKm,surface:'asphalt'}],
+ roadGeometry:[{fromKm:0,toKm:.27,cornerRadiusMeters:null},{fromKm:.27,toKm:.38,cornerRadiusMeters:5},
+  {fromKm:.38,toKm:distanceKm,cornerRadiusMeters:null}],
+ wetnessIntervals:[{id:'dry-opening',fromSecond:0,surface:'dry'},{id:'saturated-early-corner',fromSecond:30,surface:'saturated'}],
+ descendingCapabilities:riders.map(r=>({riderId:r.riderId,score:cohorts.find((_,c)=>cohortIds[c].includes(r.riderId))!.descending}))}
+const candidateStart=performance.now(),candidateReceipt=runCombinedFullScalePhysicalStage(earlyCornerEvidence),candidateGenerationMs=performance.now()-candidateStart
+const candidateContacts=candidateReceipt.ticks.flatMap(tick=>tick.contacts.map((contact:any)=>({tickSecond:tick.raceSecond,contact})))
+const candidateSplits=candidateReceipt.ticks.flatMap(tick=>tick.separations)
+const candidateChain=candidateReceipt.ticks.find(tick=>tick.contacts.length>=2&&tick.contacts.some((contact:any)=>
+ tick.contacts.some((later:any)=>later!==contact&&(later.followerGroupId===contact.mergedGroupId||later.targetGroupId===contact.mergedGroupId))))
+console.log(`DERIVED CANDIDATE 1/3: generation=${candidateGenerationMs.toFixed(1)}ms riders=${candidateReceipt.classification.length} ticks=${candidateReceipt.ticks.length} splits=${candidateSplits.length} contacts=${candidateContacts.length} sameTickChains=${candidateChain?.contacts.length??0}`)
+for(const tick of candidateReceipt.ticks.filter(row=>row.raceSecond>=30&&row.raceSecond<120)){
+ console.log(`CANDIDATE TICK ${tick.raceSecond}-${tick.raceSecond+tick.elapsedSeconds}s splits=${tick.separations.map((x:any)=>`${x.sourceGroupId}->${x.droppedGroupId} ${x.trigger} ${x.raceSecond}s/${x.kilometre.toFixed(6)}km`).join(';')} contacts=${tick.contacts.map((x:any)=>`${x.followerGroupId}->${x.targetGroupId} ${x.atSecond.toFixed(6)}s/${x.atKm.toFixed(6)}km`).join(';')}`)
+ for(const group of tick.groups){const end=group.slices.at(-1),startSlice=group.slices[0]
+  console.log(`CANDIDATE GROUP ${group.groupId} members=${group.riderIds.length} target=${group.pursuitTargetGroupId??'none'} eligibility=${JSON.stringify(group.pursuitEligibility??null)} interval=${group.fromSecond}-${group.toSecond}s km=${group.fromKm.toFixed(6)}-${group.toKm.toFixed(6)} pace=${startSlice?.speedKmh.toFixed(4)}..${end?.speedKmh.toFixed(4)}kmh finish=${group.finished}`)
+ }
+}
+assert.equal(candidateReceipt.classification.length,24,'derived natural candidate must classify the complete mass-start roster')
+assert.equal(candidateSplits.length,2,'derived candidate must preserve the two natural cobble separations')
+let candidate1AuditError=''
+try{assert.equal(auditCombinedFullScaleReceipt(earlyCornerEvidence,candidateReceipt),true,'ordinary independent audit and mandatory replay')}
+catch(error){candidate1AuditError=error instanceof Error?error.message:String(error)}
+assert.equal(candidateContacts.length,0,'candidate 1 must not claim a physical contact after trajectory inversion')
+assert.match(candidate1AuditError,/pursuit target is behind its active group/,'candidate 1 pass-through must fail the independent topology audit')
+console.log(`DERIVED CANDIDATE 1/3: ${candidateChain?'same-tick chain observed':''}${candidate1AuditError?` audit/replay rejected: ${candidate1AuditError}`:candidateChain?' full independent audit/replay passed':' no same-tick chain; standard audit/replay passed'}`)
+
+// Derived candidate 2/3: retain the base flat-to-split approach, but put the
+// wet descent/corner and a short steep climb at the front group's observed
+// 60-second position. The climb starts sooner than candidate 1, giving a real
+// terrain-driven pace differential after the two cohorts have separated.
+const transitionEvidence:CombinedFullScaleEvidence={...evidence,
+ stage:{...stage,stageName:'Early wet-corner then climb candidate 2',
+  profilePoints:[{kilometre:0,elevationMetres:1000},{kilometre:.55,elevationMetres:1000},
+   {kilometre:.60,elevationMetres:995},{kilometre:.78,elevationMetres:1031},{kilometre:distanceKm,elevationMetres:1031}]},
+ weatherIntervals:[{id:'dry-opening',fromSecond:0,condition:'clear',windSpeedKmh:0,windFromDegrees:0,averageTemperatureC:18,precipitationMm:0},
+  {id:'rain-at-transition',fromSecond:30,condition:'rain',windSpeedKmh:0,windFromDegrees:0,averageTemperatureC:12,precipitationMm:5}],
+ materialSegments:[{fromKm:0,toKm:.8,surface:'severe_cobble'},{fromKm:.8,toKm:distanceKm,surface:'asphalt'}],
+ roadGeometry:[{fromKm:0,toKm:.55,cornerRadiusMeters:null},{fromKm:.55,toKm:.60,cornerRadiusMeters:25},
+  {fromKm:.60,toKm:distanceKm,cornerRadiusMeters:null}],
+ wetnessIntervals:[{id:'dry-opening',fromSecond:0,surface:'dry'},{id:'wet-transition',fromSecond:30,surface:'saturated'}],
+ descendingCapabilities:riders.map(r=>({riderId:r.riderId,score:cohorts.find((_,c)=>cohortIds[c].includes(r.riderId))!.descending}))}
+const transitionStart=performance.now(),transitionReceipt=runCombinedFullScalePhysicalStage(transitionEvidence),transitionGenerationMs=performance.now()-transitionStart
+const transitionContacts=transitionReceipt.ticks.flatMap(tick=>tick.contacts.map((contact:any)=>({tickSecond:tick.raceSecond,contact})))
+const transitionSplits=transitionReceipt.ticks.flatMap(tick=>tick.separations)
+const transitionChain=transitionReceipt.ticks.find(tick=>tick.contacts.length>=2&&tick.contacts.some((contact:any)=>
+ tick.contacts.some((later:any)=>later!==contact&&(later.followerGroupId===contact.mergedGroupId||later.targetGroupId===contact.mergedGroupId))))
+console.log(`DERIVED CANDIDATE 2/3: generation=${transitionGenerationMs.toFixed(1)}ms riders=${transitionReceipt.classification.length} ticks=${transitionReceipt.ticks.length} splits=${transitionSplits.length} contacts=${transitionContacts.length} sameTickChains=${transitionChain?.contacts.length??0}`)
+for(const tick of transitionReceipt.ticks.filter(row=>row.raceSecond>=30&&row.raceSecond<120)){
+ console.log(`CANDIDATE 2 TICK ${tick.raceSecond}-${tick.raceSecond+tick.elapsedSeconds}s splits=${tick.separations.map((x:any)=>`${x.sourceGroupId}->${x.droppedGroupId} ${x.trigger} ${x.raceSecond}s/${x.kilometre.toFixed(6)}km`).join(';')} contacts=${tick.contacts.map((x:any)=>`${x.followerGroupId}->${x.targetGroupId} ${x.atSecond.toFixed(6)}s/${x.atKm.toFixed(6)}km`).join(';')}`)
+ for(const group of tick.groups){const end=group.slices.at(-1),startSlice=group.slices[0]
+  console.log(`CANDIDATE 2 GROUP ${group.groupId} members=${group.riderIds.length} target=${group.pursuitTargetGroupId??'none'} eligibility=${JSON.stringify(group.pursuitEligibility??null)} interval=${group.fromSecond}-${group.toSecond}s km=${group.fromKm.toFixed(6)}-${group.toKm.toFixed(6)} pace=${startSlice?.speedKmh.toFixed(4)}..${end?.speedKmh.toFixed(4)}kmh finish=${group.finished}`)
+ }
+}
+assert.equal(transitionReceipt.classification.length,24,'candidate 2 must classify the complete mass-start roster')
+assert.equal(transitionSplits.length,2,'candidate 2 must preserve the two natural cobble separations')
+let candidate2AuditError=''
+try{assert.equal(auditCombinedFullScaleReceipt(transitionEvidence,transitionReceipt),true,'ordinary independent audit and mandatory replay')}
+catch(error){candidate2AuditError=error instanceof Error?error.message:String(error)}
+assert.equal(transitionContacts.length,0,'candidate 2 produced no physical contacts')
+assert.equal(transitionChain,undefined,'candidate 2 produced no same-tick chain')
+assert.equal(candidate2AuditError,'','candidate 2 must pass ordinary independent audit and mandatory replay')
+console.log(`DERIVED CANDIDATE 2/3: ${transitionChain?'same-tick chain observed':''}${candidate2AuditError?` audit/replay rejected: ${candidate2AuditError}`:transitionChain?' full independent audit/replay passed':' no same-tick chain; standard audit/replay passed'}`)
