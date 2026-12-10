@@ -125,13 +125,28 @@ for(const tick of candidateReceipt.ticks.filter(row=>row.raceSecond>=30&&row.rac
  }
 }
 assert.equal(candidateReceipt.classification.length,24,'derived natural candidate must classify the complete mass-start roster')
-assert.equal(candidateSplits.length,2,'derived candidate must preserve the two natural cobble separations')
-let candidate1AuditError=''
-try{assert.equal(auditCombinedFullScaleReceipt(earlyCornerEvidence,candidateReceipt),true,'ordinary independent audit and mandatory replay')}
-catch(error){candidate1AuditError=error instanceof Error?error.message:String(error)}
-assert.equal(candidateContacts.length,0,'candidate 1 must not claim a physical contact after trajectory inversion')
-assert.match(candidate1AuditError,/pursuit target is behind its active group/,'candidate 1 pass-through must fail the independent topology audit')
-console.log(`DERIVED CANDIDATE 1/3: ${candidateChain?'same-tick chain observed':''}${candidate1AuditError?` audit/replay rejected: ${candidate1AuditError}`:candidateChain?' full independent audit/replay passed':' no same-tick chain; standard audit/replay passed'}`)
+assert.equal(candidateSplits[0].raceSecond,30,'candidate 1 retains the first natural cobble split at the original 30-second boundary')
+assert.equal(candidateContacts.length,1,'candidate 1 must record the real post-separation catch')
+assert.equal(candidateContacts[0].tickSecond,30,'the split and rejoin occur during the same physical tick')
+assert.ok(candidateContacts[0].contact.atSecond>31,'contact must occur after the opening interval, not immediately at the equal-position split')
+assert.equal(candidateChain,undefined,'candidate 1 must not claim a sequential contact chain')
+const reconnectTick=candidateReceipt.ticks.find(tick=>tick.raceSecond===candidateContacts[0].tickSecond)!,reconnectEvent=candidateContacts[0].contact
+const openingFollower=reconnectTick.groups.find(group=>group.groupId===reconnectEvent.followerGroupId)!,openingTarget=reconnectTick.groups.find(group=>group.groupId===reconnectEvent.targetGroupId)!
+assert.ok(openingFollower&&openingTarget,'contact participants must retain their pre-merge movement evidence')
+assert.ok(Math.abs(openingFollower.fromKm-openingTarget.fromKm)<=1e-9,'both natural split groups start at the same physical position')
+const physicalPositionAt=(group:any,second:number)=>{
+ if(second<=group.fromSecond)return group.fromKm
+ for(const slice of group.slices){const from=slice.weather.fromSecond,to=slice.weather.toSecond
+  if(second<=to+1e-10)return slice.fromKm+slice.speedKmh*Math.max(0,Math.min(slice.seconds,second-from))/3600
+ }
+ return group.toKm
+}
+const separatedAtSecond=31,separationMetres=(physicalPositionAt(openingTarget,separatedAtSecond)-physicalPositionAt(openingFollower,separatedAtSecond))*1000
+assert.ok(separationMetres>0,'the paths must first form a positive physical gap after their equal-position start')
+assert.ok(physicalPositionAt(openingFollower,reconnectEvent.atSecond)>=physicalPositionAt(openingTarget,reconnectEvent.atSecond)-1e-9,
+ 'the follower must close the measured gap at the recorded physical contact')
+assert.equal(auditCombinedFullScaleReceipt(earlyCornerEvidence,candidateReceipt),true,'natural rejoin must pass ordinary independent audit and mandatory replay')
+console.log(`DERIVED CANDIDATE 1/3: separated=${separationMetres.toFixed(3)}m at ${separatedAtSecond}s; rejoined=${reconnectEvent.atSecond.toFixed(6)}s/${reconnectEvent.atKm.toFixed(6)}km; full independent audit/replay passed; subsequentSplits=${candidateSplits.length}`)
 
 // Derived candidate 2/3: retain the base flat-to-split approach, but put the
 // wet descent/corner and a short steep climb at the front group's observed
