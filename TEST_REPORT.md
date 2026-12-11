@@ -1399,6 +1399,21 @@ git diff --check
 git show --check --oneline HEAD
 ```
 
+For the same current-source 37-suite matrix, the following interactive CMD loop bundles and executes exactly the recorded sources (the 21-stage stress Grand Tour is not in this matrix):
+
+```cmd
+if not exist .bk6-test-build\matrix-37-current mkdir .bk6-test-build\matrix-37-current
+for %F in (uraniusAutomaticPhysicalIncidentAcceptance uraniusAutomaticTerrainIncidentsAcceptance uraniusChangingCourseBearingAcceptance uraniusCobbledTerrainPhysicsAcceptance uraniusCombinedCrosswindEchelonAcceptance uraniusCombinedGroupPursuitAcceptance uraniusCombinedSurfaceTerrainWeatherAcceptance uraniusCourseWindEnergyAcceptance uraniusCourseWindGroupAcceptance uraniusCourseWindIncidentPursuitAcceptance uraniusCourseWindPhysicalRunnerAcceptance uraniusCourseWindTickAcceptance uraniusCrosswindSeparationAcceptance uraniusDirectionalWindAcceptance uraniusDynamicWeatherAcceptance uraniusEchelonFormationAcceptance uraniusExactMountainWeatherAcceptance uraniusExactPostStageWorkloadAcceptance uraniusHistoricalNaturalTerrainAcceptance uraniusMixedPhysicalWeatherTourAcceptance uraniusMixedTerrainTourAcceptance uraniusMultiRiderIncidentAcceptance uraniusMultistagePhysicalTourAcceptance uraniusNaturalTerrainSeparationAcceptance uraniusOriginalPreparationEffectsAcceptance uraniusOverlappingIncidentAcceptance uraniusPhysicalIncidentFinishAcceptance uraniusPhysicalIncidentMotionAcceptance uraniusPreparedNaturalTerrainAcceptance uraniusPreparedPhysicalWeatherAcceptance uraniusResourceEnergyAcceptance uraniusResourceMechanicalAcceptance uraniusSportingClassificationAcceptance uraniusTerrainPreparationAcceptance uraniusWeatherClothingAcceptance uraniusWeatherGrandTourAcceptance uraniusWetRoadDownhillAcceptance) do (call ..\node_modules\.bin\esbuild.cmd tests\%F.ts --bundle --platform=node --format=cjs --outfile=.bk6-test-build\matrix-37-current\%F.js && node .bk6-test-build\matrix-37-current\%F.js --offline-only || exit /b 1)
+```
+
+The TypeScript comparison command from each clean snapshot directory was:
+
+```cmd
+node --max-old-space-size=8192 C:\Users\Aleks\AppData\Roaming\npm\node_modules\typescript\bin\tsc --noEmit --pretty false --project tsconfig.json
+```
+
+The task-start snapshot is `.bk6-taskstart-tsc\base` at `be572625970b6464554df99fd0c6e6a3bb34c09f`; the review snapshot is `.bk6-taskstart-tsc\review` with the two current test edits overlaid. Both snapshots used the same `node_modules` junction. Normalize the two snapshot roots and TypeScript-truncated embedded checkout paths before comparing the complete diagnostic-message multisets.
+
 ## BK6-B final contact architecture integration (2026-12-10)
 
 At task start the isolated review branch was at `84420072896e9f38777775eb64138ea18dec4f6a`. Implemented the explicit evidence opt-in `contactScheduling: 'bk6_bk3_sequential_contacts_v1'` for offline BK6/BK3 only. The validated setting now reaches canonical generation, independent BK2 and BK3 chronological auditors, and mandatory deterministic replay. The full-scale output receipt schema is unchanged. BK4, BK1–BK5 legacy entry points, unknown mode strings and controlled acceptance envelopes in ordinary full-stage evidence remain excluded. BK4 incident-related sequential contacts remain fail-closed.
