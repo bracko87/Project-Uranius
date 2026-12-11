@@ -1,5 +1,15 @@
 # Test report
 
+## 043BL.1 offline race integration bridge (2026-12-11)
+
+Fresh isolated worktree based on `e04bcb29f5cebddc997d5c6b27fa6374fce1cf80`, branch `review/043bl1-offline-race-integration-bridge`. Four focused bridge groups passed: ordinary BK6 admission/binding and legacy replay isolation; 24-rider BK3 split/contact timeline (24 classified, 3 splits, 1 contact); ordinary BK4 incident/repair/helper/fractional-finish projection (4 incident events); deterministic reconstruction plus rehashed projection/receipt adversaries and authority/identity/controlled-envelope refusal.
+
+Regression controls passed: BK6 offline acceptance; BK3 acceptance 4/4; BK4 acceptance 4/4; exact legacy receipt hashes BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. Full-distance and Grand Tour tests were not repeated.
+
+`npm.cmd run build` exit 0. Translation check passed for 8 languages, 2 strict namespaces, 8 Premium source files; only non-blocking stale Browserslist data notice. Exact-base TypeScript 5.9.3 scoped comparison: identical flags/dependencies, temporary base worktree at the exact task base plus the same two bridge files on both sides; 114 diagnostics each, exit 2 each, normalized full diagnostic multiset difference 0, touched-file diagnostics 0. TypeScript remains non-clean due inherited diagnostics.
+
+No hosted or production access, deployment, remote writes or official activation occurred. The bridge is an offline completed physical timeline and provisional physical classification only; see `database/reconstruction/worker/043BL1_OFFLINE_RACE_INTEGRATION_BRIDGE_IMPLEMENTATION_REVIEW.md` for contract boundaries and remaining limitations.
+
 ## U1.01 — Freeze source provenance
 
 Local evidence from 21 November 2026. Scope was read-only Git metadata and tracked source inspection. The four handover documents are at the workspace root.
