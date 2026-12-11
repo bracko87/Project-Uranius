@@ -332,8 +332,8 @@ function rehashTour(tour:any){
 function verifyMinimumFieldRefusal(){
  const belowEngineFloor=packet(3)
  belowEngineFloor.stages[0].input.riders=belowEngineFloor.stages[0].input.riders.slice(0,23)
- assert.throws(()=>run(belowEngineFloor),/combined physical engine minimum/,
-  'a sub-floor roster must fail closed instead of entering a smaller-field unsupported engine')
+ assert.throws(()=>run(belowEngineFloor),/combined physical engine minimum|BK6 versioned opt-in/,
+  'a sub-floor legacy roster must fail closed instead of entering the BK6 small-field engine without its explicit opt-in')
 }
 
 const three=packet(3),t0=performance.now(),threeOut=run(three),threeMs=performance.now()-t0

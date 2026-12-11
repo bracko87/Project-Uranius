@@ -20,7 +20,9 @@ import {calculateCombinedSurfaceSpeedKmh} from '../src/race-engine/simulation/co
 
 const args=process.argv.slice(2)
 assert.ok(args.includes('--offline-only')&&args.every(x=>['--offline-only','--full-scale-admission','--full-distance-100',
- '--full-distance-150','--full-distance-200','--profile-10km'].includes(x)))
+ '--full-distance-100-sequential','--full-distance-150','--full-distance-200','--profile-10km'].includes(x)))
+assert.ok(!args.includes('--full-distance-100-sequential')||args.includes('--full-distance-100'),
+ '--full-distance-100-sequential is a dedicated selector for the existing 100 rider / 100 km fixture')
 const uid=(n:number)=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const rssSamplerState=new Int32Array(new SharedArrayBuffer(8))
 const rssSampler=new Worker('const {workerData}=require("node:worker_threads");const state=new Int32Array(workerData);const sample=()=>{const value=Math.ceil(process.memoryUsage().rss/1048576);let old=Atomics.load(state,0);while(value>old){const seen=Atomics.compareExchange(state,0,old,value);if(seen===old)break;old=seen}Atomics.add(state,1,1)};sample();setInterval(sample,100)',
@@ -540,6 +542,10 @@ const sequentialModeStart=performance.now(),sequentialModeReceipt=runCombinedFul
 assert.equal(sequentialModeReceipt.receiptVersion,topologyReceipt.receiptVersion,'sequential mode retains the canonical BK6 receipt version')
 assert.deepEqual(Object.keys(sequentialModeReceipt).sort(),Object.keys(topologyReceipt).sort(),
  'the opt-in must not change the ordinary full-scale receipt schema')
+assert.deepEqual(sequentialModeReceipt.ticks,topologyReceipt.ticks,'on a race with no sequential contact, explicit mode preserves exact physical tick output')
+assert.deepEqual(sequentialModeReceipt.classification,topologyReceipt.classification,'explicit mode preserves exact sporting-time classification when no chain occurs')
+assert.deepEqual(sequentialModeReceipt.terminalEnergy,topologyReceipt.terminalEnergy,'explicit mode preserves exact rider terminal energy when no chain occurs')
+assert.deepEqual(sequentialModeReceipt.echelonTicks,topologyReceipt.echelonTicks,'explicit mode preserves exact formation/exposure references when no chain occurs')
 assert.equal(sequentialModeReceipt.classification.length,24,'ordinary mass-start admission and complete classification remain intact')
 assert.ok(sequentialModeReceipt.ticks.every((tick:any)=>tick.contacts.length<=4),'ordinary mode enforces the fixed per-tick contact bound')
 assert.equal(auditCombinedFullScaleReceipt(sequentialModeEvidence,sequentialModeReceipt),true,
@@ -818,6 +824,7 @@ console.log(`INFO BK6 natural eight-group cap: riders=48, groups=${capMaxGroups}
 console.log('PASS 2/4 natural eight-group formation and deterministic cap under independent audit')
 
 if(args.some(x=>['--full-distance-100','--full-distance-150','--full-distance-200','--profile-10km'].includes(x))){
+  const sequentialContacts=args.includes('--full-distance-100-sequential')
  const distanceKm=args.includes('--profile-10km')?10:args.includes('--full-distance-150')?150:args.includes('--full-distance-200')?200:100
  const riderCount=distanceKm>=150?distanceKm:100,extendedMode=distanceKm>=150
  const longBase=rosterEvidence(riderCount),scale=distanceKm/100
@@ -853,6 +860,7 @@ if(args.some(x=>['--full-distance-100','--full-distance-150','--full-distance-20
    {fromKm:km(24),toKm:km(60),widthMeters:8},{fromKm:km(60),toKm:km(65),widthMeters:4.5},
     {fromKm:km(65),toKm:distanceKm,widthMeters:7}]},
    physicalMode:extendedMode?'bk4':'bk3',
+    ...(sequentialContacts?{contactScheduling:'bk6_bk3_sequential_contacts_v1' as const}:{}),
    ...(extendedMode?{
     equipment:{provenance:'synthetic_review_fixture' as const,terrainProfile:calculateStageProfileCategory(longStage).category,
      rows:longRiders.map(r=>({riderId:r.riderId,teamId:r.teamId,equipmentStagePerformancePct:5,
@@ -888,6 +896,12 @@ if(args.some(x=>['--full-distance-100','--full-distance-150','--full-distance-20
   const allSlices=longReceipt.ticks.flatMap((tick:any)=>tick.groups.flatMap((group:any)=>group.slices))
   const wetCobbleSlices=allSlices.filter((slice:any)=>slice.materialSurface!=='asphalt'&&slice.wetnessIntervalId!==`${weatherId}-dry`).length
   const nonzeroEquipment=Object.values(longReceipt.equipmentAdjustments??{}).filter((value:any)=>value!==0).length
+   if(sequentialContacts){
+    assert.equal(distanceKm,100);assert.equal(riderCount,100);assert.equal(longReceipt.ticks.length,522)
+    assert.equal(allSlices.length,3159);assert.equal(crosswindSplits.length,7);assert.equal(contacts.length,0)
+    assert.equal(longReceipt.classification.length,100)
+    console.log('PASS explicit sequential selector matches owner-verified default 100 km no-chain physics counters; same-tick natural multi-contact remains unproven')
+   }
   if(extendedMode){
    const incidentKinds=new Set(incidents.map((event:any)=>event.kind))
    assert.ok(contacts.length>0,'extended full-distance BK4 stage must exhibit actual physical pursuit and contact')
