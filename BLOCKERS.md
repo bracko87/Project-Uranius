@@ -1,5 +1,11 @@
 # Blockers
 
+## Current BK6 disposition — owner accepted with limitations
+
+Owner-approved conditional BK6 acceptance, 2026-12-11: PR #16 merged final owner-tested head `47fd955b8e5f9d76a967b62763b385ed8e63cd59` at `04fdc7c8ce199c2634fbb06508a7c1f39e5a2bb8`. Acceptance ledger commit `e1f953f41f59c4c312edae8521d99b8d12f5e088` records 334/334 distinct accepted native groups (four new BK6 groups within the approved scope; no reruns counted). Final owner-native regression matrix 37/37 and production build/translation exit 0. Natural mass-start same-tick disjoint and sequential contacts remain unproven and expressly deferred by owner approval; controlled canonical evidence and four-contact saturation are accepted only in demonstrated scope. Fifth-event rejection used a rehashed receipt. BK4 incident chains remain fail-closed. TypeScript remains non-clean (2,485 inherited diagnostics, no added messages in exact-base comparison). Formal 49/60 and all master-plan gates unchanged. This supersedes earlier pending-review status/counts below, not the historical test observations. No official engine activation, hosted database operation or deployment authorized.
+
+The deferred natural-contact scenarios remain open verification risks, not blockers to the approved offline BK6 merge. All unrelated blockers remain unchanged.
+
 ## U1.02 resolved
 
 The authorized GitHub checks confirmed the public destination and disabled Actions. See TEST_REPORT.md.
