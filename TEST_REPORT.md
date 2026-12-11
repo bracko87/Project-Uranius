@@ -934,3 +934,1149 @@ The sporting projection now binds BK4 incident protection to the actual tick-lev
 Final targeted BK5 acceptance: **4/4 PASS**. Final guarded rerun: three-stage result: 25 starters, 24 survivors, 6 km, actual BK3 crosswind split, **45,165.6 ms**. Compact 21-stage result: 25 initial / 24 continuing, 42 km, **198 ticks**, four incident lifecycle events, **87,150.0 ms**, **119.5 MiB** observed heap. Full independent tour audit and replay passed. Legacy AH/BH compatibility: **4/4 PASS**. Inherited regression matrix: **37/37 PASS**, including incident, equipment and resource suites.
 
 `npm.cmd run build` exited **0**; translation validation passed (8 languages, 2 strict namespaces, 8 Premium files), with the existing stale Browserslist data notice. Final CRLF-aware whitespace validation passed. Full TypeScript 5.9.3 exact-base/review comparison used the same compiler, dependencies, flags and 8 GB heap; both sides exited **2** with **2,488 diagnostics / 4,800 lines** and zero normalized differences. This is inherited diagnostic parity, not a clean typecheck. No hosted database, production system, deployment, merge, push or official engine activation was used.
+
+## 043BK.6 full-scale combined physics review — incomplete (2026-12-06)
+
+Work is isolated on `review/043bk6-full-scale-physics-stress`, based on `origin/main` `da62e83cbe349b6d0416ff096958e08d2c38750f`. No remote writes, production access, merge, push or engine activation occurred. Owner-verified baseline remains 330/330; formal checklist remains 49/60.
+
+Implementation prepared an explicit versioned BK6 opt-in adapter over existing BK3/BK4 simulation and audit code, one-through-200 starter admission, an explicit singleton validation option (default validation remains unchanged), eight-group admission, four disjoint-contact maximum per tick, deterministic earliest-contact ordering, and a per-invocation weak roster index. The engine can process disjoint contact pairs in one tick; contact pairs sharing a group are refused because a sequentially recomputed connected-contact trajectory is not yet implemented. Existing BK1–BK5 default topology remains 24+ riders, three groups and one contact/tick.
+
+**Completed local checks:**
+
+- BK6 quick offline acceptance: explicit singleton race and audit; 2, 8, 23 and 24-rider, 1 km synthetic flat controls each completed and passed audit. The 201-rider rejection assertion also passed in the final quick run.
+- Existing BK3 suite: **4/4 PASS** after the roster-index edits. Its 24-rider mixed stage completed in 13,465.8 ms; natural-pursuit receipt retained physical contact at 1100.704 s / 12.331708 km (24,563.3 ms). These are single-run observations under changing host load, not controlled performance comparisons.
+- Existing BK4 suite: first three groups passed (mode/guards; mixed 24-rider repair stage; helper pickup and no-catch controls). The fourth adversarial group was stopped after several minutes of CPU work without completion. BK4 suite is **not a pass**.
+- `npm.cmd run build`: exit **0**; translation validation passed (8 languages, 2 strict namespaces, 8 Premium files); existing stale Browserslist database notice.
+- CRLF-aware `git diff --check` using `core.whitespace=cr-at-eol`: exit **0** before the final two-line policy/test edit; must be repeated at final pre-commit.
+- Targeted TypeScript 5.9.3 invocation initially found two BK6 receipt typing errors; those were corrected. A filtered rerun found no remaining BK6-specific diagnostics, but exited 1 because inherited diagnostics exist in imported baseline modules. A full-project `tsc --noEmit` attempt was stopped after memory use rose beyond 2.5 GiB without producing a result. Exact-base/review normalized TypeScript comparison was not completed.
+
+**Stress evidence and gaps:** After roster indexing, short 1 km synthetic flat 100- and 150-rider simulations completed with audits; simulation-only times were 5,123.2 ms and 15,076.9 ms respectively. The 200-rider short-route run/audit did not complete within several minutes and was cancelled; the point of failure was not independently determined. These are uncontrolled short-route checks, not full-distance benchmarks. No 100 km, 150–200 km, 200–250 km or 3,000+ km 21-stage tour was executed. No 8-group natural split, multiple-contact fixture, smaller-field OTL tour, controlled 3-run baseline/review benchmark, receipt-size sample or peak RSS measurement was completed. No full-size persistence/recovery, resource, wear, GC or elimination acceptance is claimed.
+
+The focused BK6 suite only covers groups 1 and 2 at short distance; groups 3 and 4 are not implemented as acceptance fixtures. The 37-suite regression matrix, final BK4 adversarial group, BK5 accounting/legacy AH/BH suites and full normalized TypeScript comparison remain unverified. Therefore BK6 is **incomplete and not accepted**; the isolated code must not be merged or activated. Detailed blocker and reproduction notes are in `database/reconstruction/worker/043BK6_FULL_SCALE_PHYSICS_STRESS_IMPLEMENTATION_REVIEW.md`.
+
+## 043BK.6-A performance investigation and regression restoration (2026-12-06)
+
+Work continued on `review/043bk6-full-scale-physics-stress` at `18783fcd9529da55462c8d0d509ebb35d9f1d262`, parent and exact `origin/main` base `da62e83cbe349b6d0416ff096958e08d2c38750f`. The owner baseline remains **330/330** and the master checklist remains **49/60**.
+
+### BK4 group 4 diagnosis
+
+The exact-base BK4 acceptance command passed **4/4** on Node **v24.23.0** in **375,194.8 ms**. The pre-optimization BK6 branch run, with the same test bundle semantics, Node version and local dependencies, also passed **4/4** in **355,265.2 ms**. Both emitted the same incident-aware control: 15 riders split at 90 seconds and naturally contacted at 1,500.130 seconds / 15.474784 km. The earlier incomplete report came from cancelling/stopping a long CPU-bound test, not a BK6 assertion failure or memory exhaustion.
+
+V8 CPU profiles on the same host and full BK4 suite locate the dominant cost in hashing and receipt processing, not movement or the BK6 roster index. Before the correction, sampled profile time was **311.85 s / 189,154 samples / 2,384,921 bytes**; `hashByte` accounted for 197.81 s, `deterministicHashString` 38.64 s, and canonicalization/hash-object creation another 49.08 s. The per-byte FNV-1a path used BigInt XOR, multiply and mask operations.
+
+The correction replaces only that 64-bit FNV-1a arithmetic with two 32-bit limbs and `Math.imul`; UTF-8 conversion, canonical JSON, hash format, receipt digest passes, independent audits and deterministic replay remain intact. A frozen BigInt reference passed **109/109** strings, including empty/ASCII, accented text, emoji, unpaired surrogates and deterministic generated strings. Existing receipt-hash and legacy compatibility suites also pass. The post-change BK4 profile was **92.09 s / 55,878 samples / 1,110,258 bytes**: sampled suite work fell about **70.5% (3.38x)**. Hashing remains the largest cost (`deterministicHashString` 50.63 s), followed by canonicalization (13.17 s) and hash-object creation (11.18 s). This is a targeted arithmetic improvement; repeated complete receipt hashing is still required by the accepted integrity contract.
+
+The final instrumented BK4 run passed **4/4**. Its 24-rider physical stage remained **60 ticks / 147 slices / four incident lifecycle events**. Measured phases: generation **1,025.6 ms**; independent audit plus its mandatory deterministic replay **6,650.4 ms**. The JSON serialization was **22,114,244 bytes**. Node heap samples were **62.8 MiB after generation** and **180.5 MiB after audit**; an independent 100 ms OS process poll over 60 seconds observed **515.7 MiB maximum Node working set**. This is sampled process RSS/working set, not a heap peak. The test does not expose a clean audit-only/replay-only timer boundary; replay is called inside the independent auditor and is reported as a combined phase.
+
+### BK6 admission and topology checks
+
+Focused BK6 checks passed for singleton admission and 2, 8, 23 and 24 riders; 201 riders are rejected. The optional short 1 km admission run completed and audited **100, 150 and 200** riders (four ticks each); generation times were **1,495.2 ms**, **6,775.7 ms** and **10,981.1 ms**, respectively. These short cases establish roster admission and replay/audit operability only.
+
+The new heterogeneous 24-rider BK6 topology fixture passed its independent audit and rehashed dropped-rider tamper rejection. It produced **three natural split events**, **four maximum simultaneous groups**, and **one natural physical contact** on the 6 km fixture. Extending that fixture to 20 km also produced one contact. Thus natural formation, a real catch and independent adversarial verification are demonstrated, while multiple contacts in one world tick, the eight-group bound and connected/sequential contacts remain **unverified**. The engine still refuses contacts with overlapping participants; no claim of full topology acceptance is made.
+
+The dedicated BK5 accounting acceptance passed **4/4** after the optimization. Its compact 21-stage, 42 km, 25-to-24-rider tour completed in **17,795.4 ms** with 198 ticks and four incident lifecycle events; the observed heap sample was **91.0 MiB**. Legacy AH/BH scenarios passed in the same suite. The inherited regression matrix passed **37/37**. `npm.cmd run build` exited **0**, including translation validation. CRLF-aware whitespace checks are recorded after the final documentation edits below.
+
+TypeScript 5.9.3 exact-base/review runs used the same `tsconfig.json`, compiler flags, shared dependencies and `NODE_OPTIONS=--max-old-space-size=8192`; both exited **2**. The base emitted **2,488 diagnostics / 4,800 lines** and the review emitted **2,485 / 4,797**. Full diagnostic-message multiset comparison after checkout-root normalization found **three removed** TS2737 BigInt-literal errors from the optimized hash constants and no new diagnostic messages. One pre-existing `createInitialState.ts` TeamState diagnostic moved from line 387 to 388 because of the already-present BK6 opt-in change. This is inherited diagnostic parity with three resolved diagnostics, not a clean typecheck.
+
+BK6-A confirms the BK4 cancellation was an execution-duration issue and materially reduces hashing cost. BK6 remains **incomplete**: no 100–250 km stages, 3,000+ km tour, eight naturally formed groups or multiple same-tick contacts have passed. Do not start the full tour benchmark until the missing regression/topology acceptance has been resolved. No production, hosted database, deployment, merge or official engine activation occurred.
+
+## 043BK.6-B topology and realistic-distance progress (2026-12-07)
+
+Work continued on isolated branch `review/043bk6-full-scale-physics-stress`, starting at `777a35ca1783cd18bcfb55811e9f33627baf6903`, exact base `da62e83cbe349b6d0416ff096958e08d2c38750f`. Owner acceptance remains **330/330** and the formal checklist remains **49/60**.
+
+The BK6 offline test now forms eight active groups naturally from 48 heterogeneous fictional riders on severe cobble, records seven physical splits, reaches but never exceeds the eight-group cap, and passes the independent receipt audit and deterministic replay. In the 111-tick race, there were **zero contacts**. The existing 24-rider contact scenario still audits three splits, four maximum active groups and one natural contact. Rehashed receipt tests now reject an omitted contact event, an incorrect contact time, forged membership, duplicated per-rider workload and a forged terminal reserve; the existing dropped-cohort and duplicate-contact attacks still reject.
+
+The exact canonical hash checks passed **109/109** frozen FNV-1a string cases and **110** streaming-value hash/JSON-byte equivalence cases. The BK3, BK4 and BK5 focused suites passed **4/4 each**. The legacy tour suite passed **4/4**, and its existing BH three-stage and compact 21-stage synthetic tour scenarios passed. The application build exited **0**; translation validation audited 8 languages, 2 strict namespaces and 8 Premium files. The existing stale Browserslist database notice is informational. The complete 37-suite matrix was not rerun during this continuation.
+
+A bounded, 100-rider **10 km** heterogeneous mixed-surface profile completed **46 ticks / 89 slices**, one physical split, zero contacts, and a 100-rider classification with a **134.368-second** finish span. Generation took **38,180.3 ms**; independent audit plus deterministic replay took **230,170.3 ms**. Its JSON receipt was **322,352,798 bytes**. Post-generation/post-audit Node samples were **86.6/133.4 MiB heap** and **227.5/259.9 MiB RSS**. These are phase snapshots, not sampled peaks. A V8 profile spanning the focused BK6 command recorded **154,060 samples / 263.147 seconds**; aggregated self time was concentrated in `hashTokenInto` (**132.699 s**) and `hashCanonicalJsonValueInto` (**92.700 s**), followed by object-size traversal (**5.495 s**) and receipt structural equality (`eq`, **5.289 s**). Hash traversal is necessary for the complete receipt contract; it remains the measured cost center.
+
+The required **100-rider / 100 km** attempt completed simulation generation in **204,630.9 ms**, then did not finish its independent audit and replay within a **15-minute total bound** under `--max-old-space-size=2048`; it was stopped. Manual RSS observations during that run reached **355,938,304 bytes (355.9 MB / 339.5 MiB)**, which is not a sampled peak. Since this full-distance acceptance did not pass, the 150-rider and 200-rider full-distance attempts were not started. The 100 km run produced no completed independent receipt report, byte count or audited classification and is **not a pass**.
+
+The 10 km fixture is a profiling control, not the required full-distance matrix; it does not demonstrate all BK4 incident/equipment effects. The 100 km partial run is an incomplete benchmark. There is still no actual same-tick multiple-contact race. The engine schedules disjoint pairs from opening trajectories and explicitly rejects contacts sharing a participant; sequential/chained post-contact trajectory recomputation and its independent audit are unimplemented. Therefore the natural eight-group control and extra tamper cases do not satisfy BK6 acceptance group 2. Groups 3 and 4, 150/200 km stages, reduced-field multistage continuation and the >=3,000 km Grand Tour remain incomplete. No complete 37-suite rerun or actual sampled peak-memory measurement is claimed.
+
+Full normalized TypeScript **5.9.3** exact-base/review checks used the same config, compiler, dependencies and 8 GiB heap. Base: exit **2**, **2,488 diagnostics / 4,800 lines**. Review: exit **2**, **2,485 diagnostics / 4,797 lines**. Three inherited BigInt-literal diagnostics were removed. The remaining line-level differences are source-position shifts in an inherited `TeamState` diagnostic and path-length truncation variants in two inherited breakaway test diagnostics; there are no new BK6 fixture/source diagnostics after correcting the synthetic input typing. This is not a clean typecheck.
+
+The full BK6 package is **incomplete and not accepted**. Keep the 330/330 owner baseline, 49/60 checklist and branch isolation unchanged. No production, hosted database, deployment, merge or remote push occurred. See `database/reconstruction/worker/043BK6_FULL_SCALE_PHYSICS_STRESS_IMPLEMENTATION_REVIEW.md` and `BLOCKERS.md` for the supported topology and exact local commands.
+
+## 043BK.6-B receipt architecture and verification optimization follow-up (2026-12-07)
+
+Work remained on `review/043bk6-full-scale-physics-stress` from owner-tested commit `8b1847e68cdce82109ef788f4bccb40ac1ccd215`; exact base is `da62e83cbe349b6d0416ff096958e08d2c38750f`. Owner acceptance remains **330/330**, checklist **49/60**. No push, merge, hosted access or official activation occurred.
+
+The BK6 receipt now uses version `043BK6_compact_physical_refs_v1`: the legacy-expanded echelon formation/slot/rotation data is stored once in physical movement slices, with ordered per-tick references checked exactly against those slices. Missing, reordered or invalid rehashed references reject. Internal BK6 verification validates one outer digest, runs independent nested BK2/BK3/BK4 assertions with the already validated digest context, and performs one final deterministic full-scale replay. Public standalone BK2/BK3/BK4 audit functions retain their full digest and replay contracts; there is no public audit bypass. Generation and verification counters confirm the stated invocation and hashing counts.
+
+Hash compatibility: **109/109** legacy FNV-1a string cases pass, and **114** streaming canonical-value equivalence cases pass. New cases cover object keys `1`, `2`, `10`, nested numeric keys, mixed keys, `0`, `4294967294`, `4294967295`, leading-zero, negative and decimal-looking keys. The streaming traversal now matches historical `JSON.stringify` integer-index key ordering while retaining lexical insertion order for other keys.
+
+The same heterogeneous 100-rider **10 km** fixture before optimization measured generation **33,744.6 ms**, audit plus mandatory replay **192,093.6 ms**, separate replay **not separately instrumented in that baseline**, receipt JSON **322,352,798 bytes**, sampled peak RSS **312,942,592 bytes**. After receipt compaction, nested replay consolidation and audit traversal optimizations, the corrected/full-audit rerun measured generation **22,955.5 ms**, audit plus mandatory replay **40,742.1 ms**, separate replay **23,546.2 ms**, JSON receipt **317,250,711 bytes**, and sampled peak RSS **319,340,544 bytes** for the whole profile command. The sample is OS process working set polled every 100 ms, not heap. It covered the admission/topology controls plus the profile fixture. At 10 km the legacy-expanded echelon section would be **5,107,098 bytes**, versus **4,960 bytes** of compact references (savings **5,102,138 bytes**; total receipt reduction **5,102,087 bytes** including version-envelope overhead).
+
+The 100-rider **100 km** stage passed full independent audit and deterministic replay: **522 ticks / 3,159 slices / 7 splits / 0 contacts**, 100 classified finishers, finish span **3,465.511678 seconds**. Generation **107,722.5 ms**; audit plus mandatory deterministic replay **181,590.2 ms**; separately measured replay **98,285.7 ms**; serialized JSON **1,725,453,080 bytes**. OS working-set polling every 100 ms sampled a peak of **408,313,856 bytes**; phase heap was **104.7 MiB after generation / 237.3 MiB after audit**. Receipt reference compaction reduced the expanded echelon evidence section from **47,874,021 bytes** to **177,661 bytes** (savings **47,696,360 bytes**). Independent counters: generation **1** physical simulation / **1** full-scale runner / **5** canonical value traversals / **1** BK6 receipt-hash operation; audit **1 / 1 / 8 / 2**; separate replay **1 / 1 / 5** hash traversals. Generation includes receipt construction. Audit time includes its mandatory full deterministic replay; replay-only is a separate additional verification run. The profile metrics also reported one generation and one simulation for each requested phase; no simulation invocation was skipped.
+
+The corrected chronology audit exposed and fixed a brace/scope defect: tick-level incident and separation assertions had fallen outside the chronology loop, so an adversarial crosswind exposure counter was rejected only at final replay. The verifier now independently reconstructs all per-rider exposure over every slice and rejects this rehashed tampering at the exposure assertion. The BK3 suite passes **4/4** after the correction. Other offline suites: BK2 **4/4**, BK4 **4/4**, BK5 **4/4**, legacy AH/BH tour **4/4**; BK6 default admission/topology checks **2/2 implemented groups pass** (no claims for unimplemented groups 3/4). Hash cases pass as above. Production build and translation validation pass; CRLF-aware whitespace checks pass. The stale Browserslist data notice is informational.
+
+Exact-base/review TypeScript 5.9.3 comparison used the same `tsconfig.json`, compiler, dependencies and 8 GiB Node heap. Base: exit **1**, **2,488 diagnostics / 4,800 lines**. Review: exit **2**, **2,485 diagnostics / 4,797 lines**. The normalized comparison has **9 line-level differences** and **3 full-message multiset differences**: three inherited TS2737 BigInt-literal diagnostics disappeared; one existing TeamState diagnostic moved one source line; two existing breakaway test union diagnostics have root-path truncation variants. No new BK6 source/test diagnostics were identified, but exact diagnostic parity is **not** claimed and TypeScript remains non-clean. Detailed diff output is preserved in `.bk6-test-build/`.
+
+No 150-rider, 200-rider full-distance or 21-stage BK6 Grand Tour was attempted. The 100 km threshold has passed, but same-tick multi-contact/sequential recomputation, these larger stages, tour carryover and BK6 acceptance groups 3/4 remain blockers to full-scale acceptance. This task does not change the owner-verified baseline or formal checklist.
+
+Windows CMD reproduction from the BK6 worktree (bundle steps use the existing shared `node_modules`):
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCanonicalHashFastPathAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\hash.mjs
+node .bk6-test-build\hash.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedGroupPursuitAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk2.mjs
+node .bk6-test-build\bk2.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3.mjs
+node .bk6-test-build\bk3.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4.mjs
+node .bk6-test-build\bk4.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedMultistageAccountingAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk5.mjs
+node .bk6-test-build\bk5.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusMultistagePhysicalTourAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-tour.mjs
+node .bk6-test-build\legacy-tour.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6.mjs
+node --max-old-space-size=8192 .bk6-test-build\bk6.mjs --offline-only
+node --max-old-space-size=8192 .bk6-test-build\bk6.mjs --offline-only --profile-10km
+node --max-old-space-size=8192 .bk6-test-build\bk6.mjs --offline-only --full-distance-100
+npm.cmd run build
+node .bk6-test-build\compare-ts.mjs
+git -c core.whitespace=cr-at-eol diff --check
+```
+
+## 043BK.6-B individual workload receipt compaction and full-distance matrix (2026-12-07)
+
+Continued on `review/043bk6-full-scale-physics-stress` from owner-published commit `20ffb80ae9cfbda73a67a34a2d42e3da081385d6`, exact `origin/main` base `da62e83cbe349b6d0416ff096958e08d2c38750f`. Owner-verified acceptance stays **330/330**; the fixed checklist stays **49/60**. Changes are local and unmerged.
+
+### Receipt and audit change
+
+BK6 now emits receipt version `043BK6_compact_physical_workload_refs_v2`. Each individual workload slice stores only `sliceRef` (`raceSecond`, `groupId`, `riderId`, `sliceIndex`, `fromSecond`, `toSecond`), `grossCost`, `efficiencyMultiplier` and `uncappedCost`. Its full movement, group, terrain, weather, shelter, formation and surface witnesses remain once on the canonical physical movement slice. BK1–BK5 and other non-BK6 paths keep the prior expanded records by default.
+
+The BK6 independent audit requires a one-to-one ordered reference for every rider workload slice and verifies rider and group identity, index, chronology, interval boundaries, arithmetic and energy deduction against the referenced canonical movement slice before replay. Rehashed missing, duplicate, reordered, cross-group, cross-rider and forged-value references reject. A bounded fixture also verifies the byte-delta meter against materialized compact and expanded JSON arrays. The final implementation retains one mandatory deterministic full-scale replay; internal nested physical/audit assertions reuse that replay while public legacy audit entry points retain their existing contract. No caller-controlled audit bypass exists.
+
+The BK6-only combined weather/rotation timeline limit is 2,048 to admit the long-stage fixture; earlier modes still default to 512. This does not change weather, movement, energy or physics coefficients.
+
+### Controlled benchmarks
+
+The 100-rider/10 km fixture was restored to its prior 46-tick, 89-slice schedule before comparing it. The prior owner-reported reference was 38,180.3 ms generation, 230,170.3 ms audit plus mandatory replay and 322,352,798 serialized bytes. Current run: **1,241.0 ms** generation; **12,418.4 ms** audit plus mandatory replay; **1,192.5 ms** separately measured replay; **6,162,712 receipt bytes**. The previously duplicated individual-workload arrays are exactly **312,267,575 bytes** in the expanded projection and **1,179,567 bytes** compact, for **311,088,008 duplicated physical-evidence bytes removed**. The projected whole receipt with those workload records expanded is 317,250,720 bytes; earlier echelon compaction explains the remaining difference from the owner reference. Sampled process RSS was **306 MiB** at 100 ms sampling, 187 samples. Full audit and exact replay passed.
+
+The restored 100-rider/100 km fixture matches the prior race geometry and event counts: **522 ticks, 3,159 slices, seven crosswind splits, zero contacts, 100 classified finishers**, 3,465.511678-second finish span. Current run: **10,881.8 ms** generation; **74,623.5 ms** audit plus mandatory replay; **10,726.0 ms** separate replay; **59,213,740 receipt bytes**. Expanded workload arrays project to 1,676,708,502 bytes versus 10,469,153 compact; **1,666,239,349 bytes** of repeated movement evidence are removed. Projected expanded receipt is 1,725,453,089 bytes, within nine bytes of the earlier 1,725,453,080-byte receipt (version-envelope difference). Expanded echelon evidence is 47,874,021 bytes versus 177,661 compact. Sampled RSS peak: **445 MiB**, 1,043 samples at 100 ms. Full independent audit and replay passed.
+
+Full BK4 synthetic stages also passed:
+
+| Field / distance | Ticks / slices | Actual events and coverage | Generation | Audit + mandatory replay | Separate replay | Receipt JSON | Sampled peak RSS |
+|---|---:|---|---:|---:|---:|---:|---:|
+| 150 riders / 150 km | 781 / 4,713 | 6 crosswind splits, 1 physical contact, incident onset/repair/helper pickup, 150 non-neutral equipment adjustments, 523 wet-cobble slices, 3 weather regimes, all riders classified | 23,602.6 ms | 211,142.6 ms | 23,235.6 ms | 125,148,274 B | 659 MiB |
+| 200 riders / 200 km | 1,047 / 6,345 | 6 crosswind splits, 1 physical contact, incident onset/repair/helper pickup, 200 non-neutral equipment adjustments, 694 wet-cobble slices, 3 weather regimes, all riders classified | 40,644.1 ms | 447,008.8 ms | 42,344.3 ms | 219,095,283 B | 944 MiB |
+
+Both full stages passed the independent receipt audit and deterministic replay. The 150 km workload duplication projection is 5,353,530,374 bytes; the 200 km projection is 12,159,818,622 bytes. The 200 km provisional target of generation + independent audit/replay within **120 seconds is not met** (487.7 seconds combined). Its sampled RSS target of **under 2 GiB passes**. Reported audit time includes its mandatory replay; separate replay is one additional run, not part of that acceptance call. Every measured phase records one physical simulation and one full-scale runner. Generation: 5 canonical traversals / 1 BK6 receipt hash; audit: 8 canonical traversals / 2 BK6 receipt-hash operations; separate replay: 1 simulation / runner / 5 canonical traversals. No nested second full simulation occurs inside audit.
+
+### Final verification
+
+- BK6 focused admission/topology and compact-reference acceptance: **2/2 implemented groups pass**; 48-rider cap fixture forms 8 groups with 7 splits and audits under deterministic replay. This adds no owner-verified native groups. No multi-contact tick is demonstrated; sequential/chained same-tick contact remains unsupported and fail-closed.
+- Existing offline regression matrix: **37/37 PASS**. Separate BK4 incident/equipment, BK5 accounting and legacy AH/BH tour suites: **4/4 each PASS**. Hash tests: **109/109 legacy FNV cases and 114 streaming equivalence cases PASS**.
+- `npm.cmd run build`: **exit 0**; translation check covered 8 languages, 2 strict namespaces and 8 Premium source files. Existing stale Browserslist database notice is informational.
+- CRLF-aware `git -c core.whitespace=cr-at-eol diff --check`: **exit 0**.
+- Full TypeScript 5.9.3 exact-base/review comparison used the exact `origin/main` worktree, same `tsconfig.json`, compiler, dependency tree and 8 GiB heap: base **exit 1 / 2,488 diagnostics / 4,800 lines**; review **exit 1 / 2,485 diagnostics / 4,797 lines**. There are 9 line-level differences and 3 normalized message multiset differences: the review removed three inherited BigInt-target diagnostics; one existing TeamState error shifted a source line; two inherited union diagnostics differ only in truncated checkout-path variants. No new diagnostic was introduced by this work. TypeScript remains non-clean and this is not exact output parity.
+
+### Remaining BK6 limits
+
+The required individual full-distance stage matrix (100/100, 150/150 and 200/200) now passes locally. The 200-rider provisional runtime target fails, as reported above. Same-tick multiple contact/chained trajectory recomputation remains incomplete. The 3,000+ km 21-stage BK6 Grand Tour, reduced-field BK6 multistage continuation and full tour fatigue/resource/equipment/GC evidence were not run in this assignment. Keep the BK6 package incomplete and the owner baseline/checklist unchanged. No production service, hosted database, deployment, merge or remote push was used.
+
+### Windows CMD reproduction
+
+Run from the BK6 worktree. The shared `node_modules` directory is one level above it.
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=./.bk6-test-build/bk6.mjs
+node --max-old-space-size=8192 .bk6-test-build\bk6.mjs --offline-only
+node --max-old-space-size=8192 .bk6-test-build\bk6.mjs --offline-only --profile-10km
+node --max-old-space-size=8192 .bk6-test-build\bk6.mjs --offline-only --full-distance-100
+node --max-old-space-size=8192 .bk6-test-build\bk6.mjs --offline-only --full-distance-150
+node --max-old-space-size=8192 .bk6-test-build\bk6.mjs --offline-only --full-distance-200
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCanonicalHashFastPathAcceptance.ts --bundle --platform=node --format=cjs --outfile=.bk6-test-build\hash.cjs
+node .bk6-test-build\hash.cjs --offline-only
+npm.cmd run build
+node .bk6-test-build\compare-ts.mjs
+git -c core.whitespace=cr-at-eol diff --check
+```
+
+## BK6-B contact verification step 1 — controlled disjoint-contact component (2026-12-08)
+
+Branch: `review/043bk6-full-scale-physics-stress`; base/head before this focused change: `3563cbe2f95d1afa3fb911e85a9b0f53e0f89607`. This acceptance component uses four controlled opening groups arranged as two spatially separated pursuit pairs. It invokes the existing BK6 `bk2Movement`, `bk2Work`, and piecewise physical contact solver. It emits no race receipt and does not change complete-race semantics.
+
+Observed contacts in a 30-second tick: pair A at **3.7037037037 s / 1.0268930041 km**, pair B at **7.4074074074 s / 4.0537860082 km**. Both pairs merged with four riders, then completed recomputed remaining movement. Independent component audit reconstructed the trajectory intersections, membership, complete 30-second per-rider movement coverage, uncapped workload and terminal reserves. Rejected controls: omitted contact, duplicate contact, and reversed chronological ordering.
+
+Verification: focused native BK6 acceptance bundle compiled with the existing local esbuild binary; `node .bk6-test-build\bk6-disjoint.mjs --offline-only` exited **0**. Existing short controls passed: BK6 admission, compact V2 receipt/reference adversarial checks, the 24-rider natural split/contact fixture, and the 48-rider eight-group cap/audit. This run does **not** establish two contacts in a complete naturally formed race. Sequential/chained contacts, full-distance reruns, build, regression matrix, and TypeScript comparison were intentionally not run under this narrowly scoped assignment.
+
+Windows CMD reproduction from the isolated BK6 worktree:
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-disjoint.mjs
+node .bk6-test-build\bk6-disjoint.mjs --offline-only
+```
+
+This component result is local review evidence only. The owner-verified baseline remains **330/330** and the formal checklist remains **49/60**. Same-tick contacts in a complete naturally formed race remain an acceptance gap.
+
+## BK6-B contact verification step 2A — shared disjoint-contact foundation (2026-12-08)
+
+Continued from `ec176d527e13a041effbff0b6b7049ab0761d168`. The BK6 race runner and controlled opening-state component now call the same internal contact candidate detector (pursuit direction, piecewise physical intersection, finish exclusion, stable chronological ordering) and disjoint pair processor (per-group prefix, workload, merged state, remainder movement, exposure and one tick-terminal reserve cap). Incident phase changes and receipt-row assembly remain runner-owned. The independent component auditor reconstructs candidates and outputs separately and does not invoke the shared scheduler or processor.
+
+The original controlled contacts remain **3.703704 s / 1.026893 km** and **7.407407 s / 4.053786 km**. Prefix duration now uses the actual follower or target path for each rider. An exact 30-second tick-boundary control accepted both disjoint contacts and deferred merged movement until the next tick. A finish-boundary control confirmed that contact at rider finish remains excluded. Independent negative controls rejected forged membership, contact time, energy and movement duration, plus omitted, duplicated and incorrectly ordered contacts.
+
+Only the focused BK6 bundle and short offline controls were run: esbuild succeeded; `node .bk6-test-build\bk6-shared.mjs --offline-only` exited **0**. The suite retained the existing short BK6 natural split/contact control and the 48-rider group-cap audit. No full-distance, Grand Tour, broad regression matrix, or build/TypeScript work was run. The naturally formed full-race two-contact requirement and chained contacts remain open. Owner acceptance remains **330/330**; checklist remains **49/60**.
+
+Windows CMD reproduction from the isolated BK6 worktree:
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-shared.mjs
+node .bk6-test-build\bk6-shared.mjs --offline-only
+```
+
+## BK6-B contact verification step 2B — sequential contact execution foundation (2026-12-08)
+
+Continued on `review/043bk6-full-scale-physics-stress` from owner-tested commit `000a6cf344d26ee5a4320a2b88f1b2ac06fbe02c`. Extracted one chronological scheduler used by the full race runner and controlled components. Each iteration selects the earliest contact from current trajectories, finalizes both source prefixes, creates the merged contact state, aliases consumed pursuit targets, and calculates a provisional remainder trajectory. A later contact recomputes movement from the merged group. Provisional suffix workload/state is not accumulated; only contact prefixes and the final surviving suffix contribute to component energy and duration. Production suffix accounting now runs in a separate finalizer after scheduling. Simultaneous connected contacts fail closed. The complete-race runner also rejects a same-tick contact that reuses a merged participant because the independent receipt auditors still reject that topology; those auditors and their protections were not weakened.
+
+Controlled opening-state fixture: group A physically caught B at **3.5087719298 s / 1.0249512671 km**. The recomputed merged group then physically caught C at **3.5789473684 s / 1.0255502924 km**. The first event is classified as incidental physical contact because B already targeted C; after merge the target alias resolves to C, and the second event is an eligible pursuit rejoin under the existing wind rule. All eight riders appear once in the final merged membership. The suffix begins at the second contact; each rider's finalized movement totals exactly 30 seconds; final distance equals the recomputed suffix distance; and each reported energy is the original tick reserve less the sum of finalized workload intervals, with one terminal floor. This is a controlled component demonstration, not a naturally formed complete-race acceptance fixture and not a receipt accepted by the full-race auditors.
+
+Verification scope was limited as requested. The focused offline bundle compiled with local esbuild and exited **0**. It passed BK6 admission controls, the preserved two-pair disjoint component and its independent negative controls, the new sequential component assertions, compact V2 adversarial checks, the 24-rider natural split/contact short race, and the 48-rider/eight-group independent audit. Final observed short-control timings: 24-rider generation 84.9 ms; 48-rider generation 236.9 ms and audit/replay 1225.2 ms; sampled RSS was 298 MiB (non-benchmark single-run measurements; timings and RSS vary). No full-distance, Grand Tour, broad regression matrix, app build or TypeScript comparison was run.
+
+Windows CMD reproduction from the isolated BK6 worktree:
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2b.mjs
+node .bk6-test-build\bk6-step2b.mjs --offline-only
+```
+
+Owner acceptance remains **330/330** and the formal checklist remains **49/60**. Step 2B provides the shared execution foundation only. Independent chained-contact receipt auditing and complete naturally formed same-tick multi-contact races remain open for later steps.
+
+## BK6-B contact verification step 2C – independent chronological chained-contact audit (2026-12-08)
+
+**Scope.** Continued from task-start commit `97d199c638145fe961a5ac4071916dcd8050cebe` on `review/043bk6-full-scale-physics-stress`. Added an internal acceptance auditor for controlled BK3 chained-contact evidence. The auditor independently reconstructs candidate intersections and event order with its own chronology loop; it does not call `scheduleChronologicalContactPairs`, `detectDisjointContactCandidates`, or `executeDisjointContactPair`. It uses the existing physical movement/contact and canonical energy primitives, and independently calculates event membership/aliases, path intervals, rider workload and energy.
+
+**Controlled chain.** The accepted synthetic A→B then merged-AB→C fixture reported first contact **3.5087719298 seconds / 1.0249512671 km**, then **3.5789473684 seconds / 1.0255502924 km**. The second trajectory starts from the first merged state. All eight riders finish the 30-second tick in one membership; each rider has exactly 30 seconds of finalized movement, and workload is charged once from that rider’s original tick reserve. A second alias fixture confirms an unaffected pursuit edge to a consumed opening group resolves to the new merged identifier, and the next contact references that current identifier.
+
+**Independent/adversarial coverage.** The auditor reconstructs opening roster and directed targets, physically recomputes the earliest contact, resolves aliases after consumed-group transitions, checks exact contact metadata and merged membership, validates recomputed remaining slices, recalculates workload per slice with the canonical factor order, checks chronological interval adjacency and full tick/finish duration, and reconciles each rider’s uncapped cost and terminal reserve. Focused negative controls reject omitted or reversed second contact, incorrect merged membership, stale group/contact target IDs, forged contact position, tampered remaining trajectory, duplicated movement interval/workload, a shortened tick, changed workload and false terminal reserve. Simultaneous connected ambiguous contacts remain rejected; disjoint-contact and finish/tick-boundary tests remain in the focused suite.
+
+**Focused verification.** Offline esbuild bundle compilation succeeded. `node .bk6-test-build\bk6-step2c-current.mjs --offline-only` exited **0**. It passed BK6 admission and roster controls (2, 8, 23 and 24 riders), controlled disjoint-contact tests, the sequential scheduler and independent audit including alias tests, compact V2 adversarial checks, the 24-rider short natural split/contact control and the 48-rider/eight-group independent cap control. The last run measured the 48-rider/111-tick control at 985.1 ms generation and 2717.2 ms audit/replay, sampled peak RSS 263 MiB; these are variable short-control observations, not full-distance benchmarks.
+
+**Legacy receipt parity.** Generated the same synthetic BK2 pursuit/contact race, BK3 baseline race and BK4 incident/contact race from task-start `97d199c638145fe961a5ac4071916dcd8050cebe` and the review tree. Canonical receipt hashes match exactly: BK2 `46cb82be69d27675`, BK3 `759b80c5036471bb`, BK4 `dc5d5ca75cb9ea15`. BK2 and BK4 are eventful fixtures; the BK3 comparison is its existing deterministic fixture. A separate older pre-scheduler commit is not used as the parity baseline.
+
+**Full-race integration review and limitation.** No chained receipt was enabled. The full race scheduler call remains `allowSequential:false` (runner near line 980). BK2 `auditCombinedGroupPursuitCore` requires both contact source IDs to exist in tick-opening `activeState` and each source to be consumed only once (`contactSources`, around lines 1798–1807); a second event whose source is the just-created merged group cannot pass. It also requires a single row per group ID in the tick (`rowByGroup`, around lines 1601–1602), while chained-contact receipts need a time-ordered sequence of prefixes and a final suffix for the merged identity. BK3 `auditCombinedCrosswindChronology` reconstructs exposure/split state from tick-opening groups and treats contact source groups as consumed, so it does not reconstruct exposure/cooldown and dropped cohorts through a newly merged group entering a later event (around lines 1923 and 2023–2040). Deterministic replay alone is not sufficient to replace these independent audit guarantees. The BK4 path composes these BK2/BK3 checks; incident-related chained contacts therefore remain fail-closed. Step 2C closes only the independent controlled-component audit foundation, not complete-race integration or natural-race acceptance.
+
+**Scope exclusions.** No full-race chained receipt, naturally formed chained-race search, full-distance benchmark, performance optimization, Grand Tour work, build, TypeScript comparison or broad regression matrix was attempted. Owner acceptance remains **330/330**; the formal master checklist remains **49/60**.
+
+**Windows CMD reproduction (focused local evidence).**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2c-current.mjs
+node .bk6-test-build\bk6-step2c-current.mjs --offline-only
+git diff --check
+```
+
+## BK6-B contact verification Step 2D – absolute-time audit correction and integration review (2026-12-08)
+
+**Verified improvement.** Corrected the controlled independent sequential auditor’s time model: path offsets remain tick-relative, while weather lookup and emitted `evaluatedAtSecond` values use `tickSecond + offset`. Its opening eligibility evaluation now uses offset zero. This removes the prior error where nonzero ticks looked up weather at local offsets (and treated the absolute tick opening as a path offset).
+
+**Nonzero-time fixture.** A controlled BK3 chain starts at race second 120 and crosses a synthetic weather transition at 122 seconds (wind shifts from calm to 18 km/h crosswind). It physically contacts at **123.5155920942 s** and **123.5860847498 s**. The independent audit accepts the chain, verifies absolute timestamps, checks the second merged-group eligibility at the first contact time (18 km/h crosswind, 15 km/h threshold, ineligible), verifies the changed source weather snapshot in recomputed movement, and rejects slices crossing the weather boundary. The original 0-second controlled chain and alias transition controls still pass.
+
+**Final focused verification.** The offline esbuild bundle compiled; `node .bk6-test-build\bk6-step2d-final.mjs --offline-only` exited **0**. It passed BK6 admission, disjoint and sequential controlled components, nonzero-time/weather boundary audit, alias reconstruction, compact V2 adversarial checks, the 24-rider short natural split/contact control and the 48-rider/eight-group audited control. The final run measured the 48-rider/111-tick control at 4396.8 ms generation, 13712.1 ms audit/replay, and 272 MiB sampled RSS; these are variable short-control measurements, not performance benchmarks. `git diff --check` passed. The first exploratory assertions had assumed unchanged contact offsets under a wind change and incorrectly looked for the source weather ID in the combined-snapshot field; those assertions were corrected to validate the actual absolute timestamps and source snapshot field. No full-distance, broad regression, application build or TypeScript comparison was run.
+
+**Required pre-refactor hash comparison (same synthetic fixtures run at `3563cbe2f95d1afa3fb911e85a9b0f53e0f89607` and the corrected review tree).** All required hashes match exactly: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. The first divergence before correction was the BK2 contact position: historical `2.8179567238616428` km versus `2.817956723861643` km at the same `380.24577643659666` s contact time. Restoring the historical absolute-time-to-relative-offset operation order in `bk2PathAt` eliminated the one-ULP difference and restored the downstream BK2 and BK4 receipt hashes. No rounding, reference receipt edits or assertion weakening was used.
+
+**Full-race sequential integration is not enabled.** The race runner now shares the chronological receipt-row constructor for its currently admitted disjoint-contact mode. The controlled BK3 component also uses it to emit source prefixes and only final surviving suffixes, omitting superseded provisional suffixes and recording lifecycle times. However the full BK2/BK3 auditors still do not accept or independently reconstruct the chained row ledger: BK2 indexes one group row per ID and expects opening-state contact sources; BK3 reconstructs exposure, formation, cooldown and splits from tick-opening groups. `allowSequential:false` remains in the full race runner; deterministic replay is not a substitute for those audits, and BK4 sequential incidents remain fail-closed. Ambiguous connected simultaneous contacts also remain refused.
+
+### BK6-B Step 2D legacy contact arithmetic correction (2026-12-08)
+
+The legacy contact coordinate now follows the exact historical arithmetic for contacts between opening trajectories: `bk2PathAt` receives absolute race time and converts it back to a relative movement offset before interpolation. Sequential contacts with nonzero per-group offsets retain their existing relative-offset path. This restores the one-ULP contact coordinate difference without rounding or changing fixtures.
+
+The exact pre-contact baseline `3563cbe2f95d1afa3fb911e85a9b0f53e0f89607` and corrected review tree produced identical hashes on the same fixtures: BK2 `72635c295073dc23` (contact 380.24577643659666 s / 2.8179567238616428 km), BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. The first pre-fix divergent field was BK2 contact `atKm` (`2.817956723861643` km in the review tree); no first divergent receipt field remains after correction.
+
+**Focused verification:** `node .bk6-test-build\bk6-legacy-contact.mjs --offline-only` exited 0. It passed BK6 admission, disjoint contacts, nonzero-time/weather sequential component, independent chronology adversarial checks, compact workload-reference checks, natural topology and the audited eight-group cap. The three hash harnesses also exited 0 with the values above. `git diff --check` passed before commit. The temporary baseline worktree and hash harness source files were removed. A final fresh esbuild invocation from the nested review worktree was blocked by its ancestor-directory access boundary; the current-source offline bundle built earlier in this task was executed successfully. Full-race sequential contacts remain fail-closed; no full-distance, broad regression, application build or TypeScript comparison was run.
+
+**Windows CMD reproduction.**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2d-current.mjs
+node .bk6-test-build\bk6-step2d-current.mjs --offline-only
+git diff --check
+```
+
+Owner acceptance remains **330/330**; formal checklist remains **49/60**. No full-race chained receipt was accepted.
+
+## BK6-B Step 2D.1 â€“ chronological contact receipt construction (2026-12-08)
+
+Added `constructChronologicalContactReceiptRows`, shared by the full race runner and controlled sequential component. It emits each consumed group's finalized prefix from its actual creation time through consumption, and emits suffix movement only for merge identities that remain in the scheduler's final paths. Provisional merged suffixes used to search for later contacts are never copied. The builder retains compact V2 workload references, movement slices and BK3 pursuit/exposure witnesses; chained component rows also carry the original tick opening reserve, cumulative uncapped cost and actual terminal reserve on each rider's last row. Lifecycle evidence records creation, consumption, end/finish and final-topology membership. The runner still calls the scheduler with `allowSequential:false`.
+
+The independent controlled auditor separately reconstructs each expected chronological row and lifecycle from its own contact solve and workload arithmetic. It checks row membership/timing, compact slice references, per-segment energy continuity, one tick-terminal reserve, no superseded suffix, final topology and full per-rider interval coverage. Tests reject a provisional duplicate suffix, a forged creation time, missing intermediate movement and a mutually adjusted but incorrect cumulative workload/reserve. The alias fixture is included.
+
+**Verification:** rebuilt and ran `tests/uraniusCombinedFullScalePhysicsAcceptance.ts` with `--offline-only`; exit **0**. Disjoint exact tick-boundary contacts, chained contacts at 3.5087719298 s / 1.0249512671 km and 3.5789473684 s / 1.0255502924 km, the nonzero-time weather transition and independent adversarial controls passed. Exact synthetic legacy fixture hash comparison against the pre-contact baseline: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`; all equal the approved values. Full-distance tests, broad regression matrix, app build, TypeScript comparison and full-race sequential receipt acceptance were not run.
+
+**Windows CMD reproduction.**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2d1.mjs
+node .bk6-test-build\bk6-step2d1.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd .bk6-test-build\legacy-hashes-current.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\current-legacy-hashes.mjs
+node .bk6-test-build\current-legacy-hashes.mjs
+git diff --check
+```
+
+The prior Step 2D.1 checkpoint kept the hash harness and fixtures as local untracked artifacts under `.bk6-test-build`. Step 2D.2A adds the sanitized synthetic fixtures and executable hash harness under `tests/fixtures/bk6-legacy/` and `tests/`. They are acceptance-test inputs, not application data. Owner acceptance remains **330/330** and formal checklist remains **49/60**.
+
+### BK6-B Step 2D.2A - full-race chronological state integration (2026-12-08)
+
+The full race runner now commits contact state from scheduler-surviving paths only. Processed merge rows are retained as chronological receipt history, while consumed intermediate identities are excluded from next-tick topology. The shared finalization step applies terminal rider energy from finalized contact prefixes plus the surviving suffix only; it carries exposure and finish timestamps from that finalized movement and reconciles every active rider's tick workload against opening energy before advancing state. Unaffected opening groups remain handled by their original finalized movement path, and valid tick-end splits remain represented by their split child groups.
+
+The controlled sequential component now uses the same state-finalization step and returns the declared chronological receipt rows and lifecycle fields. Tests verify intermediate merge creation/consumption, survivor-only topology, roster uniqueness, once-only reserves and adversarial duplicate-membership/terminal-energy rejection. Full-race sequential contacts remain disabled pending the independent full-race BK2/BK3 audit. Focused offline BK6 acceptance passed, including natural topology controls. Committed synthetic legacy fixtures reproduce exact hashes: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. See `tests/uraniusBK6LegacyReceiptHashAcceptance.ts` and `tests/fixtures/bk6-legacy/`.
+
+**Step 2D.2A reproduction (Windows CMD, repository root):**
+
+```cmd
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2d2a.mjs
+node .bk6-test-build\bk6-step2d2a.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes.mjs
+node .bk6-test-build\legacy-hashes.mjs
+git diff --check
+```
+## BK6-B Step 2D.2B - BK2 independent chronological race audit (2026-12-08)
+
+Implemented the receipt-only `auditBK2ChronologicalContactRows` transition auditor. It reconstructs active identities from frozen tick-opening groups and chronological rows, independently solves each physical intersection, follows target aliases, records creation/consumption, rejects a reused consumed identity, and checks local and cumulative energy. It is called by the full `auditCombinedGroupPursuitCore` and by the controlled BK6 sequential component auditor. The component and alias fixtures therefore exercise the same independent BK2 audit with their actual chronological receipt rows, without calling the production scheduler from the audit.
+
+The full runner still uses `allowSequential:false`. BK3 crosswind/exposure chronology integration remains the required next gate before full-race sequential contacts can be enabled; BK4 chained incidents remain excluded. Focused offline BK6 acceptance passed, including sequential and alias receipts, omission/order/stale-identity/membership/workload/reserve attacks, full short-race audit controls and disjoint/nonzero-time weather tests. The committed legacy harness passed 3/3 with exact hashes: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. Whitespace check passed. No full-distance, broad regression, deployment or hosted test was run.
+
+Windows CMD reproduction from the isolated worktree:
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2d2b.mjs
+node .bk6-test-build\bk6-step2d2b.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes.mjs
+node .bk6-test-build\legacy-hashes.mjs
+git diff --check
+```
+
+## BK6-B Step 2D.2C - independent BK3 crosswind chronology (2026-12-08)
+
+Added the receipt-only `auditBK3ChronologicalExposureRows` reconstruction and wired it into the full BK3 crosswind chronology audit and the existing controlled sequential-component audit. It follows each rider's crosswind recovery/exposure and cobble exposure across source prefixes, merge creation and any later contact; rejects consumed identities; checks absolute weather intervals; and independently derives contact eligibility at the group's actual creation time. For opening groups, eligibility retains the originally evaluated target while the contact target must resolve through current aliases. For intermediate merged rows, creation-time eligibility is recomputed from the then-current target, position and weather. It verifies formation slot wind, complete per-rider shelter factors, and zero cooldown/no split transition on merge rows. The auditor does not call the production scheduler.
+
+Controlled sequential, alias and nonzero-time weather fixtures pass this BK3 audit. A mixed-surface sequential fixture crosses severe cobbles after the chain. Adversarial component receipts are rejected for forged exposure, shelter, stale eligibility, cooldown, absolute weather time, split state and consumed-group lifecycle. Existing BK2 chronology adversaries and the short natural-topology/eight-group controls also pass.
+
+**Verification:** focused `uraniusCombinedFullScalePhysicsAcceptance.ts --offline-only` exited 0. Directly affected `uraniusCombinedCrosswindEchelonAcceptance.ts --offline-only` exited 0 (**4/4** groups). Legacy hash harness exited 0, 3/3 exact values: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. Focused control reports 330/330 owner-verified acceptance unchanged; formal checklist remains 49/60. No full-distance, full regression matrix, app build, hosted tests, or full-race chained receipt was attempted.
+
+**Remaining full-race audit gate:** `runCombinedGroupPursuitCore` still passes `allowSequential:false`. An outer BK2 contact check in `auditCombinedGroupPursuitCore` continues to solve contact offsets relative to the tick opening, although a later merged source row starts at its creation time; the independent BK2 chronology helper separately handles this correctly, but the outer check must be adapted before full-race chains can pass. BK3 same-tick split processing remains limited to tick-opening groups; merged-row split transitions are explicitly rejected. Mandatory full-race deterministic replay for a chained receipt has therefore not been demonstrated. BK4 incident-related chains remain fail-closed.
+
+**Windows CMD reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2d3.mjs
+node .bk6-test-build\bk6-step2d3.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-step2d3.mjs
+node .bk6-test-build\bk3-step2d3.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-step2d3.mjs
+node .bk6-test-build\legacy-step2d3.mjs
+git diff --check
+```
+
+## BK6-B Step 2D.4 — full-race chained contact attempt (2026-12-08; incomplete)
+
+The production scheduler remains fail-closed for chained contacts. The receipt auditors and deterministic replay were not bypassed. A bounded set of 20 deliberately constructed short-route variants (24 riders, fixed 30-second world ticks, 6 km) was tested through the actual BK6 runner. Nine variants passed evidence validation; none formed a physical contact, so none could produce a chained receipt. Eleven variants were rejected by evidence validation during fixture setup. The existing valid 6 km race remains single-contact: three natural splits and one contact at `288.45332321957073` seconds / `2.143899210124686 km`; the required chain was not observed.
+
+The focused BK4 suite exposed two audit compatibility defects on its real helper-pickup/rejoin race. First, the BK3 merged-row validation treated an incident helper-pickup merge's inherited parent target as null. The independent audit now uses the controlled incident parent's identity for that transition. Second, BK2 geometry differed from the physical helper-pickup contact by a floating residual of `-5.551115123125783e-17 km` at the recorded endpoint (`180.46391752577318 s`, `0.38536315994140624 km`); opening gap was `-0.00334830468749997 km`. Both independent contact auditors now permit only an endpoint residual within `1e-12 km`, with the event time at that exact endpoint and both positions rechecked. Interior near misses remain rejected.
+
+**Verification:** BK6 focused offline controls exited 0; BK3 **4/4**; BK4 **4/4**, including natural helper pickup, parent rejoin, and the depleted no-catch case; legacy hash harness **3/3** with exact values BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. No full-race chained receipt was constructed, independently audited, or replayed. Full-distance benchmarks and broader regressions were not run.
+
+**Blocker:** the runner still passes `allowSequential:false` at `combinedSurfacePhysicalStage.ts:1068`. If a contact candidate uses a merge-created group, the scheduler refuses it at `combinedSurfacePhysicalStage.ts:887` with `overlapping connected contacts require sequential independent audit support and remain fail-closed`. Since the bounded fixture attempts did not produce such a candidate, the actual full-race chained BK2/BK3 audit-and-replay path remains unverified. Keep sequential contacts disabled. Owner acceptance remains 330/330; formal checklist remains 49/60.
+
+## BK6-B Step 2D.3 — outer BK2/BK3 chronological integration (2026-12-08)
+
+The outer BK2 receipt audit now checks contacts across the actual overlap of each source row's absolute `[fromSecond,toSecond]` interval. Its independent piecewise intersection solver uses absolute slice weather boundaries, resolves pursuit aliases created by earlier contacts, validates exact memberships and merge identities, and checks the in-tick merged suffix or tick-boundary next-tick continuation. It no longer derives a merged follower's horizon from the original tick opening. The final-tick boundary case accepts a boundary merge without requiring a nonexistent next tick.
+
+The BK3 merged-row audit now checks a later-participating intermediate merge's independently reconstructed eligibility at its creation time; historical one-contact merges continue to require null eligibility. A targeted tamper test rejects clearing an intermediate row's creation eligibility. BK3 state reconstruction removes both contact inputs before adding the new merge, preventing a consumed intermediate identity from surviving into the reconstructed next-tick topology. The existing runner policy only evaluates splits on tick-opening groups; merged rows are required to have no same-tick split witness, and are eligible for a new split decision on the following tick. This preserves current policy without adding split mechanics.
+
+**Verification:** focused BK6 offline acceptance exited 0, including sequential and alias components, nonzero-time weather changes, creation-time merged eligibility and consumed topology controls. BK3 offline acceptance exited 0 (**4/4** groups), including the natural single-contact rejoin fixture. Committed legacy hash harness exited 0 (**3/3**): BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. Pre-commit and committed-tree whitespace checks passed. No full-distance test was run.
+
+**Full-race chain gate remains closed:** the actual BK6 runner still passes `allowSequential:false`, so it refuses a connected same-tick contact chain before receipt construction. The BK3 natural-race acceptance exercised one physical contact, not a chain. A complete chained BK6 BK3 race receipt with independent audit and mandatory deterministic replay was therefore not demonstrated, and sequential contacts remain disabled. BK4 incident-related chains remain fail-closed. Owner acceptance remains 330/330 and formal checklist remains 49/60.
+
+**Step 2D.4 reproduction (Windows CMD):**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2d4.mjs
+node .bk6-test-build\bk6-step2d4.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-step2d4.mjs
+node .bk6-test-build\bk3-step2d4.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-step2d4.mjs
+node .bk6-test-build\bk4-step2d4.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-step2d4.mjs
+node .bk6-test-build\legacy-step2d4.mjs
+git show --check --oneline HEAD
+```
+
+## BK6 final acceptance preparation (2026-12-11)
+
+Recorded the owner-native benchmarks and verified the retained Grand Tour evidence. No default-mode full-distance race or Grand Tour was rerun.
+
+### Owner-native full-distance evidence
+
+| Fixture | Generation | Independent audit + mandatory replay | Standalone replay | Peak sampled RSS | Receipt bytes | Physical result |
+|---|---:|---:|---:|---:|---:|---|
+| 100 riders / 100 km | 4,214.4 ms | 27,609.8 ms | 4,777.1 ms | 403 MiB | 59,213,740 | 522 ticks, 3,159 slices, 7 crosswind splits, exit 0 |
+| 150 riders / 150 km (run 1) | 7,170.6 ms | 47,994.6 ms | 4,945.9 ms | 698 MiB | 125,148,274 | 781 ticks, 4,713 slices, 6 splits, 1 contact; incident, repair and helper pickup; exit 0 |
+| 150 riders / 150 km (run 2) | 6,477.5 ms | 75,189.4 ms | 8,499.4 ms | 698 MiB | 125,148,274 | Same deterministic physical counters and incident lifecycle; exit 0 |
+| 200 riders / 200 km | 11,451.1 ms | 99,539.3 ms | 9,599.5 ms | 954 MiB | 219,095,283 | 1,047 ticks, 6,345 slices, 6 splits, 1 contact; incident, repair and helper pickup; exit 0 |
+
+The 200-rider combined time was **110,990.4 ms**, below the provisional 120,000 ms target; sampled RSS was below 2,048 MiB. Both provisional individual-stage targets passed.
+
+### Retained 21-stage Grand Tour evidence
+
+Inspected `.bk6-test-build/bk6-c3a-grand-tour-1796977652348` without regenerating the tour. The manifest, successful audit marker, all 21 stored stage reports and their canonical report hashes match. The reports are in stage order; each stage receipt hash and next-stage `priorSha256` link reconciles, and the final logical tour digest matches the marker.
+
+- 21 stages / 3,360 km; 100 initial riders, 75 final GC riders and 25 actual OTL exclusions.
+- 73 separations, zero contacts; all 21 independent accounting audits and mandatory physical replays passed in both owner runs.
+- Deterministic logical tour SHA-256: `ef2370b72841bec400ee18d88e09258590de1c6daa2efd45a679c7b174954368`.
+- Packet SHA-256: `7965fc3d7ee2064df71887c3ead04cd30d387609f98acbe524894d0d9beaa747`.
+- Marker: `043BK6_C3A_GRAND_TOUR_AUDIT_COMPLETE_V1`, 21 stages, both audit/replay flags true; completion recorded 2026-12-11 08:42:18.695 UTC.
+- 1,597,832,198 logical receipt bytes; 1,597,815,975 stored stage-report bytes. All 21 manifest byte lengths and canonical report hashes match.
+- Owner-native second run: generation 140,905.5 ms, independent audit + mandatory replay 702,851.6 ms, streaming digest 42,537.1 ms, wrapper 886.8 seconds, sampled peak RSS 1,584.2 MiB; Node and wrapper exit 0. Both provisional tour targets passed.
+
+### Sequential selector full-distance coverage
+
+Added `--full-distance-100-sequential`, accepted only together with `--full-distance-100`. This executes the ordinary validated 100-rider mass-start packet with the explicit frozen BK6/BK3 selector and the normal receipt schema, independent audit, mandatory replay and standalone replay. The full-distance run completed 100/100 classifications, 522 ticks, 3,159 slices, 7 crosswind splits and zero contacts; generation 9,470.7 ms, audit + mandatory replay 59,477.2 ms, standalone replay 9,879.2 ms, 59,213,793 receipt bytes and 454 MiB sampled RSS. No sequential contact was generated.
+
+The paired full-distance comparison added below passed a deep equality check for every receipt field except selector-bound evidence and its dependent digests. Both default and explicit-selector receipts passed independent audit, mandatory replay and standalone replay. The 53-byte serialized difference is selector metadata and its dependent receipt hashes.
+
+### Verification results
+
+- Current-source 37-suite offline regression matrix: **37/37 passed**.
+- Current BK6 full-scale acceptance: passed, including explicit mode gating, ordinary mass-start admission, controlled disjoint/sequential canonical races, natural-eight-group cap and adversarial audit controls.
+- Current BK4 combined incident/equipment acceptance: **4/4 passed**.
+- Current BK5/AH/BH multistage suite: **4/4 passed**, including its existing 21-stage compact 42 km compatibility case. BK6 reduced-field/singleton and three-stage controls passed.
+- Historical receipt hashes: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`; **3/3 exact**.
+- `npm.cmd run build`: exit **0**. Translation validation passed for 8 languages, 2 strict namespaces and 8 Premium source files. Existing Browserslist data-age notice remains.
+- `git diff --check` and post-commit `git show --check` passed.
+- Exact original-base TypeScript comparison used merge-base `da62e83cbe349b6d0416ff096958e08d2c38750f` and final review sources; TypeScript **5.9.3**, same `tsconfig.json`, dependency junction and `--max-old-space-size=8192`. Base/current counts are **2,488/2,485**. Comparing complete normalized message multisets yields **0 added, 3 removed** (all inherited TS2737 BigInt-literal diagnostics in `canonicalSerialization.ts`). The earlier **2,560** figure came from a comparison using `be572625970b6464554df99fd0c6e6a3bb34c09f`, not the original BK6 base, and is superseded. The current typecheck is not clean; 2,485 inherited diagnostics remain.
+
+### BK6 requirements-to-evidence matrix — final preparation
+
+| Requirement | Evidence | Status / remaining limit |
+|---|---|---|
+| Explicit full-scale BK3/BK4 runner for 1–200 riders; actual distances 100/150/200 km | Owner-native full-distance results above; local explicit BK3 selector run for the 100 km fixture | Verified for the listed fixtures and existing admission tests |
+| Natural topology up to eight groups | 48-rider race, eight natural groups, seven splits, 111 ticks, audited | Verified; no claim that eight groups contacted |
+| Multiple disjoint contacts in one tick | Canonical controlled four-group race; two disjoint contacts, 22 continuation ticks, all 8 riders classified, independent audit/replay and rehashed adversaries | Controlled canonical evidence passed; natural mass-start case remains unproven |
+| Sequential chained contacts in one tick | Canonical controlled three-group race; two contacts at 3.508772 s / 1.0249512671 km and 3.578947 s / 1.0255502924 km, 23 continuation ticks, all 8 riders classified, independent audit/replay and rehashed adversaries | Controlled canonical evidence passed; natural mass-start case remains unproven |
+| Selector consistency in ordinary mode | Paired default/selector 100-rider mass-start receipts; complete receipt fields equal except selector metadata and dependent digests; independent audit, mandatory replay and standalone replay passed | Verified; 53-byte selector-bound difference |
+| Mixed physical events and accounting | Owner 150/200 km incident, repair, helper, contact and crosswind results; multistage OTL, recovery, resource, equipment and GC controls | Verified for reported fixtures; coefficients and policies remain experimental |
+| Reduced fields and Grand Tour | BK6 24/23/23 OTL continuation, singleton 2/1/1 and 1/1/1; retained 21-stage 3,360 km two-run evidence | Verified |
+| Performance and bounded memory | 200 km combined 110,990.4 ms / 954 MiB; Grand Tour 886.8 s / 1,584.2 MiB | Both provisional targets passed on reported native runs |
+| Contact event bounds and ambiguous topology | Runtime/audit guards reject unsupported ambiguity; controlled canonical race reaches four contacts and rejects a rehashed fifth | Controlled saturation verified; natural mass-start saturation is not claimed |
+| Historical receipt compatibility | Committed synthetic BK2/BK3/BK4 hash fixtures, exact outputs above | Verified |
+| Full natural multiple-contact acceptance | No mass-start race has produced two disjoint contacts or a sequential chain within one tick | **Open; owner review required.** Keep natural disjoint/sequential acceptance unpassed. |
+
+**Acceptance remains 330/330 owner-verified; the fixed checklist remains 49/60.** Controlled canonical same-tick disjoint and sequential contacts are verified, but natural mass-start same-tick multiple contacts are explicitly not demonstrated. BK4 sequential incident chains remain fail-closed. No scope or milestone count changed.
+
+### Windows CMD reproduction
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-final.mjs
+node .bk6-test-build\bk6-final.mjs --offline-only
+node --max-old-space-size=4096 .bk6-test-build\bk6-final.mjs --offline-only --full-distance-100 --full-distance-100-sequential
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedMultistageAccountingAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\multistage-final.mjs
+node .bk6-test-build\multistage-final.mjs --offline-only --bk6-only
+node .bk6-test-build\multistage-final.mjs --offline-only --three-stage-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-final.mjs
+node .bk6-test-build\bk4-final.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes.mjs
+node .bk6-test-build\legacy-hashes.mjs
+npm.cmd run build
+git diff --check
+git show --check --oneline HEAD
+```
+
+For the same current-source 37-suite matrix, the following interactive CMD loop bundles and executes exactly the recorded sources (the 21-stage stress Grand Tour is not in this matrix):
+
+```cmd
+if not exist .bk6-test-build\matrix-37-current mkdir .bk6-test-build\matrix-37-current
+for %F in (uraniusAutomaticPhysicalIncidentAcceptance uraniusAutomaticTerrainIncidentsAcceptance uraniusChangingCourseBearingAcceptance uraniusCobbledTerrainPhysicsAcceptance uraniusCombinedCrosswindEchelonAcceptance uraniusCombinedGroupPursuitAcceptance uraniusCombinedSurfaceTerrainWeatherAcceptance uraniusCourseWindEnergyAcceptance uraniusCourseWindGroupAcceptance uraniusCourseWindIncidentPursuitAcceptance uraniusCourseWindPhysicalRunnerAcceptance uraniusCourseWindTickAcceptance uraniusCrosswindSeparationAcceptance uraniusDirectionalWindAcceptance uraniusDynamicWeatherAcceptance uraniusEchelonFormationAcceptance uraniusExactMountainWeatherAcceptance uraniusExactPostStageWorkloadAcceptance uraniusHistoricalNaturalTerrainAcceptance uraniusMixedPhysicalWeatherTourAcceptance uraniusMixedTerrainTourAcceptance uraniusMultiRiderIncidentAcceptance uraniusMultistagePhysicalTourAcceptance uraniusNaturalTerrainSeparationAcceptance uraniusOriginalPreparationEffectsAcceptance uraniusOverlappingIncidentAcceptance uraniusPhysicalIncidentFinishAcceptance uraniusPhysicalIncidentMotionAcceptance uraniusPreparedNaturalTerrainAcceptance uraniusPreparedPhysicalWeatherAcceptance uraniusResourceEnergyAcceptance uraniusResourceMechanicalAcceptance uraniusSportingClassificationAcceptance uraniusTerrainPreparationAcceptance uraniusWeatherClothingAcceptance uraniusWeatherGrandTourAcceptance uraniusWetRoadDownhillAcceptance) do (call ..\node_modules\.bin\esbuild.cmd tests\%F.ts --bundle --platform=node --format=cjs --outfile=.bk6-test-build\matrix-37-current\%F.js && node .bk6-test-build\matrix-37-current\%F.js --offline-only || exit /b 1)
+```
+
+The TypeScript comparison command from each clean snapshot directory was:
+
+```cmd
+node --max-old-space-size=8192 C:\Users\Aleks\AppData\Roaming\npm\node_modules\typescript\bin\tsc --noEmit --pretty false --project tsconfig.json
+```
+
+The earlier task-start snapshot used `be572625970b6464554df99fd0c6e6a3bb34c09f`; that comparison is not the original BK6 base check. The final exact-base comparison used merge-base `da62e83cbe349b6d0416ff096958e08d2c38750f`, TypeScript 5.9.3, the same config/dependencies and an 8 GiB heap. It found 2,488 base vs 2,485 review diagnostics, zero added and three removed after normalizing the complete messages and embedded snapshot paths. The current typecheck remains non-clean due inherited diagnostics.
+
+## BK6-B final contact architecture integration (2026-12-10)
+
+At task start the isolated review branch was at `84420072896e9f38777775eb64138ea18dec4f6a`. Implemented the explicit evidence opt-in `contactScheduling: 'bk6_bk3_sequential_contacts_v1'` for offline BK6/BK3 only. The validated setting now reaches canonical generation, independent BK2 and BK3 chronological auditors, and mandatory deterministic replay. The full-scale output receipt schema is unchanged. BK4, BK1–BK5 legacy entry points, unknown mode strings and controlled acceptance envelopes in ordinary full-stage evidence remain excluded. BK4 incident-related sequential contacts remain fail-closed.
+
+The focused ordinary-runner test used the already admitted 24-rider / 6 km validated mass-start packet. With the opt-in it produced one physical contact over 34 ticks; its complete classification passed the ordinary BK6 independent audit and mandatory replay. This verifies mode consistency and ordinary evidence admission. It did **not** produce or establish a sequential contact chain.
+
+| Original BK6 contact requirement | Evidence and result | Scope status |
+|---|---|---|
+| Shared physical solver, chronological scheduler, receipt construction and next-tick finalization | Controlled canonical runner tests use the shared production functions and standard BK3 receipt; 2 disjoint and 2 sequential contacts, then 22/23 continuation ticks and 8/8 finishers. | Verified for controlled integration |
+| Independent BK2/BK3 audit and mandatory deterministic replay | Controlled disjoint/sequential receipts pass independent chronology, workload/exposure checks and replay; rehashed omitted/reordered/forged contacts reject. Ordinary opted-in mass-start receipt also passes. | Verified for tested fixtures |
+| Disjoint contacts in one tick | Controlled canonical test demonstrates 2 independent pair contacts and unaffected-rider continuation. | Natural mass-start version not demonstrated |
+| Sequential/chained contacts in one tick | Controlled canonical test demonstrates merged-group participation in a second contact, recomputed trajectory and consumed intermediate identity. | Natural mass-start version not demonstrated |
+| Ordinary BK6/BK3 opt-in and consistent generation/audit/replay admission | Exact versioned field on frozen synthetic mass-start evidence; unknown selector and BK4 use reject; ordinary schema and full classification preserved. | Verified for explicit offline BK6/BK3 mode |
+| Contact time/order, aliases, membership, movement intervals, once-only workload and terminal reserve | Controlled audit adversaries; the accepted boundary suite covers equal-start separation/rejoin, immediate inversion rejection, near miss, exact tick-end contact and omitted event. | Verified within cited fixtures |
+| Maximum contacts per tick, group bound, topology and unsupported simultaneous connected contacts | Runtime maximum is four contacts, maximum eight active groups; independent auditor checks chronological identities. Ambiguous connected contacts fail closed. Controlled canonical saturation reaches four and rejects a rehashed fifth. | Controlled saturation verified; natural mass-start saturation is not claimed |
+| BK4 incident/helper chained contacts | No selector admitted; all BK4 runner/audit calls retain false/default policy. BK4 4/4 regression suite passes. | Fail-closed by design |
+
+Natural same-tick mass-start disjoint and sequential contacts remain unproven and are not passed. No acceptance ledger count or checklist item changed. Owner baseline remains **330/330** and formal checklist **49/60**. No candidate search, full-distance benchmark, Grand Tour, host access, deployment, merge or official activation was performed.
+
+Focused Windows CMD reproduction (run from the isolated review directory):
+
+```cmd
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-final-contact-architecture.mjs
+node .bk6-test-build\bk6-final-contact-architecture.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusCombinedGroupPursuitAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk2-final-contact-architecture.mjs
+node .bk6-test-build\bk2-final-contact-architecture.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-final-contact-architecture.mjs
+node .bk6-test-build\bk3-final-contact-architecture.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-final-contact-architecture.mjs
+node .bk6-test-build\bk4-final-contact-architecture.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-final-contact-architecture.mjs
+node .bk6-test-build\legacy-final-contact-architecture.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+Observed results: BK6 offline controls passed, including explicit mass-start opt-in, shared controlled disjoint/sequential execution and audit, ordinary receipt schema equality, mode rejection and contact boundary safeguards; BK2 **4/4**, BK3 **4/4**, BK4 **4/4**; legacy receipt hashes exact: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`.
+
+## BK6-B contact boundary hardening (2026-12-10)
+
+At published task start `92c1a1ae4a4031df5df14b2da7d908c45d639557`, the BK6 equal-opening branch allowed a follower up to `1e-9 km` ahead of its target. Tightened that BK6-only guard to reject every strictly positive opening inversion; exact equal positions still reach the existing strict, positive-time trajectory crossing solver. The legacy guard and the public `allowSequential:false` setting are unchanged. BK4 extension paths remain outside the equal-opening exception.
+
+Focused fixture evidence: the retained natural rejoin still starts level at 0.264160 km, is 0.835 m behind at 31 s, and physically reconnects at 32.683966 s / 0.276845 km. Its full receipt passed independent BK2/BK3 audit and mandatory deterministic replay. The existing equal-opening/no-rejoin fixture starts at 0.264160267 km, separates naturally, and finishes the 30-second tick 87.288 m apart with no contact; its receipt also passed independent audit/replay. Rehashed insertion of a contact at the equal-position opening and a sub-tolerance forged opening-position inversion were both rejected by the independent audit. A rehashed omission of the natural rejoin was rejected by the chronology audit before replay. Direct controls retained exact tick-end intersection and rejected a positive near miss.
+
+Verification on this working tree: focused natural BK6 boundary test PASS; BK6 full-scale acceptance controls PASS; BK2 4/4; BK3 4/4; BK4 4/4; committed legacy receipt hashes PASS 3/3 exact: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. No full-distance race or Grand Tour was run. The natural-contact fixtures do not demonstrate a same-tick chain, so public sequential contacts remain disabled. Owner acceptance remains 330/330; formal checklist remains 49/60.
+
+**Windows CMD reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6NaturalSequentialCandidateReview.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-contact-boundary.mjs
+node .bk6-test-build\bk6-contact-boundary.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-contact-controls.mjs
+node .bk6-test-build\bk6-contact-controls.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedGroupPursuitAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk2-contact-controls.mjs
+node .bk6-test-build\bk2-contact-controls.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-contact-controls.mjs
+node .bk6-test-build\bk3-contact-controls.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-contact-controls.mjs
+node .bk6-test-build\bk4-contact-controls.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-contact-hashes.mjs
+node .bk6-test-build\legacy-contact-hashes.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+## BK6-B early gap-compression follow-up (2026-12-10)
+
+Recovered task state before continuing: branch `review/043bk6-full-scale-physics-stress` at `abf977174d04c03a5a421c7fdea783ee3a7cab1c`; the uncommitted runner-gate probe was present and was reverted before verification. The existing base fixture was rerun as the required negative sequential-contact control. It retained 24/24 classified riders, the two natural cobble splits at 30 s / 0.264160 km and 60 s / 0.468576 km, and one A-to-B catch at 112.984467 s / 0.818569 km. No same-tick second contact occurred; the normal independent audit and mandatory replay passed.
+
+Two deliberately derived candidates were executed (within the three-candidate maximum):
+
+1. A wet, 5 m-radius downhill corner from 0.27–0.38 km, followed by a 15% climb, with the original split surface and rider cohorts. The two groups opened the 30–60 s tick together at 0.264160 km. They first separated: at 31 s the target was **0.835 m ahead**. The follower then physically recaught it at **32.683966 s / 0.276845 km**. The receipt contains one contact, 24/24 classified riders and the full independent audit plus mandatory deterministic replay passed. The downstream group topology naturally changed, with three total separations in the full race (the original split, then splits at 90 and 120 s after rejoining).
+2. A wet corner at 0.55–0.60 km (25 m radius), followed immediately by a 20% climb, with the original rider roster, 30 s tick and two natural cobble splits. It retained the two splits, produced zero contacts, and passed full independent audit/replay. At 60 s, C was 0.549731 km and B/A were 0.462444 km: an 87.287 m B–C gap and zero A–B gap. At 90 s, C/B/A were 0.669589/0.624346/0.622225 km. B closed 42.044 m on C during the tick (mean relative closure 5.0453 km/h), but 45.243 m remained at tick end; A fell 2.121 m behind B (mean relative pace −0.2545 km/h). During 90–120 s, the B–C gap widened from 45.243 to 66.008 m (−2.4918 km/h relative closure), while A–B widened from 2.121 to 4.790 m (−0.3203 km/h).
+
+The missed-intersection fix changes equal-opening handling only in the explicit BK6/BK3 full-stage path: an already-ahead follower is still skipped, while an equal start is submitted to the existing strict trajectory solver, which emits only a later negative-to-nonnegative crossing. Legacy modes and BK4 extension paths retain the previous guard. Candidate 1 demonstrates no immediate contact and a real separation/rejoin, and its normal receipt passed independent audit/replay. Public sequential chains remain disabled; BK4 incident chains remain fail-closed. The accepted physics and pursuit rules are unchanged. No third variant, full-distance benchmark or Grand Tour was run. Owner acceptance remains 330/330; formal checklist remains 49/60.
+
+Verification exited successfully: BK6 offline controls passed (including the 100-rider/10 km audit/replay, controlled contact fixtures and natural eight-group control); BK3 passed **4/4**; BK4 passed **4/4**; historical receipt hashes passed **3/3 exact** (BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`). Focused contact-solver near-miss controls also passed. `git diff --check` passed; after commit, `git show --check --oneline HEAD` passed. No application build or full-distance benchmark was requested or run.
+
+**Windows CMD reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6NaturalSequentialCandidateReview.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-early-gap-compression.mjs
+node .bk6-test-build\bk6-early-gap-compression.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-offline.mjs
+node .bk6-test-build\bk6-offline.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-offline.mjs
+node .bk6-test-build\bk3-offline.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-offline.mjs
+node .bk6-test-build\bk4-offline.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-legacy-hashes.mjs
+node .bk6-test-build\bk6-legacy-hashes.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+## BK6-B canonical controlled multiple-contact integration (2026-12-10)
+
+This verifies the runner integration path from explicitly validated synthetic opening states. It is **not** a naturally occurring multi-contact full-race fixture and does not close that requirement.
+
+The test-only acceptance entry admits only BK3 controlled starts with exact roster conservation and unique groups: four groups in two independent front-target pursuit pairs, or three groups in one A→B→C chain. Rider energy is taken from the frozen stage start; callers cannot inject energy, workload, contact events or receipt rows. It calls the same `runCombinedGroupPursuitCore` used by the full-scale runner, including canonical movement, scheduler, contact-prefix receipt construction, consumed-group removal, next-tick state, splits and finish classification. The ordinary full-stage entry passes no acceptance state, so sequential scheduling remains fail-closed. BK4 is rejected by this test entry and incident chains remain closed.
+
+The independent test auditor binds the synthetic start into an acceptance envelope, then runs the existing independent BK2/BK3 receipt auditors and their mandatory deterministic replay from that same opening topology. Each complete receipt was also regenerated standalone and compared exactly. The changed-weather schedule begins after the contact tick to exercise subsequent-state continuation, sheltered movement, exposure accumulation, real crosswind splits and cooldowns without changing the calibrated first-tick fixtures.
+
+| Controlled opening | First-tick physical contacts | Subsequent canonical ticks | Classified riders | Later crosswind splits / maximum cooldown timestamp |
+|---|---|---:|---:|---:|
+| Existing four-group disjoint fixture | 3.703704 s / 1.026893 km; 7.407407 s / 4.053786 km | 22 | 8/8 | 3 / 390 s |
+| Existing three-group sequential fixture | 3.508772 s / 1.024951 km; 3.578947 s / 1.025550 km | 23 | 8/8 | 3 / 540 s |
+
+The independent audit verified chronological memberships and aliases, removal of consumed/intermediate identities before the next tick, recomputed movement, complete rider conservation, per-rider workload and energy, post-contact crosswind exposure, echelon shelter, cooldown continuity and finish classification. Rehashed omitted contacts, reversed contact ordering and forged contact position were rejected by independent BK2/BK3 verification. The existing speculative six-variant natural-race fixture loop was removed; no new random search was run.
+
+Focused results: the BK6 offline acceptance suite exited 0, including explicit admission/legacy isolation, both controlled canonical races, independent audit/replay, compact workload and the natural eight-group control; BK3 crosswind suite **4/4 PASS**; BK4 incident/equipment suite **4/4 PASS**; committed legacy receipt hashes **3/3 exact** (`72635c295073dc23`, `759b80c5036471bb`, `a2766d3c06125cd1`). No full-distance benchmark, Grand Tour, host, deployment or official-engine path was run. Natural full-race sequential contacts remain unverified and disabled; owner acceptance stays **330/330**, checklist **49/60**.
+
+**Windows CMD — focused reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-canonical-contact.mjs
+node .bk6-test-build\bk6-canonical-contact.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-crosswind.mjs
+node .bk6-test-build\bk3-crosswind.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-incident.mjs
+node .bk6-test-build\bk4-incident.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes.mjs
+node .bk6-test-build\legacy-hashes.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+## BK6-C.3A bounded-memory Grand Tour preparation (2026-12-09)
+
+Implemented an explicit BK6-only `stageSink` path in `reviewCombinedAccountingTour`. With the sink enabled, each complete stage report (physical receipt, movement/chronology evidence, sporting/readiness rows, stage receipt and accounting ledger) is written by the caller and the tour retains only ordered stage identity/hash/storage references. Added `auditCombinedAccountingTourFromStageStore`, which loads one report at a time and calls the existing independent accounting and BK6 physical auditors; it does not skip any stage audit or mandatory deterministic physical replay. The ordinary in-memory path and BK1–BK5 receipt shape remain unchanged. The stage-store auditor checks the exact reference schema/order/identity and full report digest before continuing through existing authority, schedule, resource, recovery, OTL, fatigue, GC and physical audit checks.
+
+Added `carryoverMeasureStageSequence`/`carryoverDigestStageSequence` to produce the canonical tour SHA-256 and UTF-8 byte count from a header plus one full stage report at a time. It preserves the existing `carryoverDigest` contract. Numeric-index ordering tests cover keys `1`, `2`, `10`, nested keys, leading-zero strings and the `4294967294`/`4294967295` boundary. The 400 km comparison confirmed the streamed digest **25fb7b5e425928e8a1181fe854a3fac3febe502cf39a768b2ac5290cf8db6183** and canonical size **229,628,179 bytes**, identical to the existing complete in-memory tour representation. All three stage report hashes, physical receipt hashes, classifications, final GC digest and final ledger hash matched. Stored stage reports also passed the same complete independent audit and mandatory per-stage replay. Targeted adversarial tests rejected reordered references, absent reports and altered stored content; a legacy BK5 tour is explicitly refused if passed a stage sink.
+
+The monitored in-memory reference run measured generation **42,340.9 ms**, independent audit plus mandatory replay **366,098.8 ms**, complete-tour digest **6,362.2 ms**, serialization **2,090.1 ms**, and sampled peak RSS **1,950.2 MiB**. The bounded stage-store run measured generation **53,775.4 ms**, independent audit plus mandatory replay **372,818.6 ms**, streamed digest **25,816.8 ms**, and sampled peak RSS **1,135.7 MiB**. The streamed path reduced sampled peak RSS by **814.5 MiB (41.8%)**; its extra file writes and streamed digest increased elapsed time, and no performance improvement is claimed. In-memory heap observations after audit were 462.7 MiB; staged heap after audit was 441.8 MiB. Stage report heap samples during the bounded pass ranged up to 477 MiB. The retained local stage evidence contains three complete report files totaling **229,613,530 raw JSON bytes**, plus a small store manifest; the test does not construct a single JSON string for the whole staged tour. The separately captured in-memory reference was limited to this existing 400 km fixture.
+
+Both runs preserved the accepted results: stage distances 100/150/150 km; actual starters 100/99/89; OTLs 1/10/5; 1,871 ticks and 9,023 slices; 13 crosswind splits; final GC 84 riders. The packet SHA-256 was `9bc8a1cf5c0af0186a95733bf1f67997e57c7da58b1b55351a296230954acd55`. Stage receipt bytes and movement counts matched the pinned C2 acceptance values exactly. Timings are local controlled-run observations; the independent audit time includes its required replay.
+
+Replaced `Start-Process` monitoring with `System.Diagnostics.Process` launched directly against the resolved NVM versioned Node executable. Standard output/error are drained asynchronously, exit code is read from the actual child, working-set samples refresh the child process, and timeout/RSS stops kill and reap that exact Node process. The wrapper self-test passed a deliberate exit code 23, a 2-second bounded hung process termination, and a 64 MiB allocation with a 112.2 MiB sampled RSS. Both 400 km runs exited 0 under the 15-minute/4-GiB guard; the separate 21-stage future command is guarded at 45 minutes/4 GiB.
+
+Prepared and validated—but **did not execute**—the deterministic full Grand Tour packet: 21 synthetic stages, 100 starting riders, distances `140/160/180` km repeated seven times (3,360 km), rest days 2026-02-08 and 2026-02-16, stage-one controlled incident/equipment evidence, BK3 physical stages thereafter, dynamic weather, crosswind/echelon policies, severe/moderate cobbles, equipment assignments/wear inputs, limited team supplies, and dated recovery inputs. No sporting results, OTLs or eliminations are claimed for this unexecuted packet.
+
+**Acceptance results:** `--offline-only --bk6-only` passed, including reduced-field/singleton continuation, independent stage-store verification and stored-evidence adversarial rejection. `--offline-only --three-stage-only` passed with the legacy BK5 path; `--offline-only --audit-only` passed the BK5 audit controls **4/4**; `--offline-only --otl-floor-only` passed. Legacy receipt hashes passed **3/3**: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. Numeric-key streaming SHA/byte-equivalence assertions passed in the full 400 km baseline and bounded runs. The wrapper's preparation and self-tests passed. `git diff --check` passed. No 21-stage Grand Tour, deployment, hosted database, merge or official-engine execution occurred. Owner acceptance remains **330/330**; formal checklist remains **49/60**.
+
+**Reproduction (Windows CMD):**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusCombinedMultistageAccountingAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\multistage-c3a.mjs
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes-c3a.mjs
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1 -MonitorSelfTest
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1 -Baseline
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1
+node .bk6-test-build\multistage-c3a.mjs --offline-only --bk6-only
+node .bk6-test-build\multistage-c3a.mjs --offline-only --three-stage-only
+node .bk6-test-build\multistage-c3a.mjs --offline-only --otl-floor-only
+node .bk6-test-build\legacy-hashes-c3a.mjs
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1 -PrepareGrandTour
+```
+
+After the owner elects to perform the separately authorized full Grand Tour benchmark, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1 -GrandTour`. **That command was not run for this assignment.**
+
+## BK6-C.3A targeted storage and completion-reporting correction (2026-12-09)
+
+`runBK6C3AStressPath` now creates its unique destination before invoking the stage generator, so both bounded equivalence and the later Grand Tour path can write their first stage report without a caller-created directory. The explicit `--grand-tour-stress` branch now checks the pinned synthetic packet SHA-256 `7965fc3d7ee2064df71887c3ead04cd30d387609f98acbe524894d0d9beaa747` immediately before invoking the stage-store runner.
+
+The shared path records a compact per-stage summary: distance, starters, finishers, OTLs, ticks, splits, contacts, incident-event count, physical receipt byte count, stored stage-report byte count and stage-receipt hash. Complete report files and the manifest remain in the stage directory. The Grand Tour path writes `audit-complete.json` and prints `PASS BK6-C.3A GRAND TOUR AUDIT COMPLETE` only after `auditCombinedAccountingTourFromStageStore` returns true for the complete 21-stage packet. That audit invokes the existing independent accounting audit and mandatory physical audit/replay for every stage.
+
+A fresh-directory three-stage BK6 control started without its target directory, exercised `runBK6C3AStressPath`, created all stage files and the manifest, reported each stage, and passed independent accounting audit and mandatory replays. The test confirmed the 21-stage completion marker was not created for this small fixture. Observed small-fixture rows were: stage 1 2 km, 24 starters, 23 finishers, 1 OTL, 12 ticks, 0 splits, 0 contacts, 2 incident events; stage 2 2 km, 23 starters/finishers, 0 OTL, 12 ticks, 1 split, 0 contacts, 0 incidents; stage 3 2 km, 23 starters/finishers, 0 OTL, 11 ticks, 1 split, 0 contacts, 0 incidents. Receipt-size reporting matched `Buffer.byteLength(JSON.stringify(physicalReceipt))` in the fixture.
+
+**Verification:** BK6 focused controls passed, including reduced-field continuation, store ordering/content adversaries, and fresh-directory initialization. BK5 three-stage compatibility passed; BK5 independent accounting controls passed **4/4**; legacy receipt hashes passed **3/3** (BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`). Build used the existing local esbuild binary; `git diff --check` passed. No 400 km benchmark was repeated. The 21-stage Grand Tour was not executed, so no Grand Tour completion marker or sporting outcomes exist. Owner acceptance remains **330/330** and formal checklist remains **49/60**.
+
+**Focused reproduction (Windows CMD):**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusCombinedMultistageAccountingAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\multistage-c3a.mjs
+call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes-c3a.mjs
+node .bk6-test-build\multistage-c3a.mjs --offline-only --bk6-only
+node .bk6-test-build\multistage-c3a.mjs --offline-only --three-stage-only
+node .bk6-test-build\multistage-c3a.mjs --offline-only --audit-only
+node .bk6-test-build\legacy-hashes-c3a.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+The future full Grand Tour command remains `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1 -GrandTour`; it is opt-in and was not run.
+
+## BK6-C.1 independent accounting audit hardening (2026-12-09)
+
+Hardened the tour ledger audit without adding another tour-wide physical replay. The audit now independently admits only the frozen 3–21-stage packet contract, verifies the complete immutable roster and ordered schedule, and validates exact tour, stage-report and receipt schemas. It checks per-stage authority flags, receipt versions/provenance, race/run/stage identities, schedule hashes, evidence and classification digests, prior-receipt chain, and rejects unknown receipt properties. BK6 stage evidence digests now bind the actual versioned physical receipt evidence; the legacy BK5 digest construction is unchanged. Singleton readiness is isolated to the internal BK6 admission path; the public legacy readiness API still enforces its two-rider minimum.
+
+Added rehashed adversarial coverage for forged authority flags, tour and stage schedule metadata, foreign race identity, physical evidence digest, unknown receipt fields and inter-stage rider capability/roster drift. Existing OTL exclusion/re-entry, starter filtering, cumulative GC, workload, resource, equipment, recovery and mandatory per-stage physical replay checks remain in place.
+
+**Verification:** BK6-only multistage acceptance passed, including 24/23/23 OTL continuation and both singleton controls; rehashed metadata and roster attacks were rejected. The BK5 audit-only and below-minimum-roster controls and the committed BK2/BK3/BK4 receipt-hash harness were rerun as compatibility checks (results recorded with this change). No long-distance stage, Grand Tour, contact search, hosted database, deployment or official-engine activation was performed. Owner acceptance remains **330/330** and the formal checklist remains **49/60**; BK6-C.1 realistic-distance work remains pending.
+
+**Reproduction (Windows CMD):**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedMultistageAccountingAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\multistage-c1-hardening.mjs
+node .bk6-test-build\multistage-c1-hardening.mjs --offline-only --bk6-only
+node .bk6-test-build\multistage-c1-hardening.mjs --offline-only --audit-only
+node .bk6-test-build\multistage-c1-hardening.mjs --offline-only --otl-floor-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes-c1.mjs
+node .bk6-test-build\legacy-hashes-c1.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+## BK6-B Step 2D.5 natural chained-contact fixture (2026-12-09; blocked)
+
+Added diagnostics to the existing valid 24-rider / 6 km topology test and ran six prevalidated variants, each through `runCombinedFullScalePhysicalStage` followed by `auditCombinedFullScaleReceipt` (which includes independent audit and mandatory deterministic replay). No variant generated a contact involving a newly merged group. The first five had two splits and zero contacts; the late-calm weather variant had one ordinary contact at `287.8191747671308 s / 2.1438992101246894 km`. No variant reached the intentional `allowSequential:false` guard. No full-race chained receipt was constructed or enabled.
+
+The baseline tick opens at `270 s` and ends at `300 s`. Its existing contact is `g0:cobble:180 -> g0` at `288.45332321957073 s / 2.143899210124686 km`. The other split group, `g0:cobble:150` (riders 0-3), is at `2.0249486488644033 km` at that contact, **118.950561 m** behind. It moves at `15.317663360603373 km/h`; the post-contact merged suffix averages `19.39086829336176 km/h`. During the remaining `11.546676780429266 s`, the gap grows to **132.015000 m**. The trailing path would need to average **56.477039 km/h** to intersect by tick end, an absolute pace increase of about **41.159375 km/h** over its actual movement. Equivalently, it needs `37.086170 km/h` of relative closing speed while the actual relative gap is increasing at roughly `4.072 km/h`.
+
+The trailing group's pursuit witness is ineligible: its local crosswind is `18 km/h`, above the frozen `15 km/h` threshold (`reason: strong_crosswind`). Incidental physical contact remains governed by actual trajectory intersection, and the paths do not intersect. The exact geometric candidate check, not an audit failure, is the first unmet condition. Six targeted variants are the full exploration budget; no wider search was run.
+
+**Verification:** focused BK6 offline suite exited 0 (short admission/contact controls and eight-group cap passed; full-distance groups were not run); BK3 **4/4**; BK4 **4/4**; committed legacy receipt hash harness **3/3** with exact BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. Diff whitespace check passed. The focused BK6 code retains its explicit fail-closed runner gate. No production, hosted database, deployment, merge or official activation occurred. Owner acceptance remains **330/330** and the formal checklist remains **49/60**.
+
+**Reproduction (Windows CMD):**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-step2d5.mjs
+node .bk6-test-build\bk6-step2d5.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-step2d5.mjs
+node .bk6-test-build\bk3-step2d5.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-step2d5.mjs
+node .bk6-test-build\bk4-step2d5.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-step2d5.mjs
+node .bk6-test-build\legacy-step2d5.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+## BK6-C.1 explicit full-scale multistage integration and reduced-field continuation (2026-12-09)
+
+Added the exact versioned opt-in `043BK6_combined_multistage_v1`. Only opted-in tour stages using BK3 or BK4 are converted to `043BK6_full_scale_combined_physics_v1` with the frozen BK6 topology policy. The wrapper binds the BK6 eight-group policy explicitly, keeps each stage's source race roster and scheduled input intact, and passes readiness-filtered physical riders, supply evidence, descending capability rows, and equipment assignments into the physical runner. A stage with no eligible starters is rejected. Legacy BK1-BK5 mode selection and their minimum-field readiness path remain gated behind the unchanged non-BK6 branch.
+
+The BK6 audit validates the native full-scale receipt, including its independent physical audit and mandatory deterministic replay, for each stage. The tour auditor separately reconstructs sporting classification/OTL, dated recovery, next-stage stamina/readiness, persistent fatigue, terminal energy, equipment mileage wear, resource allocation and carryover, and cumulative GC. It does not rerun an extra full physical tour after these checks. BK4 actual incident receipts retain their equipment evidence and flow through the existing incident-to-sporting protection projection.
+
+**Acceptance evidence:** the deterministic synthetic tour comprised three 2 km stages, 6 km total. It began with 24 eligible riders and physically classified 24 / 23 / 23. One rider was actually classified OTL at stage 1 and remained excluded from stages 2-3 and cumulative GC. Stage modes were BK4 / BK3 / BK3. Generation plus adapter work took **593.1 ms**; independent tour audit plus the three mandatory full-scale receipt replays took **1,545.1 ms**. The first BK4 stage had actual incident onset, frozen equipment adjustments, resource supply consumption and mileage wear. The separate singleton continuation fixture classified **2 / 1 / 1** across three stages after one actual OTL; generation was **78.6 ms**, audit/replay **142.9 ms**. A singleton-from-start BK3 control classified **1 / 1 / 1**; generation was **67.8 ms**, audit/replay **122.5 ms**. All three complete receipts passed `auditCombinedAccountingTour`.
+
+Rehashed adversarial checks reject OTL rider re-entry, altered physical starter filtering, forged cumulative GC, forged/duplicated workload, and invalid resource carryover. The BK5 compatibility control passed its existing 25-rider / 24-rider three-stage integration. The committed historical receipt fixtures still hash exactly to BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1` (**3/3**).
+
+**Verification:** focused BK6 multistage acceptance exited 0; BK5 three-stage compatibility and the sub-floor refusal control both exited 0; legacy hash harness exited 0 (3/3). No full 3,000+ km Grand Tour was run, no BK6 full-distance stage matrix was repeated, and no chained-contact search or sequential-contact enablement occurred. The existing BK6-B chained-contact blocker and fail-closed runner gate remain unchanged. Owner acceptance remains **330/330**, the formal checklist remains **49/60**, and this work does not mark a fixed master-plan task or milestone passed.
+
+**Reproduction (Windows CMD):**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedMultistageAccountingAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\multistage-bk6.mjs
+node .bk6-test-build\multistage-bk6.mjs --offline-only --bk6-only
+node .bk6-test-build\multistage-bk6.mjs --offline-only --three-stage-only
+node .bk6-test-build\multistage-bk6.mjs --offline-only --otl-floor-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes.mjs
+node .bk6-test-build\legacy-hashes.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+## BK6-C.2 realistic-distance three-stage verification (2026-12-09)
+
+Added a separately invoked `--realistic-distance-stress` case for a deterministic 100-rider synthetic tour: 100 km rolling/hilly BK4, 150 km mountainous BK3, and 150 km mixed hilly BK3, for **400 km actually simulated** at the frozen 30-second tick size. The stage dates are 2026-02-01, 2026-02-03 and 2026-02-05, leaving a rest day on February 2 and February 4. Stage 1 has a frozen, controlled mechanical incident with an actual repair completion and non-neutral equipment performance. All three stages use six-component equipment setups, limited per-team energy-gel allocations, dated recovery, and audited equipment wear. Stage 2 has dynamic wind; Stage 3 additionally traverses severe and moderate cobbles under changing rain/wetness, variable-width echelon roads and individually audited shelter.
+
+**Final bounded native run:** generated the full tour in **27,211.6 ms** and completed independent accounting plus the mandatory physical audit/replay of all three stages in **123,421.0 ms**. The PowerShell guard observed **157.4 seconds** wall time and a sampled peak **2,061.7 MiB RSS**, below the 15-minute and 4-GiB safety limits. The all-stage receipt serialized to **229,628,179 bytes**. `carryoverDigest` on the tour took **1,875.9 ms**; full `JSON.stringify`/byte sizing took **5,469.5 ms**. This confirms stable sorted-object serialization has a material but acceptable bounded-time/allocation cost on this fixture; no optimization or digest-format change was made. Heap observations were 401.4 MiB after generation and 1,662.2 MiB after audit; post-serialization samples were 1,714.6 / 1,800.0 / 1,877.1 MiB. These heap samples are observations, not peak heap claims; RSS peak is separately sampled by the wrapper every 500 ms.
+
+| Stage | Distance | Actual starters | Finishers | OTL | Ticks | Slices | Crosswind splits | Contacts | Incident events | Physical receipt bytes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Rolling/hilly BK4 | 100 km | 100 | 99 | 1 | 499 | 863 | 0 | 0 | 2 (onset, repair complete) | 54,894,802 |
+| Mountain BK3 | 150 km | 99 | 89 | 10 | 692 | 4,285 | 7 | 0 | 0 | 89,570,150 |
+| Mixed/wet cobbled BK3 | 150 km | 89 | 84 | 5 | 680 | 3,875 | 6 | 0 | 0 | 80,723,389 |
+
+The 16 OTLs were produced by the frozen 5% synthetic sporting time-limit policy and actual race/incident results, not inserted into receipts. The audit verified exact stage starter identities against readiness, permanent exclusion from later starts and GC, all three full physical receipts, dated recovery, resource exhaustion without negative stock, equipment condition continuity, workload/fatigue and cumulative GC (**84** finishers). The race had 13 actual crosswind separation events and no physical contacts; this fixture therefore provides no evidence of a successful pursuit/contact. Generation used the canonical BK6 physical runner, and the accounting audit performed its mandatory physical verification/replay for every stage.
+
+The new public-readiness regression directly exercises `bindTourStageReadiness` with a valid one-starter continuation and a forged `minimumStarters: 1` property; the public function rejects it. Only the internal path called by explicit BK6 admission may allow the singleton. Focused BK6 controls passed, including singleton continuation. BK5 compatibility passed **4/4**, the below-floor legacy readiness control passed, and the committed legacy hashes remain exact: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1` (**3/3**).
+
+No 21-stage Grand Tour, long-distance BK6 contact search, hosted database, deployment, merge or official-engine activation was attempted. Owner acceptance remains **330/330** and the formal checklist remains **49/60** pending owner review. The BK6-B sequential-contact race path remains fail-closed. At the C2 run the wrapper used `Start-Process` and could not reliably retrieve the NVM Node child's exit code. This was corrected and directly regression-tested in BK6-C.3A; see the following report section. The earlier C2 run observed the terminal acceptance marker, no stderr and wrapper exit code 0.
+
+**Reproduction (Windows CMD):**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedMultistageAccountingAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\multistage-c2-stress.mjs
+node .bk6-test-build\multistage-c2-stress.mjs --offline-only --bk6-only
+node .bk6-test-build\multistage-c2-stress.mjs --offline-only --audit-only
+node .bk6-test-build\multistage-c2-stress.mjs --offline-only --otl-floor-only
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes-c2.mjs
+node .bk6-test-build\legacy-hashes-c2.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+## BK6-C.3B native Grand Tour evidence review and BK6-B bounded next step (2026-12-09)
+
+No Grand Tour was regenerated. The two retained evidence directories were parsed read-only, one stage report at a time. Both manifests reference the pinned synthetic packet SHA-256 `7965fc3d7ee2064df71887c3ead04cd30d387609f98acbe524894d0d9beaa747`; both `043BK6_C3A_GRAND_TOUR_AUDIT_COMPLETE_V1` markers record 21 stages, all independent accounting audits passed and mandatory physical replay passed. Each tour SHA-256 is `ef2370b72841bec400ee18d88e09258590de1c6daa2efd45a679c7b174954368`, and every one of the 21 stage-report hashes matches between runs. The receipt-to-receipt prior-hash chain is continuous, and the retained stage roster shows no OTL re-entry.
+
+| Evidence | Run 1 | Run 2 |
+|---|---:|---:|
+| Stages / total distance | 21 / 3,360 km | 21 / 3,360 km |
+| Initial riders / final GC | 100 / 75 | 100 / 75 |
+| Actual stage starters / stage finishers | 1,691 / 1,666 | 1,691 / 1,666 |
+| Unique actual OTL eliminations | 25 | 25 |
+| Physical ticks / splits / contacts | 14,982 / 73 / 0 | 14,982 / 73 / 0 |
+| Incident lifecycle events | 2 | 2 |
+| Equipment condition-decrease resource rows | 10,146 | 10,146 |
+| Supply units consumed / allocations depleted | 40 / 10 | 40 / 10 |
+| Dated recovery rows | 2,200 | 2,200 |
+| Wet cobble movement slices | 1,950 | 1,950 |
+| Tour SHA and 21 stage hashes | identical | identical |
+
+The race evidence contains actual incident onset/repair records on stage 1; stage 2 consumes the remaining ten supply allocations after stage 1's 20-unit use. Rest days are visible as date gaps after stages 7 and 14; their recovery records remain in the dated ledger. Wet cobble slices occur on stages 3, 6, 9, 12, 15, 18 and 21. Equipment condition decreases are recorded throughout the stage chain. These are observations from the saved evidence, not regenerated outcomes.
+
+Runtime and memory measurements were supplied by the owner for the second native run: generation **209,915.4 ms**; independent audit plus mandatory replay **1,167,159.3 ms**; streaming digest **39,283.9 ms**; logical receipt **1,597,832,198 bytes**; OS working-set observation before termination **1,495,535,616 bytes**. Wrapper logs were not present in the retained directories; the owner later supplied their exit codes and sampled RSS below. The working-set observation is not called a sampled peak. No simulation was run for this documentation review; the evidence was parsed locally and read-only.
+
+The owner has since supplied the native monitor result: Node exit code **0**, wrapper exit code **0**, elapsed time **1,416.8 s**, and sampled peak RSS **1,318.2 MiB**. Both provisional Grand Tour performance targets passed. These wrapper measurements are owner-provided and apply to the second of the identical runs. The Grand Tour was not rerun.
+
+## BK6-B one-candidate full-runner sequential-contact attempt (2026-12-09; blocked)
+
+The single frozen candidate in `tests/uraniusBK6SequentialFullScaleRaceAcceptance.ts` uses 24 synthetic riders, the existing six-kilometre shape, three eight-rider capability tiers, severe cobble from 0–0.7 km, a 100→420 m climb, calm weather and the accepted 30-second tick. The normal fail-closed `runCombinedFullScalePhysicalStage` formed two real splits: 16 riders from `g0` at 30 s / 0.226966 km, then 8 riders from that dropped group at 60 s / 0.409708 km. This establishes A→B→C pursuit ancestry. All 24 riders were classified. Generation was **131.9 ms**; `auditCombinedFullScaleReceipt`, including independent audit and mandatory replay, passed in **229.4 ms**. There were **zero contacts** and no chained receipt.
+
+At tick 690–720 s, C (`g0`) traversed 5.442727023–5.674007212 km at 27.753622642 km/h. B (`g0:cobble:30`) traversed 4.324275901–4.509352631 km at 22.209207547 km/h; it began 1.118451122 km behind C. B was pursuit-eligible (`weakening_wind`, local crosswind 0 km/h), but 5.544415095 km/h slower, so the gap increased to 1.164654581 km. A (`g0:cobble:30:cobble:60`) traversed 3.503125557–3.649162664 km at 17.524452830 km/h; it began 0.821150344 km behind B. A was 4.684754717 km/h slower and correctly ineligible because its target B was not the front group (`target_not_front`). During tick 720–750 s, B–C widened from 1.164654581 to 1.210858040 km, and A–B widened from 0.860189967 to 0.899229589 km. B therefore could not contact C, and no subsequent A–BC contact could occur.
+
+No second candidate was attempted. No simulation/audit code changed and the runner still passes `allowSequential:false`; BK4 incident chains remain fail-closed. Since this candidate did not produce a chained contact, chained-receipt adversarial mutations and sequential full-race audit/replay were not claimed. The standard receipt audit/replay passed. The committed historical hash harness passed **3/3** with exact values BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. The broad BK6 matrix was not rerun because it contains additional candidate variants outside this assignment's one-candidate limit. Owner acceptance remains **330/330**; formal checklist remains **49/60**.
+
+The newly supplied native BK6-C.3B wrapper result is recorded above: Node 0, wrapper 0, 1,416.8 s, sampled peak RSS 1,318.2 MiB, both provisional performance targets passed. No Grand Tour rerun occurred.
+
+**Windows CMD reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6SequentialFullScaleRaceAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-sequential-full-race-candidate.mjs
+node .bk6-test-build\bk6-sequential-full-race-candidate.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes-bk6-chain.mjs
+node .bk6-test-build\legacy-hashes-bk6-chain.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+### BK6-B multiple-contact integration status
+
+Source inspection confirms the shared chronological scheduler already recomputes merged suffixes, resolves pursuit aliases, and builds survivor-only tick state. The canonical race runner still passes `allowSequential:false` at `combinedSurfacePhysicalStage.ts:1068`. Therefore no full-race chained contact can currently reach receipt construction. The independent BK2/BK3 auditors contain chronological intermediate-group handling, but no complete chained receipt has yet passed those audits plus the required deterministic replay. BK4 incident chains and ambiguous simultaneous connected contacts stay fail-closed.
+
+The next bounded fixture should use the existing admitted 24-rider / 6 km packet shape and natural split ancestry `A -> B -> C` from rear to front. One frozen, valid course/weather/rider-attribute variant should cause B to physically contact C and then A to physically contact the recomputed BC group later in that same tick. Keep the approved tick size and coefficients; do not synthesize contact events. First validate exactly one frozen candidate and inspect the physical trajectories. If it produces the sequential intersections, run the actual full-scale runner, independent audit, adversarial receipt checks and mandatory replay. Only then consider a private runner predicate scoped to `BK6_TOPOLOGY && BK3 context && no BK4 extension`; do not open a public opt-in. The current fixture is known not to reach this state: its third group trails by 118.950561 m, at 15.317663 km/h against a 19.390868 km/h merged suffix, and the gap grows. No variants or broad search were run in this assignment.
+
+Owner acceptance remains **330/330** and the formal checklist remains **49/60**. This report does not mark a task or milestone passed.
+
+## BK6 final full-scale performance optimization (2026-12-09)
+
+### Owner-native full-distance results recorded
+
+These are owner-provided results from the latest native runs, all of which passed the independent audit, mandatory replay, standalone exact replay and exited 0. I did not repeat any full-distance run.
+
+| Field / distance | Generation | Audit + mandatory replay | Combined | Sampled peak RSS | Receipt bytes |
+|---|---:|---:|---:|---:|---:|
+| 100 riders / 100 km | 3,652.2 ms | 25,901.9 ms | 29,554.1 ms | 448 MiB | 59,213,740 |
+| 150 riders / 150 km | 10,729.6 ms | 74,391.1 ms | 85,120.7 ms | 660 MiB | 125,148,274 |
+| 200 riders / 200 km | 19,664.8 ms | 187,910.0 ms | 207,574.8 ms | 915 MiB | 219,095,283 |
+
+The 200-rider combined time remains above the provisional 120,000 ms target; all memory measurements remain below the 2,048 MiB limit. These measurements are retained as owner-native evidence, not reproduced locally.
+
+### Baseline profiling and measured change
+
+The exact task-start baseline was local HEAD `0ead4fe8766114b4e122c24fc3813205909b80e6`, using Node **v24.23.0**. Before source changes, I ran the same `--profile-10km` fixture three times. It produces 100 riders, 10 km, 46 ticks, 89 slices, and a 6,162,712-byte receipt. Three post-change runs used the identical fixture and command on the same machine and Node version. Each profile run executed the focused BK6 controls, independent audit, mandatory replay and standalone exact replay; each exited 0.
+
+| Metric (ms unless noted) | Baseline run 1 | Baseline run 2 | Baseline run 3 | Baseline median | Optimized run 1 | Optimized run 2 | Optimized run 3 | Optimized median |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Generation | 1,228.1 | 1,158.5 | 1,243.8 | 1,228.1 | 1,109.3 | 1,094.9 | 1,099.6 | 1,099.6 |
+| Audit + mandatory replay | 11,253.7 | 11,385.8 | 11,012.9 | 11,253.7 | 7,210.8 | 7,227.6 | 7,256.6 | 7,227.6 |
+| Standalone replay | 1,046.6 | 1,108.9 | 1,060.9 | 1,060.9 | 988.5 | 1,015.3 | 1,006.3 | 1,006.3 |
+| Sampled peak RSS (MiB) | 319 | 329 | 330 | 329 | 321 | 312 | 309 | 312 |
+
+Median audit plus mandatory replay decreased **35.8%**; median generation decreased **10.5%**; standalone replay decreased **5.1%**; median sampled RSS decreased **5.2%**. Receipt bytes stayed exactly **6,162,712**. For every run, generation used one physical/full-scale invocation; audit used one mandatory replay invocation and reported 8 hash-value calls, 8 canonical traversals and 2 receipt-hash operations; standalone replay used one invocation and 5 hash-value calls. Per-run generated receipt bytes, workload reference totals, tick/slice counts and classifications matched.
+
+### Profile evidence and implementation
+
+A Node CPU profile of the unoptimized short-fixture test process identified the dominant sampled self-time functions: structural `eq` comparisons **6,373.5 ms**, streaming canonical hashing **4,862.3 ms**, token/UTF-8 hashing **1,908.2 / 1,078.2 ms**, `auditCombinedGroupPursuitCore` **1,375.2 ms**, `buildEchelonFormation` **1,328.8 ms**, `cobbledSuitabilityScore` **834.8 ms**, canonical object key ordering **654.3 ms**, BK3 internal audit **332.1 ms**, and `auditCombinedCrosswindChronology` **110.6 ms**. This CPU profile sampled the entire acceptance process, including preceding short controls and adversarial receipts; its self-time values are not claimed as isolated 10 km phase timings. The 10 km fixture uses BK3 and does not execute BK4 incident/equipment verification, so that portion was not profiled or changed. The prepared rider index already existed; remaining rider lookups were not a measured leading hotspot and were left alone.
+
+One bounded optimization pass changed only demonstrated costs:
+
+- Structural receipt equality now walks own enumerable keys and checks membership/counts without allocating and sorting key arrays. Object-key order remains irrelevant to structural equality; arrays remain ordered.
+- Streaming canonical hashing now uses JavaScript's existing `Object.keys` numeric-index prefix (already in ascending integer-index order), and locale-sorts only the remaining string keys. This retains `JSON.stringify` integer-key byte order.
+- BK6/BK2 validation now memoizes immutable cobble-suitability scores in a `WeakMap` keyed by the invocation's fresh validated capability map. This avoids repeating rider-attribute mapping and score calculation across movement slices without sharing values between runs or changing per-slice workload calculations.
+
+No audit assertion, replay, physical coefficient, receipt field, arithmetic order or authority restriction was removed. BK6 focused controls passed in all six post-change 10 km runs. The canonical hash suite passed **109/109** legacy FNV cases and **114/114** streaming equivalence cases; BK2/BK3/BK4 receipt hashes remained exactly `72635c295073dc23`, `759b80c5036471bb`, `a2766d3c06125cd1`.
+
+Independent BK4 incident/equipment timing is still unmeasured on a short BK4 fixture. The latest owner-native 200-rider combined time is still 207,574.8 ms, so the 120-second full-distance target is not established by this short-fixture optimization. The final 200-rider benchmark is prepared for owner-native rerun but was not run locally. No Grand Tour, long-distance benchmark, sequential-contact fixture, hosted service or deployment was run.
+
+**Windows CMD — focused verification:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-profile-10km.mjs
+node .bk6-test-build\bk6-profile-10km.mjs --offline-only --profile-10km
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCanonicalHashFastPathAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\canonical-hash-final.mjs
+node .bk6-test-build\canonical-hash-final.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes-final.mjs
+node .bk6-test-build\legacy-hashes-final.mjs
+```
+
+**Windows CMD — prepared 200-rider owner-native benchmark (not executed here):**
+
+```cmd
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-full-distance.mjs
+node .bk6-test-build\bk6-full-distance.mjs --offline-only --full-distance-200
+```
+
+## BK6 owner-native optimized 200 km result and equality/whitespace correction
+
+The owner supplied the optimized 200-rider / 200 km run from published HEAD `d06658ecc295ac2af6031f15cf2deec14a927b1e`. It passed with exit code 0: generation **10,311.2 ms**, independent audit plus mandatory replay **90,723.3 ms**, combined **101,034.5 ms**, standalone deterministic replay **10,452.2 ms**, sampled peak RSS **951 MiB**, and receipt **219,095,283 bytes**. It covered **1,047 ticks / 6,345 slices**, six crosswind splits and one physical contact. Both provisional targets passed: combined processing below 120,000 ms and RSS below 2,048 MiB. Owner-native evidence is recorded, not rerun here.
+
+Source review found that the optimized structural comparator used `hasOwnProperty` for right-side key membership. That could accept a non-enumerable same-named property while the enumerable key count was balanced by another key. The comparator now requires the right key to be own and enumerable, matching the prior `Object.keys` semantics without sorting or allocating key arrays. New focused cases cover this mismatch, ignored non-enumerable and inherited properties, different key orders, nested objects and nested inherited keys.
+
+The serialization file is intentionally CRLF. Git's default whitespace checker had reported those CR bytes as trailing whitespace on lines 319–329. A narrow `.gitattributes` rule marks CR-at-EOL whitespace for that file; no whole-file line-ending conversion was made. Both standard `git diff --check` and `git show --check --oneline HEAD` pass with the checked-in rule.
+
+**Windows CMD — focused correction verification:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusReceiptStructuralEqualityAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\receipt-equality.mjs
+node .bk6-test-build\receipt-equality.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-focused.mjs
+node .bk6-test-build\bk6-focused.mjs --offline-only --profile-10km
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCanonicalHashFastPathAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\canonical-hash.mjs
+node .bk6-test-build\canonical-hash.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes.mjs
+node .bk6-test-build\legacy-hashes.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+The owner-reported hash evidence remains **109/109** legacy FNV cases, **114/114** streaming equivalence cases and **3/3** exact historical BK2/BK3/BK4 receipt hashes. No full-distance benchmark, Grand Tour, new sequential-contact fixture design/search, merge, deployment or hosted access was performed for this correction. Owner acceptance remains **330/330**; formal checklist remains **49/60**.
+
+Local verification on the correction: structural equality acceptance passed, including the non-enumerable replacement regression; the offline BK6 acceptance process exited 0 and its 10 km fixture passed full independent audit/replay (100 riders, 46 ticks, 89 slices, 6,162,712 receipt bytes; generation 1,047.0 ms; audit plus mandatory replay 10,061.8 ms; standalone replay 1,024.4 ms; sampled RSS 328.0 MiB). The run also passed roster, disjoint/sequential component, chronology-adversary, compact-reference and natural eight-group controls. The harness emitted its pre-existing six bounded sequential-contact candidate diagnostics and left the full-race gate closed; no new candidate search or changes to that gate were made. Canonical hashes passed **109/109 + 114/114** and legacy receipt hashes passed **3/3** with exact digests. Both requested whitespace checks passed.
+
+## BK6-B analytical contact feasibility (2026-12-09; stopped before a new candidate)
+
+Inspected the canonical `bk2Physics`, `bk2Movement`, `detectDisjointContactCandidates` and `scheduleChronologicalContactPairs` paths. Physics composes group terrain pace, cobble group factor and local weather speed, then applies maximum/traction caps; movement integrates those values over course/weather boundaries. Candidate discovery resolves target aliases and solves geometric intersections over overlapping physical paths. Pursuit eligibility is not used to suppress physical intersections: `target_not_front` can still yield incidental contact. The full runner remains `allowSequential:false`; BK4 incident chains remain fail-closed.
+
+Re-ran only the existing frozen 24-rider / 6 km candidate from `tests/uraniusBK6SequentialFullScaleRaceAcceptance.ts` to capture the first intervals after its two natural splits. It again produced 24 classified riders, the same splits at 30 s / 0.226966 km and 60 s / 0.409708 km, zero contacts, and a passing full independent receipt audit plus mandatory deterministic replay. No new race candidate or parameter search was run.
+
+| Interval / cohort | Opening km | Ending km | Mean km/h | Target | Opening gap to target | Ending gap |
+|---|---:|---:|---:|---|---:|---:|
+| 30–60 s C (`g0`, 8 riders) | 0.226966000 | 0.543676000 | 38.005200000 | — | — | — |
+| 30–60 s A+B (`g0:cobble:30`, 16 riders) | 0.226966000 | 0.409708000 | 21.929040000 | C | 0 | 0.133968000 km |
+| 60–90 s C (`g0`, 8 riders) | 0.543676000 | 0.817123249 | 32.813669937 | — | — | — |
+| 60–90 s B (`g0:cobble:30`, 8 riders) | 0.409708000 | 0.614508000 | 24.576000000 | C | 0.133968000 km | 0.202615249 km |
+| 60–90 s A (`g0:cobble:30:cobble:60`, 8 riders) | 0.409708000 | 0.570500000 | 19.295040000 | B | 0 | 0.044008000 km |
+
+At the first interval with all three groups, B–C relative speed is **−8.237669937 km/h**. Closing the 0.133968 km opening gap in 30 seconds requires at least **+16.076160000 km/h** relative speed. Instead, the gap grows by 0.068647249 km. A and B start at the same split position; A is **5.280960000 km/h slower**, so their separation grows immediately. The zero-offset co-location at the split is not a later physical catch. B's pursuit witness is eligible (`weakening_wind`, crosswind 0, threshold 15); A's `target_not_front` is an eligibility classification only and has no bearing on the geometric result.
+
+For both contact orders, the recomputed merge also lacks a viable second pursuit in this frozen cohort. Using the same canonical terrain and cobble calculations at gradients 0%, the actual 6.037735849%, 12%, 20% and 30%, and asphalt/moderate/severe cobble, the tested cohort pace order stays A < B < C, A < BC, and AB < C. At the actual climb gradient with severe cobble, speeds are A **16.739357**, B **21.320839**, C **26.976521**, AB **19.024477**, BC **23.829370 km/h**. Thus B cannot contact C and A is slower than the recomputed BC cohort; for the alternate A→B order, A cannot catch B and AB remains slower than C.
+
+The valid energy endpoint check (0 versus 100 energy, using `calculateGroupTerrainPace` and the canonical combined speed composition) also leaves these inequalities unchanged at the same sampled gradients on asphalt and severe cobble. At 6.037735849% / severe cobble: B at 100 energy is **21.320839** versus C at 0 energy **25.320156**; A at 100 is **16.739357** versus B at 0 **19.956639**; AB at 0 is **17.861076** versus C at 100 **26.976521**; and A at 100 is **16.739357** versus BC at 0 **22.302354 km/h**. The frozen course has one constant bearing, calm wind and a severe-cobble-to-asphalt boundary; these inputs provide no group-specific weather advantage. The tested terrain/surface/energy range therefore cannot reverse either required sequence for these riders while close. A different synthetic roster or course/weather packet could change relative pace, but no specific dual-intersection candidate has been analytically established, so no additional fixture was authorized or attempted.
+
+**Result:** stop before constructing a new race candidate, as required. Existing full-runner sequential contacts remain disabled and BK4 incident chains remain fail-closed. This work does not claim sequential receipt auditing/replay acceptance. Owner acceptance remains **330/330** and the formal checklist remains **49/60**.
+
+**Verification:** the same frozen candidate was rerun with the early-interval diagnostics: generation **131.0 ms** and full-scale independent audit plus mandatory deterministic replay **321.2 ms**; all assertions passed. The committed historical hash harness passed **3/3** with exact BK2 `72635c295073dc23`, BK3 `759b80c5036471bb` and BK4 `a2766d3c06125cd1`. Only the focused candidate and hash harness were run; no broad regression suite or long-distance benchmark was repeated.
+
+**Windows CMD reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6SequentialFullScaleRaceAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-sequential-full-race-candidate.mjs
+node .bk6-test-build\bk6-sequential-full-race-candidate.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes-bk6-chain.mjs
+node .bk6-test-build\legacy-hashes-bk6-chain.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+## BK6-B natural multiple-contact integration review (2026-12-10)
+
+Added runtime validation that controlled contact mode is exactly `disjoint` or `sequential`; unknown strings are rejected by both the test-only runner and its independent audit. Regression coverage also confirms that an acceptance envelope cannot be passed to the ordinary full-stage auditor. Public BK6/BK3 scheduling remains fail-closed and BK4 sequential incident chains remain closed.
+
+One deterministic mass-start candidate used 24 synthetic riders in three cobble-suitability cohorts (4 A, 4 B, 16 C), severe cobble until 0.8 km, rain/wetness beginning at 90 s, then a constrained wet descent to 1.0 km followed by flat terrain. It naturally formed A -> B -> C through the splits at 30 s / 0.264160 km and 60 s / 0.468576 km. The actual BK6 full-stage runner then produced one contact: A caught B at **112.984467 s / 0.818569 km**. The normal receipt passed `auditCombinedFullScaleReceipt`, including the independent full-stage verification and mandatory deterministic replay, with all **24** riders classified.
+
+The second contact was not physically feasible in this candidate's same tick. At the first contact, C was at **0.921336 km**, **0.102768 km** ahead. AB speed was **17.0317 km/h**, C speed **14.8102 km/h**, giving **2.2215 km/h** instantaneous closure. Only **0.078664 km** remained before the flat boundary at 1.0 km, or **19.121 s** at C's measured speed. At most **0.011800 km** could close before then, leaving **0.090968 km**. After the boundary the canonical wet-road constrained speeds equalized at **18.6951599619 km/h**. The one-candidate budget was honored; no alternate packet, broad search, long-distance run or Grand Tour was attempted.
+
+Consequently this is evidence for one natural catch and natural ancestry, not a natural two-contact tick. The public BK6/BK3 runner still passes `allowSequential:false`; the controlled canonical harness remains test-only, and BK4 incident chains remain fail-closed. Focused BK6 passed, BK3 **4/4**, BK4 **4/4**, and historical BK2/BK3/BK4 hashes **3/3 exact** (`72635c295073dc23`, `759b80c5036471bb`, `a2766d3c06125cd1`). No full-distance benchmark was repeated. Owner acceptance remains **330/330** and checklist **49/60**.
+
+**Windows CMD — exact fixed-candidate and focused reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6NaturalSequentialCandidateReview.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-natural-review.mjs
+node .bk6-test-build\bk6-natural-review.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-natural-mode-guards.mjs
+node .bk6-test-build\bk6-natural-mode-guards.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-final.mjs
+node .bk6-test-build\bk3-final.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-final.mjs
+node .bk6-test-build\bk4-final.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-final.mjs
+node .bk6-test-build\legacy-final.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+## BK6-B natural sequential-contact bounded completion attempt (2026-12-10)
+
+At task start `dcb650bbed489b8418738a8b503c7ac3be5317e9`, changed the BK6 `allowEqualOpening` detector from silently skipping an inverted target pair to failing closed with `BK6 contact detector found an unsupported opening position inversion`. This guard is only used for BK6/BK3 (no BK4 extension); the legacy branch and public `allowSequential:false` setting are unchanged. The natural mass-start regression runs the ordinary generator for the preserved contact fixtures and checks each generated overlapping target opening is not inverted and no contact is stamped at a tick opening. Rehashed inverted-opening receipts remain rejected by the independent audit.
+
+The saved equal-start/no-rejoin fixture remained a normal 24-rider mass start: second split at 60 s / 0.462444 km; B and C both opened at 0.462444 km, while A was 87.288 m ahead. At 90 s the canonical paths had A-B = 45.243 m and B-C = 2.122 m. Over the next 30 s B-C widened to 4.790 m. Closing the 90-second B-C gap in 30 s requires C to average at least 0.2546 km/h faster than B. Catching A from its 90-second gap in a full 30 s would require merged BC to average at least 5.4291 km/h faster than A; a later first catch leaves less time and raises that requirement.
+
+Three fixed, analytically selected course transitions were run; no randomized search or additional candidate was used. All preserved the natural 30 s and 60 s splits, formed three groups before the first contact, classified all 24 riders and passed ordinary `auditCombinedFullScaleReceipt` independent verification and mandatory deterministic replay:
+
+- Delayed/extended wet descent: C caught B at **86.111334 s / 0.625349 km** in the 60–90 s tick. The merged BC group was **38.518 m** behind A at contact with **3.889 s** left; it closed at a mean **1.785 km/h**, leaving **36.590 m** at tick end. The merged group later caught A at **163.787277 s / 0.920656 km**, in a separate tick.
+- Later long descent: C caught B at **90.509545 s / 0.658418 km** in the 90–120 s tick. The merged group was **57.418 m** behind A with **29.490 s** left; mean suffix closure was **1.780 km/h**, leaving **42.839 m** at tick end. No later contact was recorded.
+- Longer, steeper descent: C caught B at **81.363866 s / 0.596735 km** in the 60–90 s tick. The merged group was **40.207 m** behind A with **8.636 s** left; mean suffix closure was **1.780 km/h**, leaving **35.938 m** at tick end. It later caught A at **162.694833 s / 0.907054 km**, in a separate tick.
+
+No variant produced a second physical contact in the first-contact tick, so no naturally occurring sequential-contact receipt was available for a chain-specific audit. The public gate remains fail-closed; no private runner bypass or opening-group injection was used. This bounded attempt does not complete natural sequential-contact acceptance. Natural same-tick disjoint contacts also remain an independent open item: controlled disjoint runner tests pass, but these mass-start fixtures did not produce two independent contacts in one tick. Existing focused BK6 adversarial controls reject rehashed omitted/reordered contacts, stale identities, forged positions, duplicate workload and incorrect terminal energy.
+
+Final focused verification: natural candidate review PASS (preserved rejoin, no-rejoin control and all three variants); BK6 full-scale acceptance controls PASS; BK2 4/4; BK3 4/4; BK4 4/4; historical hashes PASS 3/3 exact (BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`). No full-distance benchmark or Grand Tour was run. Owner acceptance remains 330/330 and formal checklist remains 49/60.
+
+**Windows CMD reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6NaturalSequentialCandidateReview.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-natural-sequential-completion.mjs
+node .bk6-test-build\bk6-natural-sequential-completion.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-contact-final.mjs
+node .bk6-test-build\bk6-contact-final.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedGroupPursuitAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk2-contact-final.mjs
+node .bk6-test-build\bk2-contact-final.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-contact-final.mjs
+node .bk6-test-build\bk3-contact-final.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-contact-final.mjs
+node .bk6-test-build\bk4-contact-final.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-contact-final.mjs
+node .bk6-test-build\legacy-contact-final.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+## BK6-B natural disjoint-contact bounded verification (2026-12-10)
+
+The BK6 contact detector's equal-opening generator path now rejects unsupported immediate post-opening position inversions instead of allowing an omitted intersection. The direct negative test calls the contact-generation component with equal opening positions and a follower that physically moves ahead before the first canonical movement boundary; generation throws before receipt audit. Equal opening followed by actual separation and later rejoin remains covered by the pre-existing natural full-stage fixture. The public sequential-contact gate and BK4 incident-chain restriction were not changed.
+
+Two fixed mass-start variants were evaluated after the established 48-rider / 8-group cap receipt. Candidate 1 replaced cohort attributes broadly; its actual 48-rider race formed only one natural split, had zero contacts, classified all riders and passed the normal independent receipt audit and mandatory replay (43 ticks, 439.5 ms generation in the final run). It is retained as a negative regression control. Candidate 2 retained the original cobble-scored attributes, changed only climbing/time-trial values by cohort and placed two -20% downhill transitions at 0.325-0.400 km and 0.440-0.800 km. Its pre-simulation canonical speed calculation predicted the wrong relative order for both candidate pairs: C/A were 33.632/43.768 km/h, and D/B were 16.870/21.948 km/h. The race formed five splits, zero contacts, classified 48/48, and passed independent audit plus mandatory replay (76 ticks, 584.9 ms generation; audit/replay 1,927.9 ms). No third full-race variant was justified: the tested downhill transition accelerated each intended target more than its follower, and the natural result supplied no candidate intersection for chronology or contact-forgery testing.
+
+The direct canonical wet-corner bound was also checked without another race run: at a saturated 5 m-radius corner on a -20% grade, the accepted road-cap calculation gives 11.814 km/h for descent capability 0 and 14.768 km/h for capability 100. In the retained natural B/D groups, D's measured canonical pace was only 11.360 km/h versus B's 16.782 km/h before the cap; the follower remains slower even at its higher cap. This rules out the proposed corner as a supported same-tick intersection for that measured pair, not all possible rider/course packets. No further candidate was attempted.
+
+**Verification:** BK6 full-scale offline acceptance exited 0, including the direct generator inversion rejection, the unchanged controlled disjoint/sequential fixtures, the natural eight-group fixture and both audited negative mass-start candidates. BK2 **4/4**, BK3 **4/4**, BK4 **4/4** and legacy receipt hashes **3/3 exact**: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. Diff whitespace verification passed before this report update; final checks are listed below. No full-distance race or Grand Tour was run. Natural same-tick disjoint contact remains unverified; sequential full-race contacts remain disabled, and BK4 incident chains remain fail-closed. Owner acceptance remains **330/330**; formal checklist remains **49/60**.
+
+**Windows CMD reproduction:**
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-natural-disjoint.mjs
+node .bk6-test-build\bk6-natural-disjoint.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedGroupPursuitAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk2-natural-control.mjs
+node .bk6-test-build\bk2-natural-control.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-natural-control.mjs
+node .bk6-test-build\bk3-natural-control.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-natural-control.mjs
+node .bk6-test-build\bk4-natural-control.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-natural-control.mjs
+node .bk6-test-build\legacy-natural-control.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+
+## BK6 final acceptance gap closure — evidence refresh (2026-12-11)
+
+This section supersedes earlier final-preparation statements where they left the 100 km exact paired receipt comparison or four-contact saturation open. It does not change owner acceptance (330/330), formal progress (49/60), or claim natural mass-start multi-contact evidence.
+
+### Latest owner-native sequential-selector benchmark
+
+The owner-provided run used the ordinary 100-rider mass start and explicit sequential selector. Exit code 0; 100 classified riders; 100 km; 522 ticks; 3,159 slices; 7 crosswind splits; zero contacts; 368 wet-cobble slices; finish-time spread 3,465.5116783417852 s. Generation 2,678.1 ms; independent audit plus mandatory replay 13,232.0 ms; standalone replay 2,551.7 ms; sampled peak RSS 426 MiB; receipt 59,213,793 bytes.
+
+### 150-rider mountainous mixed-weather stage
+
+The separate local BK6/BK3 full-distance fixture completed 150 km with 150 starters and 150 classified finishers. Course profile points (km/elevation m): 0/300, 20/1100, 40/300, 60/1550, 80/400, 105/1800, 125/350, 145/900, 150/500. Net elevation returned to 500 m; total ascent was 4,000 m and descent 3,800 m. Dynamic weather had three regimes; wet cobble traversal covered 552 chronological slices. The receipt recorded 845 ticks, 5,003 slices, 6 crosswind splits, 1 physical contact, 4 incident lifecycle events and 150 equipment adjustments. Generation 21,412.8 ms; independent audit plus mandatory replay 182,603.2 ms; standalone replay 20,926.8 ms; receipt 132,963,830 bytes; sampled peak RSS 912 MiB. All 150 classifications passed the independent full-stage audit and mandatory deterministic replay. No sporting rule or physics coefficient changed for this fixture.
+
+### Exact 100 km default-versus-sequential receipt comparison
+
+One paired run used identical frozen race inputs except `contactScheduling`. Both ordinary mass-start receipts independently audited and passed mandatory replay; standalone deterministic replay also matched the explicit-selector receipt. A deep comparison of the complete receipt after excluding only `hash`, `evidenceSha256`, and `evidence.contactScheduling` passed. Thus all physical tick records, classification, terminal energy, echelon, incident/equipment fields and remaining receipt evidence matched exactly. Both had zero contacts, 522 ticks, 3,159 slices and 7 splits. Default receipt: 59,213,740 bytes; sequential-selector receipt: 59,213,793 bytes, a 53-byte selector-bound difference.
+
+This paired local run measured default generation/audit+mandatory replay/standalone replay at 9,088.0/59,552.9/9,968.8 ms and sequential-selector at 9,967.8/62,614.4/9,856.0 ms. The two-run process sampled 874 MiB peak RSS. These local paired timings are separate from the owner-native selector result above.
+
+### Controlled four-contact saturation
+
+The test-only canonical race harness produced four actual scheduler-derived contacts in one tick: three independent contacts at 3.5087719298 s (3.024951, 1.024951 and 2.024951 km respectively), followed by the recomputed AB-to-C contact at 3.5789473684 s / 1.025550 km. Eight riders were conserved, including one unaffected group; the race continued through 23 ticks to complete classification. The shared chronological scheduler, receipt constructor/state finalizer, independent BK2/BK3 audits and mandatory replay were exercised. Tests checked chronological event ordering, movement prefixes/suffixes, group membership, per-rider workload and energy, shelter/exposure/cooldown continuity and subsequent movement. A rehashed fifth-contact envelope was explicitly rejected at the configured event bound. This is controlled opening-state acceptance evidence, not a naturally formed mass-start event.
+
+### Exact original-base TypeScript comparison
+
+Git confirms `merge-base(HEAD, da62e83cbe349b6d0416ff096958e08d2c38750f)` is exactly `da62e83cbe349b6d0416ff096958e08d2c38750f`. The base and final review diagnostics were generated with TypeScript 5.9.3, the same `tsconfig.json`, identical dependency junctions, Node 24.23.0 and `--max-old-space-size=8192`. Full diagnostic messages were compared as multisets after normalizing relative file/position fields and absolute/truncated module import paths. The original base produced 2,488 diagnostics; the final review snapshot produced 2,485. There are zero added message instances and three removed instances, all inherited TS2737 BigInt-literal diagnostics in `canonicalSerialization.ts`. There are 2,485 remaining inherited diagnostics; this is not a clean TypeScript check.
+
+The previously quoted 2,560 count came from the earlier task-start comparison using `be572625970b6464554df99fd0c6e6a3bb34c09f` as its base and checkout-path-sensitive output. It was not the original BK6 merge-base comparison and is superseded by the exact-base full-message multiset above. After fixing the BK6-attributable TypeScript errors, no BK6-added diagnostic remains in the exact-base comparison.
+
+### Exact-base performance comparisons
+
+All measurements used the same Windows host, Node 24.23.0, identical fixture/test bundles and dependency junctions; one warmup preceded three measured runs per revision. CPU model could not be read from the restricted session. Numbers below are medians across the three measured runs; receipts/results were identical per fixture.
+
+| Fixture / revision | Generation ms | Audit + mandatory replay ms | Standalone replay ms | Sampled peak RSS MiB | Receipt bytes |
+|---|---:|---:|---:|---:|---:|
+| BK3 20 km, original base da62e83 | 12,285.8 | 38,516.0 | 50,808.2 | 550.4 | 31,929,644 |
+| BK3 20 km, review | 3,937.0 | 12,736.9 | 16,402.7 | 211.0 | 31,929,644 |
+| BK5 compact 21-stage/42 km, original base da62e83 | 48,835.7 | 124,123.9 | 55,930.7 | 438.0 | 42,049,109 |
+| BK5 compact 21-stage/42 km, review | 13,619.4 | 46,493.5 | 20,652.4 | 318.6 | 42,049,109 |
+
+BK3 fixture evidence: 24 riders, 72 ticks, 109 slices, one split and one natural contact; classifications and receipt bytes matched. BK5 evidence: 25 initial riders, 24 continuing riders, 198 ticks; logical SHA-256 matched exactly on both revisions: `21c45faaf59756bc68ec4b8cc2233de1b50a3cb52d33d17a0575dbd7970c7831`. The per-run samples are retained under the task-local `.bk6-final-compare` records. These were controlled comparison fixtures, not additional full-distance acceptance runs.
+
+### Grand Tour retained evidence verification
+
+No Grand Tour was regenerated. The retained directory `.bk6-test-build/bk6-c3a-grand-tour-1796977652348` was read stage-by-stage. All 21 report file byte lengths and canonical report digests matched manifest references; all 21 stage receipt digests matched their stored reports; all 21 ordered `priorSha256` links were continuous. Manifest and completion marker agree on packet SHA-256 `7965fc3d7ee2064df71887c3ead04cd30d387609f98acbe524894d0d9beaa747`, logical tour SHA-256 `ef2370b72841bec400ee18d88e09258590de1c6daa2efd45a679c7b174954368`, 21 stages, 1,597,832,198 logical bytes, and completion time 2026-12-11T08:42:18.695Z. The marker records all independent audits and mandatory physical replays passed. The two native 3,360 km runs, results and performance remain as previously recorded; no rerun was performed.
+
+### Final evidence matrix and verification status
+
+| BK6 requirement | Evidence | Status |
+|---|---|---|
+| Full-distance 100/150/200-rider stages and explicit BK3/BK4 integration | Owner-native rolling 100/150/200 km results; separate audited 150 km mountain stage above; existing BK4 incidents/equipment tests | Listed fixtures verified |
+| 150-rider mountainous mixed-weather 150–200 km race | 150 km, +4,000/-3,800 m, three weather regimes, wet cobbles, physical events, 150/150 classified; independent audit and replay | Verified |
+| Selector consistency and exact default/sequential output | Paired 100 km receipts; every receipt field except selector and its dependent digests equal; both audits/replays pass | Verified; selector metadata accounts for 53 bytes |
+| Up to eight groups and configured four-contact event bound | Natural eight-group 48-rider control; controlled canonical four-contact saturated tick and fifth-contact rejection | Verified only in the cited natural/controlled scopes |
+| Same-tick disjoint/sequential physical contacts | Canonical controlled races with continuation, independent audit, replay and adversarial receipts; four-contact saturation above | Controlled evidence passed; natural mass-start same-tick events remain unproven |
+| 3,360 km / 21-stage tour | Two owner-native deterministic runs; retained 21 stage report digests, receipt chain, marker, independent audits/replays | Verified; retained evidence rechecked, no rerun |
+| Exact-base BK3/BK5 performance comparisons | One warmup plus three timed runs per revision and identical output hashes/bytes above | Comparison documented; no provisional thresholds were changed |
+| TypeScript base comparison | Exact base da62e83 vs final review: 2,488 vs 2,485, 0 added, 3 removed | No BK6-introduced diagnostics; 2,485 inherited remain, not clean |
+| Natural same-tick mass-start multiple contacts | No qualifying mass-start race found in the bounded prior evidence | Open; explicitly deferred for owner review |
+| BK4 sequential incident chains | Existing mode guard and tests | Fail-closed by design |
+
+Focused verification on the final edited tree: BK2 4/4; BK3 4/4; BK4 4/4; BK5/AH/BH 4/4; BK6 offline controls passed, including saturation, cap rejection and exact paired comparison; canonical hash suite 109/109 legacy and 114/114 streaming equivalence; historical receipt harness 3/3 exact (BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`). The full 37-suite matrix and production build were not rerun for this final test/doc/type-annotation pass; prior recorded results remain historical evidence. `git diff --check` and committed-tree `git show --check` are run below before commit.
+
+Owner acceptance remains 330/330 and the formal checklist remains 49/60. Final BK6 acceptance is still subject to owner approval because natural mass-start same-tick disjoint and sequential contacts have not been demonstrated. No merge, push, deployment, hosted database access or official engine activation occurred.
+
+### Windows CMD reproduction
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-final.mjs
+node .bk6-test-build\bk6-final.mjs --offline-only
+node --max-old-space-size=4096 .bk6-test-build\bk6-final.mjs --offline-only --paired-full-distance-100
+node --max-old-space-size=4096 .bk6-test-build\bk6-final.mjs --offline-only --full-distance-150 --full-distance-150-mountain
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedGroupPursuitAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk2-final.mjs
+node .bk6-test-build\bk2-final.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedCrosswindEchelonAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk3-final.mjs
+node .bk6-test-build\bk3-final.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedIncidentEquipmentAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk4-final.mjs
+node .bk6-test-build\bk4-final.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedMultistageAccountingAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk5-final.mjs
+node .bk6-test-build\bk5-final.mjs --offline-only
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusCanonicalHashFastPathAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\hash-final.mjs
+node .bk6-test-build\hash-final.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-final.mjs
+node .bk6-test-build\legacy-final.mjs
+git diff --check
+git show --check --oneline HEAD
+```
+#### Exact-base comparison run samples
+
+Each value is `generation / audit+mandatory-replay / standalone-replay ms; sampled RSS MiB`. Rows are three measured runs following one warmup, with identical fixtures and runtime/dependency conditions on each revision.
+
+| Fixture | Revision | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|---|
+| BK3 20 km | Original base | 12,285.8 / 37,151.0 / 51,221.6; 521.3 | 12,420.0 / 39,071.1 / 51,330.9; 550.4 | 12,158.2 / 38,516.0 / 50,808.2; 564.6 |
+| BK3 20 km | Review | 3,937.0 / 12,764.5 / 16,402.7; 210.3 | 3,968.6 / 12,736.9 / 16,830.3; 211.0 | 3,928.0 / 12,465.3 / 16,288.6; 211.1 |
+| BK5 compact | Original base | 47,890.0 / 121,028.2 / 55,149.5; 419.7 | 49,223.0 / 124,123.9 / 56,385.7; 438.0 | 48,835.7 / 126,205.9 / 55,930.7; 438.3 |
+| BK5 compact | Review | 13,619.4 / 43,941.3 / 19,375.1; 285.9 | 15,045.8 / 46,493.5 / 20,652.4; 324.3 | 12,439.6 / 47,313.3 / 27,941.4; 318.6 |
+
+BK3 receipt bytes were 31,929,644 for every run. BK5 receipt bytes and logical SHA-256 were respectively 42,049,109 and `21c45faaf59756bc68ec4b8cc2233de1b50a3cb52d33d17a0575dbd7970c7831` for every run. The earlier 2,560-diagnostic figure was not the original-base comparison: it came from the prior task-start comparison base `be572625970b6464554df99fd0c6e6a3bb34c09f`; final exact-base results above supersede it.

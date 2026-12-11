@@ -60,6 +60,7 @@ export const INITIAL_PELOTON_GROUP_ID =
  */
 export function createInitialState(
   input: StageInput,
+  options:Readonly<{allowSingletonField?:boolean}>={},
 ): SimulationState {
   validateStageInput(
     input,
@@ -565,6 +566,7 @@ export function createInitialState(
 
   validateSimulationState(
     simulationState,
+    options,
   )
 
   return simulationState

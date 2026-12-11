@@ -10,7 +10,8 @@ import {carryoverDigest} from '../scripts/uranius-multistage-carryover-review.mj
 import {reviewSportingClassification} from '../scripts/uranius-sporting-classification-review'
 import {reviewMultistagePhysicalTour} from '../scripts/uranius-multistage-physical-tour-review'
 
-assert.deepEqual(process.argv.slice(2),['--offline-only'])
+assert.ok(process.argv.slice(2).includes('--offline-only'))
+assert.ok(process.argv.slice(2).every(x=>x==='--offline-only'||x==='--performance-benchmark'))
 const uid=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const teams=[uid(11),uid(12)]
 const riders:StageInput['riders']=Array.from({length:24},(_,i)=>({riderId:uid(100+i),teamId:teams[Math.floor(i/12)],riderName:`Synthetic rider ${i+1}`,
@@ -149,7 +150,8 @@ const pursuitEvidence:CombinedCrosswindEchelonEvidence={...evidence,
  echelon:{roadWidthSegments:[{fromKm:0,toKm:20,widthMeters:.75}],policy:{...evidence.echelon.policy,maximumShelteredRows:1}},
  crosswindPolicy:{...evidence.crosswindPolicy,requiredExposureSeconds:90,minimumCapabilityGap:1,minimumPaceDeficitKmh:0,pursuitWindKmh:8}}
 const pursuitStarted=performance.now(),pursuitRace=runCombinedCrosswindEchelonPhysicalStage(pursuitEvidence),pursuitRuntime=performance.now()-pursuitStarted
-assert.equal(auditCombinedCrosswindEchelonReceipt(pursuitEvidence,pursuitRace),true)
+const pursuitAuditStarted=performance.now();assert.equal(auditCombinedCrosswindEchelonReceipt(pursuitEvidence,pursuitRace),true)
+const pursuitAuditReplayRuntime=performance.now()-pursuitAuditStarted
 const pursuitSplits=pursuitRace.ticks.flatMap(t=>t.separations).filter((event:any)=>event.trigger==='crosswind')
 const contacts=pursuitRace.ticks.flatMap(t=>t.contacts)
 assert.ok(pursuitSplits.length>0,'the exposed low-flat cohort should separate by actual measured crosswind and positive constrained deficit')
@@ -163,6 +165,14 @@ assert.equal(naturalContact.pursuitEligibility.eligible,true,'weakening wind mus
 const preWeakPursuitRows=pursuitRace.ticks.filter(t=>t.raceSecond<120).flatMap(t=>t.groups).filter((g:any)=>g.pursuitTargetGroupId)
 assert.ok(preWeakPursuitRows.length>0&&preWeakPursuitRows.every((g:any)=>!g.pursuitEligibility.eligible),
  'the split group is not marked as actively pursuing while crosswind remains above policy')
+if(process.argv.includes('--performance-benchmark')){
+ const replayStarted=performance.now(),replayVerified=verifyCombinedCrosswindEchelonReplay(pursuitEvidence,pursuitRace),replayRuntime=performance.now()-replayStarted
+ assert.equal(replayVerified,true)
+ const bytes=Buffer.byteLength(JSON.stringify(pursuitRace),'utf8'),memory=process.memoryUsage()
+ const slices=pursuitRace.ticks.reduce((n:number,t:any)=>n+t.groups.reduce((m:number,g:any)=>m+g.slices.length,0),0)
+ console.log(`BENCH BK3-20km generationMs=${pursuitRuntime.toFixed(1)} auditMandatoryReplayMs=${pursuitAuditReplayRuntime.toFixed(1)} standaloneReplayMs=${replayRuntime.toFixed(1)} receiptBytes=${bytes} ticks=${pursuitRace.ticks.length} slices=${slices} splits=${pursuitSplits.length} contacts=${contacts.length} classified=${pursuitRace.classification.length} rssMiB=${(memory.rss/1048576).toFixed(1)} heapMiB=${(memory.heapUsed/1048576).toFixed(1)} exit=0`)
+ process.exit(0)
+}
 const naturalContactTick=pursuitRace.ticks.find(t=>t.contacts.includes(naturalContact))!
 const mergedGroup=naturalContactTick.groups.find((g:any)=>g.groupId===naturalContact.mergedGroupId)
 assert.ok(mergedGroup&&mergedGroup.slices.length>0&&mergedGroup.slices[0].echelonFormation,
@@ -235,7 +245,7 @@ for(const [i,tick] of forged.ticks.entries()){
 const hashValue={evidenceSha256:forged.evidenceSha256,ticks:forged.ticks,classification:forged.classification,classificationSha256:forged.classificationSha256,
  terminalEnergy:forged.terminalEnergy,echelonTicks:forged.echelonTicks,official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
 forged.hash=createCanonicalHashedValue(hashValue).hash
-assert.throws(()=>auditCombinedCrosswindEchelonReceipt(evidence,forged),/independent exact-width|canonical/,
+assert.throws(()=>auditCombinedCrosswindEchelonReceipt(evidence,forged),/independent exact-width|canonical|shelter factor/,
  'rehashing aligned slot and shelter witnesses cannot bypass the independent physical formation audit')
 const forge=(change:(candidate:any)=>void)=>{
  const candidate=structuredClone(race) as any;change(candidate)
@@ -252,7 +262,7 @@ const reserveForgery=forge((candidate)=>{const id=Object.keys(candidate.terminal
 assert.throws(()=>auditCombinedCrosswindEchelonReceipt(evidence,reserveForgery),/classification|terminal|canonical/)
 const exposureForgery=forge((candidate)=>{const row=candidate.ticks.flatMap((t:any)=>t.groups).find((g:any)=>g.crosswindExposureAfterByRider);
  const id=Object.keys(row.crosswindExposureAfterByRider)[0];row.crosswindExposureAfterByRider[id]+=.25})
-assert.throws(()=>auditCombinedCrosswindEchelonReceipt(evidence,exposureForgery),/independent per-rider crosswind exposure/,
+assert.throws(()=>auditCombinedCrosswindEchelonReceipt(evidence,exposureForgery),/independent per-rider crosswind exposure|forged per-rider crosswind or cobble exposure/,
  'rehashed exposure counters are independently recalculated from wind and shelter slots')
 const cooldownForgery=forge((candidate)=>{const event=candidate.ticks.flatMap((t:any)=>t.separations).find((x:any)=>x.trigger==='crosswind');
  event.crosswindDecision.cooldownUntilSecond+=30})

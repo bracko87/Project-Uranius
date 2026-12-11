@@ -281,6 +281,6 @@ export function reviewMultistagePhysicalTour({packet,expectedPacketSha256}:any){
 
 import {reviewCombinedAccountingTour} from './uranius-combined-multistage-accounting-review'
 
-export function reviewCombinedMultistagePhysicalTour({packet,expectedPacketSha256}:any):ReturnType<typeof reviewCombinedAccountingTour>{
- return reviewCombinedAccountingTour({packet,expectedPacketSha256})
+export function reviewCombinedMultistagePhysicalTour({packet,expectedPacketSha256,stageSink}:any):ReturnType<typeof reviewCombinedAccountingTour>{
+ return reviewCombinedAccountingTour({packet,expectedPacketSha256,stageSink})
 }

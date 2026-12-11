@@ -374,7 +374,7 @@ function validateStartingEquipment(
  * Performs a comprehensive validation of a SimulationState.
  * Collects all issues and throws SimulationStateValidationError if any exist.
  */
-export function validateSimulationState(state: SimulationState): void {
+export function validateSimulationState(state: SimulationState, options:Readonly<{allowSingletonField?:boolean}>={}): void {
   const issues: string[] = []
 
   // GENERAL
@@ -1222,7 +1222,7 @@ export function validateSimulationState(state: SimulationState): void {
   }
 
   // RIDERS
-  if (riderIds.length < 2) {
+  if (riderIds.length < (options.allowSingletonField?1:2)) {
     issues.push('RIDERS: at least two riders must exist.')
   }
 
@@ -1379,7 +1379,7 @@ export function validateSimulationState(state: SimulationState): void {
   }
 
   // TEAMS
-  if (teamIds.length < 2) {
+  if (teamIds.length < (options.allowSingletonField?1:2)) {
     issues.push('TEAMS: at least two teams must exist.')
   }
 

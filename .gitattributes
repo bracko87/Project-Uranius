@@ -1,0 +1,3 @@
+# canonicalSerialization.ts is intentionally CRLF; do not treat its CR byte as
+# trailing whitespace during the standard Git diff/show whitespace checks.
+src/race-engine/simulation/canonicalSerialization.ts whitespace=cr-at-eol

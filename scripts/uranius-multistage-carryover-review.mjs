@@ -11,6 +11,34 @@ const key=x=>x.resourceType+':'+x.resourceId
 const cmp=(a,b)=>a<b?-1:a>b?1:0
 const stable=x=>{if(x===null||typeof x==='string'||typeof x==='boolean')return x;if(typeof x==='number'){req(Number.isFinite(x),'nonfinite receipt');return x}if(Array.isArray(x))return x.map(stable);req(x&&Object.getPrototypeOf(x)===Object.prototype,'plain receipt required');return Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])]))}
 export const carryoverDigest=x=>createHash('sha256').update(JSON.stringify(stable(x)),'utf8').digest('hex')
+const isArrayIndex=k=>/^(0|[1-9]\d*)$/.test(k)&&Number(k)<=4294967294&&String(Number(k))===k
+const stableKeyOrder=x=>{const lexical=Object.keys(x).sort(),indices=lexical.filter(isArrayIndex).map(Number).sort((a,b)=>a-b).map(String);return [...indices,...lexical.filter(k=>!isArrayIndex(k))]}
+// Compute the canonical digest of a logical tour whose `stages` array is
+// supplied one complete report at a time. This produces the same bytes as
+// carryoverDigest({...header, stages:[...reports]}) without retaining the array
+// or constructing its potentially multi-gigabyte JSON string.
+export function carryoverMeasureStageSequence({header,stageCount,loadStage}){
+ if(!header||Object.getPrototypeOf(header)!==Object.prototype||Object.hasOwn(header,'stages')||
+    !Number.isInteger(stageCount)||stageCount<1||typeof loadStage!=='function')throw Error('invalid streamed tour digest input')
+ const hash=createHash('sha256'),parts=[];let buffered=0,byteLength=0
+ const flush=()=>{if(parts.length){const chunk=parts.join('');hash.update(chunk,'utf8');byteLength+=Buffer.byteLength(chunk,'utf8');parts.length=0;buffered=0}}
+ const append=s=>{parts.push(s);buffered+=s.length;if(buffered>=65536)flush()}
+ const write=x=>{
+  if(x===null||typeof x==='string'||typeof x==='boolean'){append(JSON.stringify(x));return}
+  if(typeof x==='number'){if(!Number.isFinite(x))throw Error('nonfinite streamed digest value');append(JSON.stringify(x));return}
+  if(Array.isArray(x)){append('[');for(let i=0;i<x.length;i++){if(i)append(',');write(Object.hasOwn(x,i)?x[i]:null)}append(']');return}
+  if(!x||Object.getPrototypeOf(x)!==Object.prototype)throw Error('plain streamed digest value required')
+  const keys=stableKeyOrder(x);append('{');for(let i=0;i<keys.length;i++){if(i)append(',');const k=keys[i];append(JSON.stringify(k));append(':');write(x[k])}append('}')
+ }
+ const rootKeys=stableKeyOrder({...header,stages:[]});append('{')
+ for(let i=0;i<rootKeys.length;i++){
+  if(i)append(',');const k=rootKeys[i];append(JSON.stringify(k));append(':')
+  if(k!=='stages'){write(header[k]);continue}
+  append('[');for(let n=0;n<stageCount;n++){if(n)append(',');write(loadStage(n))}append(']')
+ }
+ append('}');flush();return {digest:hash.digest('hex'),byteLength}
+}
+export function carryoverDigestStageSequence(args){return carryoverMeasureStageSequence(args).digest}
 const eq=(a,b)=>carryoverDigest(a)===carryoverDigest(b)
 const bound=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100
 const counter=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0
