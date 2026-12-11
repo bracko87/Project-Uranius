@@ -3,6 +3,7 @@ import {Worker} from 'node:worker_threads'
 import { createCanonicalHashedValue, serializedJsonUtf8ByteLength } from '../src/race-engine/simulation/canonicalSerialization'
 import {readCanonicalSerializationDiagnostics,resetCanonicalSerializationDiagnostics} from '../src/race-engine/simulation/canonicalSerialization'
 import type {StageInput,StageWeatherInput} from '../src/race-engine/domain/StageInput'
+import type {RiderState} from '../src/race-engine/domain/RiderState'
 import {COMBINED_CROSSWIND_ECHELON_POLICY,COMBINED_FULL_SCALE_POLICY,COMBINED_SURFACE_POLICY,
  auditCombinedFullScaleReceipt,runCombinedFullScalePhysicalStage,type CombinedFullScaleEvidence} from
  '../src/race-engine/simulation/combinedSurfacePhysicalStage'
@@ -20,7 +21,7 @@ import {calculateCombinedSurfaceSpeedKmh} from '../src/race-engine/simulation/co
 
 const args=process.argv.slice(2)
 assert.ok(args.includes('--offline-only')&&args.every(x=>['--offline-only','--full-scale-admission','--full-distance-100',
- '--full-distance-100-sequential','--full-distance-150','--full-distance-200','--profile-10km'].includes(x)))
+ '--full-distance-100-sequential','--paired-full-distance-100','--full-distance-150','--full-distance-150-mountain','--full-distance-200','--profile-10km'].includes(x)))
 assert.ok(!args.includes('--full-distance-100-sequential')||args.includes('--full-distance-100'),
  '--full-distance-100-sequential is a dedicated selector for the existing 100 rider / 100 km fixture')
 const uid=(n:number)=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
@@ -347,9 +348,9 @@ assert.ok(Math.abs(timeBoundaryChain.contacts[1].pursuitEligibility.evaluatedAtS
  timeBoundaryChain.contacts[1].pursuitEligibility.localCrosswindKmh>8&&!timeBoundaryChain.contacts[1].pursuitEligibility.eligible,
  'merged-group eligibility must use its absolute contact time and crosswind snapshot')
 assert.ok(timeBoundaryChain.memberships.flatMap(group=>group.remainingSlices).some(slice=>slice.sourceWeatherSnapshotId==='time-boundary-crosswind'&&
- slice.weather.fromSecond>=122-1e-9),'recomputed remaining movement must use the changed absolute-time weather snapshot')
+ slice.weather!.fromSecond>=122-1e-9),'recomputed remaining movement must use the changed absolute-time weather snapshot')
 assert.ok(timeBoundaryChain.memberships.flatMap(group=>group.remainingSlices).every(slice=>
- !(slice.weather.fromSecond<122-1e-9&&slice.weather.toSecond>122+1e-9)),
+ !(slice.weather!.fromSecond<122-1e-9&&slice.weather!.toSecond>122+1e-9)),
  'movement must split exactly at the changing-weather boundary')
 console.log('PASS BK6 nonzero-time sequential contacts use absolute weather snapshots, eligibility timestamps and exact boundary movement')
 const forgedBK3Exposure=structuredClone(timeBoundaryChain) as any
@@ -527,6 +528,57 @@ const reorderedCanonicalChain=structuredClone(sequentialRace) as any;reorderedCa
 assert.throws(()=>auditBK6CanonicalContactRaceForAcceptance(sequentialRaceEvidence,sequentialGroups,reorderedCanonicalChain),/contact|chronology|order|replay|opening group/i,
  'independent full-race audit must reject rehashed reordered chained contacts')
 console.log(`PASS BK6 canonical full-runner sequential chain: contacts=${sequentialRace.race.ticks[0].contacts.map((contact:any)=>`${contact.atSecond.toFixed(6)}s/${contact.atKm.toFixed(6)}km`).join(',')}; subsequentTicks=${sequentialRace.race.ticks.length-1}; finishers=${sequentialRace.race.classification.length}; crosswindSplits=${sequentialCrosswindSplits.length}; maxCooldownUntil=${Math.max(0,...sequentialCooldowns)}s; intermediate identity consumed; rehashed omissions/order rejected`)
+// Four-contact saturation: one recomputed three-group chain, two disjoint
+// pursuit pairs and one unaffected trajectory; all eight opening groups are
+// validated by the acceptance-only canonical runner before simulation.
+const saturatedSkills=[96,20,20,96,20,96,20,70]
+const saturatedRiders:StageInput['riders']=componentStage.riders.map((r,index)=>{const skill=saturatedSkills[index];return {...r,condition:{startingEnergy:85,fatigueBeforeStage:0,morale:50,availabilityStatus:'fit' as const},
+ attributes:{flat:skill,sprint:skill,climbing:70,stamina:80,resistance:80,recovery:80,acceleration:skill,teamwork:70,timeTrial:skill,raceIq:70}}})
+const saturatedEvidence=continuedWeather({...componentEvidence,stage:{...componentStage,riders:saturatedRiders}})
+const saturatedGroups=[
+ {groupId:'saturation-a',riderIds:[uid(100)],positionKm:.99,targetGroupId:'saturation-b'},
+ {groupId:'saturation-b',riderIds:[uid(101)],positionKm:1,targetGroupId:'saturation-c'},
+ {groupId:'saturation-c',riderIds:[uid(102)],positionKm:1.0001,targetGroupId:null},
+ {groupId:'saturation-d',riderIds:[uid(103)],positionKm:1.99,targetGroupId:'saturation-e'},
+ {groupId:'saturation-e',riderIds:[uid(104)],positionKm:2,targetGroupId:null},
+ {groupId:'saturation-f',riderIds:[uid(105)],positionKm:2.99,targetGroupId:'saturation-g'},
+ {groupId:'saturation-g',riderIds:[uid(106)],positionKm:3,targetGroupId:null},
+ {groupId:'saturation-h',riderIds:[uid(107)],positionKm:4.5,targetGroupId:null},
+] as const
+const saturatedRace=runBK6CanonicalContactRaceForAcceptance(saturatedEvidence,saturatedGroups,'saturated')
+const saturatedFirstTick=saturatedRace.race.ticks[0],saturatedEvents=saturatedFirstTick.contacts
+assert.equal(saturatedEvents.length,4,'canonical scheduler must process the configured maximum of four real contacts in one tick')
+assert.ok(saturatedEvents.every((event:any,index:number)=>index===0||event.atSecond>=saturatedEvents[index-1].atSecond),
+ 'the four accepted contact events must be ordered by actual absolute intersection time')
+const chainFirst=saturatedEvents.find((event:any)=>event.followerGroupId==='saturation-a'&&event.targetGroupId==='saturation-b')
+assert.ok(chainFirst,'the first sequential contact must join A and B')
+const chainSecond=saturatedEvents.find((event:any)=>event.followerGroupId===chainFirst.mergedGroupId&&event.targetGroupId==='saturation-c')
+assert.ok(chainSecond&&chainSecond.atSecond>chainFirst.atSecond,'the recomputed AB group must physically catch C later in the same tick')
+assert.ok(saturatedEvents.some((event:any)=>event.followerGroupId==='saturation-d'&&event.targetGroupId==='saturation-e')&&
+ saturatedEvents.some((event:any)=>event.followerGroupId==='saturation-f'&&event.targetGroupId==='saturation-g'),
+ 'the same tick must also contain two physically independent contact pairs')
+assert.ok(saturatedRace.race.ticks.length>1&&saturatedRace.race.classification.length===8&&
+ saturatedRace.race.classification.every((row:any)=>Number.isFinite(row.finishTimeSeconds)),
+ 'all eight riders must continue after contact and finish through the canonical race runner')
+assert.ok(saturatedFirstTick.groups.some((row:any)=>row.groupId==='saturation-h'&&row.riderIds.length===1),
+ 'the unaffected eighth group must preserve its independent tick movement')
+for(const riderId of saturatedRiders.map(r=>r.riderId)){
+ const rows=saturatedFirstTick.groups.filter((row:any)=>row.riderIds.includes(riderId)).sort((a:any,b:any)=>a.fromSecond-b.fromSecond)
+ assert.ok(rows.length>0&&Math.abs(rows[0].fromSecond)<1e-8&&Math.abs(rows.at(-1).toSecond-30)<1e-8)
+ assert.ok(Math.abs(rows.reduce((sum:number,row:any)=>sum+row.toSecond-row.fromSecond,0)-30)<1e-7,
+  `rider ${riderId} must receive exactly one complete tick of finalized movement/workload`)
+ const terminalWork=rows.at(-1).riders.find((work:any)=>work.riderId===riderId)
+ assert.ok(terminalWork&&Number.isFinite(terminalWork.energy)&&terminalWork.energy>=0,
+  `final finalized interval must carry a valid rider energy receipt: ${riderId} ${JSON.stringify(terminalWork)}`)
+}
+assert.ok(saturatedRace.race.ticks.some((tick:any)=>tick.groups.some((row:any)=>row.slices.some((slice:any)=>(slice.echelonFormation?.positions?.length??0)>0))))
+assert.equal(auditBK6CanonicalContactRaceForAcceptance(saturatedEvidence,saturatedGroups,saturatedRace),true,
+ 'independent BK2/BK3 auditing and mandatory replay must independently verify all four contacts and continuation')
+const forgedFifth=structuredClone(saturatedRace) as any
+forgedFifth.race.ticks[0].contacts.push(structuredClone(forgedFifth.race.ticks[0].contacts[0]));rehashControlledEnvelope(forgedFifth)
+assert.throws(()=>auditBK6CanonicalContactRaceForAcceptance(saturatedEvidence,saturatedGroups,forgedFifth),/contact|limit|chronology|reuse|replay/i,
+ 'the independent audit must refuse a rehashed fifth contact beyond the configured event limit')
+console.log(`PASS BK6 canonical four-contact saturation: contacts=${saturatedEvents.map((event:any)=>`${event.followerGroupId}->${event.targetGroupId}@${event.atSecond.toFixed(6)}s/${event.atKm.toFixed(6)}km`).join(';')}; subsequentTicks=${saturatedRace.race.ticks.length-1}; finishers=8; unaffected=1; rehashed fifth-contact refusal verified`)
 const topologyStart=performance.now(),topologyReceipt=runCombinedFullScalePhysicalStage(topologyEvidence),topologyElapsed=performance.now()-topologyStart
 assert.equal(auditCombinedFullScaleReceipt(topologyEvidence,topologyReceipt),true)
 // The explicitly versioned BK6/BK3 mode uses the ordinary validated mass-start
@@ -752,7 +804,8 @@ const capAuditStarted=performance.now();assert.equal(auditCombinedFullScaleRecei
    index>=18?{flat:100,sprint:0,climbing:100,stamina:100,resistance:40,recovery:80,acceleration:70,teamwork:0,timeTrial:100,raceIq:0}:
    index>=6?{flat:85,sprint:100,climbing:0,stamina:30,resistance:0,recovery:70,acceleration:70,teamwork:0,timeTrial:0,raceIq:100}:
    {flat:70,sprint:0,climbing:100,stamina:50,resistance:0,recovery:70,acceleration:70,teamwork:0,timeTrial:100,raceIq:0}
-  return {...r,condition:{...r.condition,startingEnergy:100},attributes}})
+ return {...r,condition:{...r.condition,startingEnergy:100,fatigueBeforeStage:r.condition?.fatigueBeforeStage??0,
+   morale:r.condition?.morale??50,availabilityStatus:r.condition?.availabilityStatus??'fit'},attributes}})
   // Bounded negative control: this first broad rider-profile change failed to
   // preserve the natural split tree.
   // Keep the result as an audited regression control; do not treat it as a
@@ -791,10 +844,11 @@ const capAuditStarted=performance.now();assert.equal(auditCombinedFullScaleRecei
  const terrainDisjointEvidence:CombinedFullScaleEvidence={...capEvidence,stage:terrainStage,descendingCapabilities:terrainCapabilities,
   materialSegments:[{fromKm:0,toKm:.44,surface:'severe_cobble'},{fromKm:.44,toKm:8,surface:'asphalt'}]}
  const analyticalTerrainSpeed=(group:any,gradientPercent:number,surface:'severe_cobble'|'asphalt')=>{
-  const states=group.riderIds.map((id:string)=>{const source=terrainPairRiders.find(r=>r.riderId===id)!,work=group.riders.find((w:any)=>w.riderId===id)!;return {...source,stageStatus:'racing',energy:work.openingEnergy}}),
+  const states=group.riderIds.map((id:string)=>{const source=terrainPairRiders.find(r=>r.riderId===id)!,work=group.riders.find((w:any)=>w.riderId===id)!;return {...source,stageStatus:'racing' as const,energy:work.openingEnergy}}) as RiderState[],
    pace=calculateGroupTerrainPace({riders:states,gradientPercent,minimumSpeedKmh:terrainStage.settings.minimumSpeedKmh,maximumSpeedKmh:terrainStage.settings.maximumSpeedKmh,
     terrainCapabilityInfluence:COMBINED_SURFACE_POLICY.terrainCapabilityInfluence,groupType:'peloton'}),
-   factor=states.map(r=>cobbledSurfaceEffects(surface,cobbledSuitabilityScore(r.attributes),COMBINED_FULL_SCALE_POLICY.surfacePolicy).speedFactor).reduce((a,b)=>a+b,0)/states.length
+    factor=states.map((r:RiderState)=>cobbledSurfaceEffects(surface,cobbledSuitabilityScore({...r.attributes,raceIq:r.attributes.raceIq!}),COMBINED_SURFACE_POLICY.surfacePolicy).speedFactor)
+      .reduce((a:number,b:number)=>a+b,0)/states.length
   return calculateCombinedSurfaceSpeedKmh({terrainSpeedKmh:pace.appliedSpeedKmh,cobbledSpeedFactor:factor,weatherSpeedFactor:weatherMultiplier,
    maximumSpeedKmh:terrainStage.settings.maximumSpeedKmh,tractionCapKmh:terrainStage.settings.maximumSpeedKmh})
  }
@@ -823,18 +877,22 @@ assert.ok(capReceipt.ticks.every((t:any)=>t.groups.filter((g:any)=>!g.finished).
 console.log(`INFO BK6 natural eight-group cap: riders=48, groups=${capMaxGroups}, splits=${capSplitEvents.length}, contacts=${capContacts.length}, multiContactTicks=${simultaneousContactTicks.length}, ticks=${capReceipt.ticks.length}, generation=${capGeneratedMs.toFixed(1)}ms, auditReplay=${capAuditedMs.toFixed(1)}ms`)
 console.log('PASS 2/4 natural eight-group formation and deterministic cap under independent audit')
 
-if(args.some(x=>['--full-distance-100','--full-distance-150','--full-distance-200','--profile-10km'].includes(x))){
+if(args.some(x=>['--full-distance-100','--full-distance-100-sequential','--paired-full-distance-100','--full-distance-150','--full-distance-150-mountain','--full-distance-200','--profile-10km'].includes(x))){
   const sequentialContacts=args.includes('--full-distance-100-sequential')
- const distanceKm=args.includes('--profile-10km')?10:args.includes('--full-distance-150')?150:args.includes('--full-distance-200')?200:100
+ const mountainDistance=args.includes('--full-distance-150-mountain'),pairedFullDistance=args.includes('--paired-full-distance-100')
+ const distanceKm=args.includes('--profile-10km')?10:args.includes('--full-distance-150')||mountainDistance?150:args.includes('--full-distance-200')?200:100
  const riderCount=distanceKm>=150?distanceKm:100,extendedMode=distanceKm>=150
  const longBase=rosterEvidence(riderCount),scale=distanceKm/100
  const km=(value:number)=>value*scale,elevation=(value:number)=>250+(value-250)*scale,seconds=(value:number)=>value*scale
  const longRiders:StageInput['riders']=longBase.stage.riders.map((r,i)=>({...r,condition:{startingEnergy:62+(i%7)*5,
-  fatigueBeforeStage:r.condition?.fatigueBeforeStage??0,morale:r.condition?.morale??50,availabilityStatus:r.condition?.availabilityStatus??'fit'},attributes:{
+  fatigueBeforeStage:r.condition?.fatigueBeforeStage??0,morale:r.condition?.morale??50,availabilityStatus:(r.condition?.availabilityStatus??'fit') as 'fit'},attributes:{
   flat:45+(i*17%51),sprint:40+(i*23%56),climbing:38+(i*19%58),stamina:48+(i*13%48),resistance:44+(i*29%53),
   recovery:42+(i*11%55),acceleration:40+(i*31%57),teamwork:45+(i*7%50),timeTrial:43+(i*37%54),raceIq:41+(i*41%58)}}))
- const longStage:StageInput={...longBase.stage,raceId:uid(940),stageId:uid(941),stageName:`BK6 synthetic ${distanceKm} km rolling mixed-surface profile`,distanceKm,riders:longRiders,
-  settings:{...longBase.stage.settings,tickSeconds:30},profilePoints:[{kilometre:0,elevationMetres:elevation(250)},{kilometre:km(20),elevationMetres:elevation(450)},
+ const mountainProfile=[{kilometre:0,elevationMetres:300},{kilometre:20,elevationMetres:1100},{kilometre:40,elevationMetres:300},
+  {kilometre:60,elevationMetres:1550},{kilometre:80,elevationMetres:400},{kilometre:105,elevationMetres:1800},
+  {kilometre:125,elevationMetres:350},{kilometre:145,elevationMetres:900},{kilometre:150,elevationMetres:500}]
+ const longStage:StageInput={...longBase.stage,raceId:uid(940),stageId:uid(941),stageName:`BK6 synthetic ${distanceKm} km ${mountainDistance?'mountainous':'rolling'} mixed-surface profile`,distanceKm,riders:longRiders,
+  settings:{...longBase.stage.settings,tickSeconds:30},profilePoints:mountainDistance?mountainProfile:[{kilometre:0,elevationMetres:elevation(250)},{kilometre:km(20),elevationMetres:elevation(450)},
    {kilometre:km(24),elevationMetres:elevation(430)},{kilometre:km(45),elevationMetres:elevation(180)},
    {kilometre:km(70),elevationMetres:elevation(560)},{kilometre:km(100),elevationMetres:elevation(300)}]}
  const longWeather:StageWeatherInput={...openingWeather,windSpeedKmh:12,
@@ -886,6 +944,21 @@ if(args.some(x=>['--full-distance-100','--full-distance-150','--full-distance-20
  const auditHashMetrics=readCanonicalSerializationDiagnostics()
  const auditSimulationMetrics=readCombinedPhysicalDiagnostics()
  const afterAudit=process.memoryUsage()
+  if(pairedFullDistance){
+   assert.equal(distanceKm,100);assert.equal(riderCount,100)
+   const pairedEvidence={...longEvidence,contactScheduling:'bk6_bk3_sequential_contacts_v1' as const}
+   const pairedStart=performance.now(),pairedReceipt=runCombinedFullScalePhysicalStage(pairedEvidence),pairedGenerationMs=performance.now()-pairedStart
+   const pairedAuditStart=performance.now();assert.equal(auditCombinedFullScaleReceipt(pairedEvidence,pairedReceipt),true);const pairedAuditReplayMs=performance.now()-pairedAuditStart
+   const physicalProjection=(receipt:any)=>{const copy=structuredClone(receipt);delete copy.hash;delete copy.evidenceSha256;delete copy.evidence.contactScheduling;return copy}
+   assert.deepEqual(physicalProjection(pairedReceipt),physicalProjection(longReceipt),
+    'every receipt field other than selector-bound evidence and its dependent digests must match exactly')
+   assert.equal(pairedReceipt.evidenceSha256===longReceipt.evidenceSha256,false,'selector must bind distinct frozen evidence')
+   assert.equal(pairedReceipt.hash===longReceipt.hash,false,'receipt hashes must bind the selector metadata')
+   assert.equal(pairedReceipt.ticks.flatMap((tick:any)=>tick.contacts).length,0)
+   const pairedReplayStart=performance.now(),pairedReplay=runCombinedFullScalePhysicalStage(pairedEvidence),pairedReplayMs=performance.now()-pairedReplayStart
+   assert.deepEqual(pairedReplay,pairedReceipt,'standalone sequential replay must match its audited receipt exactly')
+   console.log(`INFO BK6 paired default/sequential 100km: everyReceiptFieldEqualExceptSelectorAndDependentHashes=true contacts=0 defaultGenerationMs=${generationMs.toFixed(1)} sequentialGenerationMs=${pairedGenerationMs.toFixed(1)} defaultAuditReplayMs=${auditReplayMs.toFixed(1)} sequentialAuditReplayMs=${pairedAuditReplayMs.toFixed(1)} sequentialStandaloneReplayMs=${pairedReplayMs.toFixed(1)} defaultReceiptBytes=${Buffer.byteLength(JSON.stringify(longReceipt))} sequentialReceiptBytes=${Buffer.byteLength(JSON.stringify(pairedReceipt))} selectorEvidenceOnlyHashDifference=true`)
+  }
  resetCanonicalSerializationDiagnostics();resetCombinedPhysicalDiagnostics()
  const replayStart=performance.now(),replayOnly=runCombinedFullScalePhysicalStage(longEvidence),replayOnlyMs=performance.now()-replayStart
  const replayHashMetrics=readCanonicalSerializationDiagnostics(),replaySimulationMetrics=readCombinedPhysicalDiagnostics()
@@ -913,6 +986,14 @@ if(args.some(x=>['--full-distance-100','--full-distance-150','--full-distance-20
     `extended stage must exercise controlled incident, repair and teammate assistance (${kind})`)
   }
   console.log(`INFO BK6 ${distanceKm}km benchmark: riders=${riderCount} ticks=${longReceipt.ticks.length} slices=${allSlices.length} splits=${splits.length} crosswindSplits=${crosswindSplits.length} contacts=${contacts.length} incidentKinds=${incidents.map((event:any)=>event.kind).join(',')} nonzeroEquipmentRiders=${nonzeroEquipment} wetCobbleSlices=${wetCobbleSlices} weatherSnapshots=${new Set(allSlices.map((slice:any)=>slice.sourceWeatherSnapshotId)).size} finishSpanSeconds=${longReceipt.classification.at(-1)!.finishTimeSeconds-longReceipt.classification[0].finishTimeSeconds}`)
+  if(mountainDistance){
+   const ascent=longStage.profilePoints.slice(1).reduce((sum,point,index)=>sum+Math.max(0,point.elevationMetres-longStage.profilePoints[index].elevationMetres),0)
+   const descent=longStage.profilePoints.slice(1).reduce((sum,point,index)=>sum+Math.max(0,longStage.profilePoints[index].elevationMetres-point.elevationMetres),0)
+   assert.equal(calculateStageProfileCategory(longStage).category,'mountain');assert.ok(ascent>=3500&&descent>=3000)
+   assert.ok(wetCobbleSlices>0&&new Set(allSlices.map((slice:any)=>slice.sourceWeatherSnapshotId)).size>=3)
+   assert.equal(longReceipt.classification.length,150);assert.equal(auditCombinedFullScaleReceipt(longEvidence,longReceipt),true)
+   console.log(`INFO BK6 mountain profile points=${longStage.profilePoints.map(point=>`${point.kilometre}km:${point.elevationMetres}m`).join(',')} ascent=${ascent}m descent=${descent}m`)
+  }
   console.log(`INFO BK6 ${distanceKm}km metrics: generationMs=${generationMs.toFixed(1)} auditPlusMandatoryReplayMs=${auditReplayMs.toFixed(1)} replayOnlyMs=${replayOnlyMs.toFixed(1)} receiptJsonBytes=${receiptBytes} projectedLegacyExpandedReceiptBytes=${legacyExpandedReceiptBytes} expandedWorkloadArraysBytes=${expandedWorkloadBytes} compactWorkloadArraysBytes=${workloadExpansion.compactBytes} duplicatedPhysicalEvidenceBytes=${expandedWorkloadBytes-workloadExpansion.compactBytes} workloadArrayTreeBytes=${workloadBytes} receiptBytesSavedByCompactWorkloadRefs=${legacyExpandedReceiptBytes-receiptBytes} heapAfterGenerationMiB=${(afterGeneration.heapUsed/1048576).toFixed(1)} heapAfterAuditMiB=${(afterAudit.heapUsed/1048576).toFixed(1)} rssAfterGenerationMiB=${(afterGeneration.rss/1048576).toFixed(1)} rssAfterAuditMiB=${(afterAudit.rss/1048576).toFixed(1)} expandedLegacyEchelonSectionBytes=${expandedEchelonBytes} compactReferenceSectionBytes=${serializedJsonUtf8ByteLength(longReceipt.echelonTicks)}`)
  console.log(`INFO BK6 ${distanceKm}km work counters: generationSimulations=${generationSimulationMetrics.physicalSimulationInvocations} generationFullScaleRuns=${generationSimulationMetrics.fullScaleRunnerInvocations} generationHashValues=${generationHashMetrics.hashValueCalls} generationCanonicalPasses=${generationHashMetrics.canonicalTraversalPasses} generationReceiptHashes=${generationHashMetrics.fullScaleReceiptHashOperations} auditSimulations=${auditSimulationMetrics.physicalSimulationInvocations} auditFullScaleRuns=${auditSimulationMetrics.fullScaleRunnerInvocations} auditHashValues=${auditHashMetrics.hashValueCalls} auditCanonicalPasses=${auditHashMetrics.canonicalTraversalPasses} auditReceiptHashes=${auditHashMetrics.fullScaleReceiptHashOperations} replaySimulations=${replaySimulationMetrics.physicalSimulationInvocations} replayFullScaleRuns=${replaySimulationMetrics.fullScaleRunnerInvocations} replayHashValues=${replayHashMetrics.hashValueCalls}`)
   console.log(`PASS ${distanceKm>=150?`full-distance ${riderCount} riders/${distanceKm} km`:distanceKm===100?'3/4 100 km':'profile'} synthetic stage complete with full independent audit and deterministic replay`)

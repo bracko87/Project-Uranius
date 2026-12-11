@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import type {StageInput,StageWeatherInput} from '../src/race-engine/domain/StageInput'
+import type {RiderState} from '../src/race-engine/domain/RiderState'
 import {COMBINED_CROSSWIND_ECHELON_POLICY,COMBINED_FULL_SCALE_POLICY,
  auditCombinedFullScaleReceipt,runCombinedFullScalePhysicalStage,
  type CombinedFullScaleEvidence} from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
@@ -48,8 +49,8 @@ const chainTicks=receipt.ticks.filter(tick=>tick.contacts.length===2)
 assert.equal(receipt.classification.length,24,'the public runner must return the complete synthetic classification')
 console.log(`INFO BK6 one-candidate race: riders=${receipt.classification.length} splits=${splitEvents.length} contacts=${contacts.length} chainedTicks=${chainTicks.length} generation=${generationMs.toFixed(1)}ms`)
 for(const tick of receipt.ticks.filter(row=>row.contacts.length)){
- console.log(`INFO BK6 contacts tick=${tick.raceSecond}-${tick.raceSecond+tick.elapsedSeconds}s ${tick.contacts.map(c=>`${c.followerGroupId}->${c.targetGroupId}@${c.atSecond.toFixed(6)}s/${c.atKm.toFixed(6)}km`).join(' ; ')}`)
- for(const row of tick.groups)console.log(`INFO BK6 group ${row.groupId} members=${row.riderIds.length} time=${row.fromSecond}-${row.toSecond}s distance=${row.fromKm.toFixed(6)}-${row.toKm.toFixed(6)}km target=${row.pursuitTargetGroupId??'none'} speed=${row.slices.map(s=>s.speedKmh.toFixed(3)).join(',')}`)
+  console.log(`INFO BK6 contacts tick=${tick.raceSecond}-${tick.raceSecond+tick.elapsedSeconds}s ${tick.contacts.map((c:any)=>`${c.followerGroupId}->${c.targetGroupId}@${c.atSecond.toFixed(6)}s/${c.atKm.toFixed(6)}km`).join(' ; ')}`)
+  for(const row of tick.groups)console.log(`INFO BK6 group ${row.groupId} members=${row.riderIds.length} time=${row.fromSecond}-${row.toSecond}s distance=${row.fromKm.toFixed(6)}-${row.toKm.toFixed(6)}km target=${row.pursuitTargetGroupId??'none'} speed=${row.slices.map((s:any)=>s.speedKmh.toFixed(3)).join(',')}`)
 }
 if(!chainTicks.length){
  const auditStarted=performance.now();assert.equal(auditCombinedFullScaleReceipt(evidence,receipt),true);const auditMs=performance.now()-auditStarted
@@ -97,7 +98,7 @@ if(!chainTicks.length){
   console.log(`INFO BK6 first chained-contact feasibility: B-C gap=${(actualC.fromKm-actualB.fromKm).toFixed(9)}km relative=${bToCDeficit.toFixed(9)}kmh endGap=${bcGapAtEnd.toFixed(9)}km; A-B gap=${(actualB.fromKm-actualA.fromKm).toFixed(9)}km relative=${aToBDeficit.toFixed(9)}kmh endGap=${abGapAtEnd.toFixed(9)}km`)
   const tiers=[0,1,2].map(tier=>riderRows.filter((_,index)=>Math.floor(index/8)===tier))
   const pace=(members:typeof riderRows,gradient:number,surface:'asphalt'|'moderate_cobble'|'severe_cobble',energyOverride?:number)=>{
-   const state=members.map(row=>({...row,stageStatus:'racing' as const,energy:energyOverride??openingEnergy[row.riderId]}))
+    const state=members.map(row=>({...row,stageStatus:'racing' as const,energy:energyOverride??openingEnergy[row.riderId]})) as RiderState[]
    const terrain=calculateGroupTerrainPace({riders:state,gradientPercent:gradient,minimumSpeedKmh:10,maximumSpeedKmh:70,
     terrainCapabilityInfluence:COMBINED_SURFACE_POLICY.terrainCapabilityInfluence,groupType:'peloton'})
    const cobbleFactor=state.map(row=>{const a=row.attributes;const score=cobbledSuitabilityScore({sprint:a.sprint,flat:a.flat,stamina:a.stamina,

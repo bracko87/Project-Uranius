@@ -11,12 +11,13 @@ import {carryoverDigest,carryoverDigestStageSequence,carryoverMeasureStageSequen
 import {DEFAULT_CROSSWIND_REVIEW_POLICY} from '../scripts/uranius-crosswind-separation-review'
 import {DEFAULT_ECHELON_REVIEW_POLICY} from '../src/race-engine/simulation/echelonFormation'
 import {calculateStageProfileCategory} from '../src/race-engine/simulation/stageProfileCategory'
+import type {StageInput} from '../src/race-engine/domain/StageInput'
 assert.ok(process.argv.slice(2).includes('--offline-only'))
-assert.ok(process.argv.slice(2).every(x=>x==='--offline-only'||x==='--three-stage-only'||x==='--otl-floor-only'||x==='--audit-only'||x==='--bk6-only'||x==='--realistic-distance-stress'||x==='--capture-c2-baseline'||x==='--bounded-memory-equivalence'||x==='--prepare-grand-tour'||x==='--grand-tour-stress'))
+assert.ok(process.argv.slice(2).every(x=>x==='--offline-only'||x==='--three-stage-only'||x==='--otl-floor-only'||x==='--audit-only'||x==='--bk6-only'||x==='--realistic-distance-stress'||x==='--capture-c2-baseline'||x==='--bounded-memory-equivalence'||x==='--prepare-grand-tour'||x==='--grand-tour-stress'||x==='--performance-benchmark'))
 const P='synthetic_review_fixture',id=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0'),raceId=id(1),teams=[id(11),id(12)]
-const riders=Array.from({length:25},(_,i)=>({riderId:id(100+i),teamId:teams[i<12?0:1],riderName:`Fictional rider ${i+1}`,teamName:`Fictional team ${i<12?1:2}`,role:i%12?'domestique':'captain',
+const riders=Array.from({length:25},(_,i)=>({riderId:id(100+i),teamId:teams[i<12?0:1],riderName:`Fictional rider ${i+1}`,teamName:`Fictional team ${i<12?1:2}`,role:i%12?'domestique' as const:'captain' as const,
  attributes:{flat:i===0?35:82,climbing:i===0?98:62,sprint:i===0?34:78,stamina:i===0?55:74,resistance:i===0?58:75,recovery:i===0?76:72,teamwork:i===0?62:78,acceleration:65,timeTrial:68,raceIq:i===0?45:82}}))
-const mkInput=(n:number)=>({raceId,stageId:id(200+n),stageName:`Synthetic combined stage ${n}`,stageFormat:'road_race',distanceKm:2,seed:`bk5-${n}`,settings:{tickSeconds:30,replaySnapshotIntervalSeconds:30,maximumBreakawaySize:8,minimumSpeedKmh:10,maximumSpeedKmh:60},
+const mkInput=(n:number):StageInput=>({raceId,stageId:id(200+n),stageName:`Synthetic combined stage ${n}`,stageFormat:'road_race',distanceKm:2,seed:`bk5-${n}`,settings:{tickSeconds:30,replaySnapshotIntervalSeconds:30,maximumBreakawaySize:8,minimumSpeedKmh:10,maximumSpeedKmh:60},
  teams:teams.map((teamId,i)=>({teamId,teamName:`Fictional team ${i+1}`,captainRiderId:riders[i*12].riderId,riderIds:riders.filter(x=>x.teamId===teamId).map(x=>x.riderId)})),riders,profilePoints:[{kilometre:0,elevationMetres:100},{kilometre:2,elevationMetres:100}],orders:[]})
 Object.assign(riders[1].attributes,{flat:35,climbing:98,sprint:34,stamina:55,resistance:58,recovery:76,teamwork:62,acceleration:40,timeTrial:45,raceIq:45})
 const firstInput=mkInput(1),scope=(r:any,stageId:string)=>({race_id:raceId,stage_id:stageId,rider_id:r.riderId,team_id:r.teamId})
@@ -32,7 +33,7 @@ for(const r of resources)requests.push({resourceType:r.resourceType,resourceId:r
 const supplies=teams.map((teamId,i)=>({resourceId:`supply-${i}`,teamId,supplyKey:'energy_gels'}))
 const stagePolicy={provenance:P,groupGapSeconds:.001,timeLimitPercent:100,sprintZoneKm:0,flatFinish:false}
 function descriptor(n:number,priorDate?:string){
- const input=mkInput(n),stageId=input.stageId,runId=id(300+n),date=`2026-01-${String(n).padStart(2,'0')}`
+  const input=structuredClone(mkInput(n)) as {-readonly [K in keyof StageInput]:StageInput[K]},stageId=input.stageId,runId=id(300+n),date=`2026-01-${String(n).padStart(2,'0')}`
  const mixedStage=n===2
  if(mixedStage){input.distanceKm=2;input.profilePoints=[{kilometre:0,elevationMetres:100},{kilometre:.25,elevationMetres:100},{kilometre:.75,elevationMetres:125},{kilometre:1.25,elevationMetres:150},{kilometre:1.5,elevationMetres:130},{kilometre:2,elevationMetres:130}]}
  const weather={authority:'stage_weather_snapshot',source:P,condition:'clear',summary:null,averageTemperatureC:18,minimumTemperatureC:18,maximumTemperatureC:18,windSpeedKmh:mixedStage?30:n%2?7:0,precipitationMm:0,hostCity:null,countryCode:null,
@@ -58,7 +59,7 @@ function descriptor(n:number,priorDate?:string){
   combinedPhysical:{...physical,evidence:{...base,stage:input,...(bk4?{incident:{provenance:P,incidentId:`incident-${n}`,riderId:riders[n===1?0:1].riderId,helperRiderId:null,onsetSecond:30,repairSeconds:30,energyLossPoints:.1}}:{})}},energyBinding:{mode:'archived_consumable_fallback_v1',supplies},mechanicalBinding:{setups:setupsCopy,supports:[]},...(bk4?{equipmentTerrainProfile:'flat',equipmentPerformanceRows:riders.map(r=>({riderId:r.riderId,teamId:r.teamId,equipmentStagePerformancePct:2}))}:{}),
  }
 }
-function packet(count:number){
+function packet(count:number):any{
  const stages=Array.from({length:count},(_,i)=>descriptor(i+1,i?`2026-01-${String(i).padStart(2,'0')}`:undefined))
  // BK4 evidence accepts one reviewed card per stage. Keep it small and explicit.
  return {provenance:P,combinedAccounting:true,firstSource:source,initialResources:resources.map(x=>structuredClone(x)),stages}
@@ -97,7 +98,7 @@ function makeBK6RealisticDistancePacket(grandTour=false){
   const s=p.stages[i],cfg=configs[i],input=s.input,stageId=input.stageId,date=dates[i],number=i+1
   input.distanceKm=cfg.distance;input.seed=`bk6-c${grandTour?'3a-grand-tour':'2-400km'}-stage-${number}`;input.riders=bulkRiders.map(r=>structuredClone(r));input.teams=bulkTeams.map(t=>({...t,riderIds:[...t.riderIds]}))
   input.profilePoints=cfg.profile.map(([kilometre,elevationMetres])=>({kilometre,elevationMetres}))
-  input.profilePoints[0].kilometre=0;input.profilePoints.at(-1).kilometre=cfg.distance
+  input.profilePoints[0].kilometre=0;input.profilePoints.at(-1)!.kilometre=cfg.distance
   const profileCategory=calculateStageProfileCategory(input).category
   s.date=date;s.difficultyCategory=grandTour?(profileCategory==='mountain'?4:profileCategory==='hilly'?3:2):(i===1?4:i===2?3:2);s.policy={...s.policy,timeLimitPercent:5,sprintZoneKm:0,flatFinish:false}
   s.modifierRows=bulkPrep(stageId);s.resourceRequests=bulkRequests.map(x=>structuredClone(x));s.mechanicalBinding={setups:bulkSetups.map(x=>structuredClone(x)),supports:[]}
@@ -140,6 +141,16 @@ function makeBK6RealisticDistancePacket(grandTour=false){
  return p
 }
 const run=(p:any)=>reviewCombinedMultistagePhysicalTour({packet:p,expectedPacketSha256:carryoverDigest(p)})
+if(process.argv.includes('--performance-benchmark')){
+ const compact=packet(21),generationStarted=performance.now(),generated=run(compact),generationMs=performance.now()-generationStarted
+ const auditStarted=performance.now(),audited=auditCombinedAccountingTour({packet:compact,expectedPacketSha256:carryoverDigest(compact),receipt:generated}),auditMs=performance.now()-auditStarted
+ assert.equal(audited,true,'compact BK5 tour passes the complete independent audit and mandatory physical replays')
+ const replayStarted=performance.now(),replayed=run(compact),replayMs=performance.now()-replayStarted
+ assert.deepEqual(replayed,generated,'compact BK5 full deterministic rerun must equal the measured tour receipt')
+ const memory=process.memoryUsage(),receiptBytes=Buffer.byteLength(JSON.stringify(generated),'utf8')
+ console.log(`BENCH BK5-compact-21-stage generationMs=${generationMs.toFixed(1)} auditMandatoryReplayMs=${auditMs.toFixed(1)} standaloneDeterministicRerunMs=${replayMs.toFixed(1)} receiptBytes=${receiptBytes} receiptSha256=${carryoverDigest(generated)} stages=${compact.stages.length} distanceKm=${compact.stages.reduce((n:number,s:any)=>n+s.input.distanceKm,0)} ticks=${generated.stages.reduce((n:number,s:any)=>n+s.physicalReceipt.ticks.length,0)} initialRiders=${generated.stages[0].physicalReceipt.classification.length} continuedRiders=${generated.stages[1].physicalReceipt.classification.length} rssMiB=${(memory.rss/1048576).toFixed(1)} heapMiB=${(memory.heapUsed/1048576).toFixed(1)} exit=0`)
+ process.exit(0)
+}
 function runBK6RealisticDistanceStress(){
  const stress=makeBK6RealisticDistancePacket(),distances=stress.stages.map((s:any)=>s.input.distanceKm)
  assert.deepEqual(distances,[100,150,150]);assert.equal(distances.reduce((a:number,b:number)=>a+b,0),400)
@@ -458,19 +469,19 @@ if(process.argv.includes('--bk6-only')){
  const priorStage=singleOut.stages[0].receipt,priorForReadiness={version:'043AH_tour_stage_receipt_v1',provenance:P,official:false,hostedWriteAllowed:false,accountingAllowed:false,
   raceId:priorStage.raceId,stageId:priorStage.stageId,runId:priorStage.runId,stageNumber:priorStage.stageNumber,date:priorStage.date,runHistory:priorStage.runHistory,combinedReceiptSha256:carryoverDigest(priorStage),
   riders:priorStage.riders.map((r:any)=>({riderId:r.riderId,teamId:r.teamId,status:r.status,persistedFatigue:r.persistedFatigue,availabilityStatus:r.availabilityStatus,selectionBlocked:r.selectionBlocked,withdrawal:r.withdrawal,injuries:r.injuries})),resources:priorStage.resources.map((r:any)=>r.after),gc:priorStage.gc}
- const stage2=singleton.stages[1],stage2Source=structuredClone(singleton.firstSource),readiness2=singleOut.stages[1].ready
+  const stage2=singleton.stages[1],stage2Source:any=structuredClone(singleton.firstSource),readiness2=singleOut.stages[1].ready
  stage2Source.stageId=stage2.input.stageId;stage2Source.runId=stage2.runId;stage2Source.date=stage2.date;stage2Source.stageNumber=2;stage2Source.difficultyCategory=stage2.difficultyCategory
  stage2Source.prior=priorForReadiness;stage2Source.expectedPriorSha256=carryoverDigest(priorForReadiness);stage2Source.recoveryReceipts=singleOut.stages[1].recoveryReceipts
  stage2Source.participants=stage2Source.participants.map((p:any)=>({...p,stage_id:stage2.input.stageId,selection_blocked:priorForReadiness.riders.find((r:any)=>r.riderId===p.rider_id).selectionBlocked}))
  stage2Source.riderRows=stage2Source.riderRows.map((r:any)=>{const ready=readiness2.rows.find((x:any)=>x.riderId===r.rider_id);return {...r,stage_id:stage2.input.stageId,fatigue_before_stage:ready.condition.fatigueBeforeStage,fatigue:ready.condition.fatigueBeforeStage,start_stamina:null,availability_status:ready.condition.availabilityStatus}})
  stage2Source.modifierRows=stage2.modifierRows
- assert.throws(()=>bindTourStageReadiness({source:stage2Source,expectedSourceSha256:carryoverDigest(stage2Source),input:stage2.input,minimumStarters:1}),/unsupported mixed starter readiness/,
+  assert.throws(()=>bindTourStageReadiness({source:stage2Source,expectedSourceSha256:carryoverDigest(stage2Source),input:stage2.input,minimumStarters:1} as any),/unsupported mixed starter readiness/,
   'public later-stage readiness rejects the caller-supplied singleton floor even with a valid one-starter carryover; BK6 uses its private binder')
 
  const solo=makeBK6Packet(1)
  solo.stages[0].combinedPhysical={mode:'043BK3_combined_crosswind_echelon_v1',evidence:structuredClone(solo.stages[1].combinedPhysical.evidence)}
  solo.stages[0].combinedPhysical.evidence.stage=solo.stages[0].input
- assert.throws(()=>buildFrozenReadinessReview({source:solo.firstSource,expectedSourceSha256:carryoverDigest(solo.firstSource),minimumRosterSize:1}),
+  assert.throws(()=>buildFrozenReadinessReview({source:solo.firstSource,expectedSourceSha256:carryoverDigest(solo.firstSource),minimumRosterSize:1} as any),
   /complete unique roster required/,'the public legacy readiness API retains its two-rider minimum')
  const soloStart=performance.now(),soloOut=run(solo),soloMs=performance.now()-soloStart
  assert.deepEqual(soloOut.stages.map((s:any)=>s.physicalReceipt.classification.length),[1,1,1],

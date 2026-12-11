@@ -76,8 +76,8 @@ assert.equal(chainedTick,undefined,'the fixed candidate did not establish a natu
 if(!chainedTick){
  assert.equal(receipt.classification.length,24)
  assert.equal(contacts.length,1,'fixed candidate evidence should preserve its single real A-to-B physical contact')
- const first=contacts[0],tick=receipt.ticks.find(row=>row.raceSecond===first.tickSecond)!,merged=tick.groups.find(row=>row.groupId===first.contact.mergedGroupId)!,
-  target=tick.groups.find(row=>row.groupId===merged.pursuitTargetGroupId)!,follower=tick.groups.find(row=>row.groupId===first.contact.followerGroupId)
+  const first=contacts[0],tick=receipt.ticks.find((row:any)=>row.raceSecond===first.tickSecond)!,merged=tick.groups.find((row:any)=>row.groupId===first.contact.mergedGroupId)!,
+   target=tick.groups.find((row:any)=>row.groupId===merged.pursuitTargetGroupId)!,follower=tick.groups.find((row:any)=>row.groupId===first.contact.followerGroupId)
  const positionAt=(row:any,second:number)=>{
   if(second<=row.fromSecond)return row.fromKm
   for(const slice of row.slices){const from=slice.weather.fromSecond,to=slice.weather.toSecond
@@ -138,8 +138,8 @@ assert.equal(candidateContacts.length,1,'candidate 1 must record the real post-s
 assert.equal(candidateContacts[0].tickSecond,30,'the split and rejoin occur during the same physical tick')
 assert.ok(candidateContacts[0].contact.atSecond>31,'contact must occur after the opening interval, not immediately at the equal-position split')
 assert.equal(candidateChain,undefined,'candidate 1 must not claim a sequential contact chain')
-const reconnectTick=candidateReceipt.ticks.find(tick=>tick.raceSecond===candidateContacts[0].tickSecond)!,reconnectEvent=candidateContacts[0].contact
-const openingFollower=reconnectTick.groups.find(group=>group.groupId===reconnectEvent.followerGroupId)!,openingTarget=reconnectTick.groups.find(group=>group.groupId===reconnectEvent.targetGroupId)!
+ const reconnectTick=candidateReceipt.ticks.find((tick:any)=>tick.raceSecond===candidateContacts[0].tickSecond)!,reconnectEvent=candidateContacts[0].contact
+ const openingFollower=reconnectTick.groups.find((group:any)=>group.groupId===reconnectEvent.followerGroupId)!,openingTarget=reconnectTick.groups.find((group:any)=>group.groupId===reconnectEvent.targetGroupId)!
 assert.ok(openingFollower&&openingTarget,'contact participants must retain their pre-merge movement evidence')
 assert.ok(Math.abs(openingFollower.fromKm-openingTarget.fromKm)<=1e-9,'both natural split groups start at the same physical position')
 const physicalPositionAt=(group:any,second:number)=>{
