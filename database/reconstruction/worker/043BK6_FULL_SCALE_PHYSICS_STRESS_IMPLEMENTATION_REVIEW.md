@@ -1,9 +1,13 @@
 # 043BK.6 full-scale physics stress — implementation review
 
-Status: **incomplete; not accepted for merge**
+Status: **conditionally owner-accepted and merged into main (2026-12-11)**
 Branch: `review/043bk6-full-scale-physics-stress`
 Base: `da62e83cbe349b6d0416ff096958e08d2c38750f` (`origin/main`)
-Owner baseline: 330/330; formal checklist: 49/60 (unchanged)
+Owner baseline: 334/334 accepted within approved scope; formal checklist: 49/60 (unchanged)
+
+Owner-approved conditional BK6 acceptance, 2026-12-11: PR #16 merged final owner-tested head `47fd955b8e5f9d76a967b62763b385ed8e63cd59` at `04fdc7c8ce199c2634fbb06508a7c1f39e5a2bb8`. Acceptance ledger commit `e1f953f41f59c4c312edae8521d99b8d12f5e088` records 334/334 distinct accepted native groups (four new BK6 groups within the approved scope; no reruns counted). Final owner-native regression matrix 37/37 and production build/translation exit 0. Natural mass-start same-tick disjoint and sequential contacts remain unproven and expressly deferred by owner approval; controlled canonical evidence and four-contact saturation are accepted only in demonstrated scope. Fifth-event rejection used a rehashed receipt. BK4 incident chains remain fail-closed. TypeScript remains non-clean (2,485 inherited diagnostics, no added messages in exact-base comparison). Formal 49/60 and all master-plan gates unchanged. This supersedes earlier pending-review status/counts below, not the historical test observations. No official engine activation, hosted database operation or deployment authorized.
+
+The sections below preserve historical implementation snapshots; later evidence supersedes earlier mode/status tables.
 
 ## Implemented locally
 
