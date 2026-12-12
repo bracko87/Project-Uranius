@@ -1,5 +1,9 @@
 # Blockers
 
+## Current BL4A scope boundary (2026-12-12)
+
+BL3 merged at `f78f2546a88c91f29d21d22024b102d2ab1803cc` after PR #19; BL4A is implemented and its focused local synthetic acceptance passed on the separate BL4 branch. The current coordinator uses an in-process registry, injected local clock, fencing epoch, and explicit BK6 checkpoint. These are not database-backed or distributed guarantees. BL4B synchronization, BL4C interface integration, BL4D end-to-end recovery, final production build, and exact-base TypeScript review are still outstanding. Do not describe the live multiplayer architecture as complete until those gates pass. No hosted/production access or deployment occurred.
+
 ## Current BL3 disposition — conditional acceptance gates passed; merge pending (2026-12-12)
 
 The earlier BL3C.2 physical-model blocker and its statement that no BK6 command implementation exists are superseded by the BL3C work recorded later in this branch and in the current implementation review. Five effort-bearing intents (`effort`, `attack`, `chase`, `follow`, `support`) now operate only in explicit synthetic BK6/BK3 mode through a bounded one-tick paid effort model. The same BK6 iterator, workload, independent audit, deterministic replay and versioned checkpoint session are used; command-free schemas and historical hashes remain unchanged. Unsupported legacy orders remain rejected.

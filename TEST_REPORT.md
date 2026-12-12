@@ -1,5 +1,11 @@
 # Test report
 
+## 043BL4A authoritative offline execution (2026-12-12)
+
+The isolated BL4 branch wraps the existing BK6 incremental session and BL3 checkpoints in a process-local authoritative owner. Focused test `uraniusBL4AuthoritativeExecutionAcceptance.ts` passed: scheduled-time gate; worker allow-list; duplicate run and competing claim prevention; optimistic state-version conflict rejection; checkpoint at tick 2; interruption at tick 3; lease-expiry takeover with a higher fencing epoch; stale worker rejection; canonical continuation from checkpoint; complete classification; standard independent receipt audit and mandatory deterministic replay. The final ordinary receipt exactly matched uninterrupted `runCombinedFullScalePhysicalStage` for identical frozen inputs. One synthetic rider finished in four ticks. Command race-identity mismatch was rejected.
+
+This verifies one in-process owner and explicit local checkpoint recovery only. Registry uniqueness, lease state, event loop serialization and checkpoint storage are not cross-process or durable guarantees. No production/hosted service was accessed. The focused result and exact CMD command are in `043BL4A_AUTHORITATIVE_RACE_EXECUTION_IMPLEMENTATION_REVIEW.md`. BL4B-D and the full BL4 regression/build/type-diagnostic matrix remain in progress.
+
 ## 043BL.3C.1 - Versioned tactical command evidence contract (2026-12-12)
 
 `tests/uraniusBK6TacticalCommandContractAcceptance.ts --offline-only` passed **4/4 groups**. The contract test covers version and transcript integrity; synthetic race/team/rider ownership; request revision, submission/application tick and deterministic ordering; typed pre/post physical state; and accepted/rejected/applied/expired outcome constraints. It rejects unauthorized or cross-race identities, invalid timing/order, unsupported request shapes, no-op effects, missing application state, rejected-command effects and changed transcript digests. This is contract validation only: it does not claim a command affects BK6 movement or energy.
