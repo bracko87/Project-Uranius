@@ -2,7 +2,7 @@
 
 ## Disposition
 
-**BL3A and BL3B PASSED; BL3C BLOCKED pending command-aware BK6 audit integration (2026-12-12).** This isolated branch is based on verified BL2 merge commit `47fa31e90c1fca6d69f81d34dd43646d52f3c761`. BL3A provides offline incremental execution; BL3B adds versioned state transfer and resume. No hosted operation, migration, official publication or production change is included.
+**BL3A, BL3B and BL3C.1 PASSED; BL3C.2 BLOCKED pending a supported BK6 tactical physical model (2026-12-12).** This isolated branch is based on verified BL2 merge commit `47fa31e90c1fca6d69f81d34dd43646d52f3c761`. BL3A provides offline incremental execution; BL3B adds versioned state transfer and resume; BL3C.1 adds a strict, versioned command-evidence contract. No hosted operation, migration, official publication or production change is included.
 
 ## Architecture and BL3A implementation
 
@@ -31,19 +31,26 @@ Focused BL3B acceptance passed. A 24-rider BK3 race with three physical splits c
 
 BL3B adversarial checkpoint controls reject corruption, wrong identity/evidence, missing fields, roster loss, counter/time gaps, forged energy history, extra group IDs and unsupported random state. Receipt hashes and physical coefficients are unchanged. Test details and adjacent regression results are in `TEST_REPORT.md`.
 
-## BL3C tactical command audit blocker (2026-12-12)
+## BL3C.1 command-aware evidence contract (2026-12-12)
 
-BL3B gates pass, so BL3C investigation began. Implementation stopped before command execution because the accepted BK6 receipt/audit contract has no command-aware state transition path:
+`src/race-engine/simulation/bk6TacticalCommandContract.ts` defines the versioned `043BL3C_command_evidence_v1` transcript. It binds race/stage, synthetic owner/team/rider, command identity and sequence, submission/application tick, request revision/tick, requested command and typed pre/post physical witnesses. The strict validator supports accepted, rejected, applied and expired outcomes; rejection cannot claim effects, accepted commands cannot claim post-application state, and applied commands require non-no-op movement, energy, pursuit-target or membership effects. It imposes stable effective-tick/sequence ordering and frozen synthetic roster ownership. The contract is standalone and does not change BK6 evidence, receipt or BL3B checkpoint schemas, so command-free hashes remain untouched. This package validates evidence shape and authority claims only; it does not assert an applied effect is physically correct.
 
-- `validateEvidence` in `combinedSurfacePhysicalStage.ts` requires `StageInput.orders.length === 0`; `validateFullScale` admits only fixed BK3/BK4 evidence and has no tactical transcript field.
+The focused BL3C.1 contract acceptance passed **4/4 groups**: valid versioned identity/effect evidence; explicit accepted/rejected/expired outcome separation; owner/race/team/rider/timing/order rejection; and malformed, no-op, missing-state, fabricated rejected-effect and digest-tamper rejection.
+
+## BL3C.2 tactical execution boundary
+
+BL3C.1 contracts do not authorize execution. BL3C.2 remains blocked before engine changes because the accepted BK6 physical contract has no admitted tactical state transition/effect model:
+
+- `validateEvidence` in `combinedSurfacePhysicalStage.ts` requires `StageInput.orders.length === 0`; `validateFullScale` admits only fixed BK3/BK4 evidence and has no command-aware receipt/replay field.
 - `iterateCombinedGroupPursuitCore` computes movement and state exclusively from that frozen command-free evidence. No accepted command boundary or per-rider tactical effect exists in the BK6 core.
 - `auditCombinedGroupPursuitCore` and `auditCombinedCrosswindChronology` independently reconstruct group membership, target aliases, pursuit eligibility, movement and energy from the command-free evidence. A changed target/effort command would be rejected by those audits unless both independent reconstructions learned the command state transitions.
 - `auditCombinedFullScaleReceipt` then requires those independent audits plus deterministic replay. Adding a post-run projection or skipping either audit would be an unsafe bypass.
-- Existing `orderRaceCommand.ts` defines request admission, while `simulateMultiGroupTick.ts` applies command effects through `applyEligibleTeamOrders` / `applyExecutedTeamOrderEffects` to the prohibited legacy `SimulationState`. Reusing that path would violate the owner's explicit architecture boundary.
+- Existing `orderRaceCommand.ts` defines request admission, while `simulateMultiGroupTick.ts` applies effects through `applyEligibleTeamOrders` / `applyExecutedTeamOrderEffects` to the prohibited legacy `SimulationState`. The existing attack, pursuit, follow, support and effort implementations all resolve through that state model. Existing BK6 has no rider/group tactical runtime field, command application boundary, effect witness or command-aware independent energy/movement reconstruction.
+- The repository's `pelotonChaseEffort.ts` and related speed/attack candidates are explicitly labeled offline POC/experimental models; the accepted BK6 policy `pursuit:'natural_group_pace_only_target_front_parent_no_speed_bonus'` forbids a pursuit speed bonus. The 043BL authorization permits extending the architecture, but does not itself accept new or previously experimental physical coefficients. Applying one of those models to BK6 would alter the frozen physical policy and its audited energy semantics. A physical model must first be established from already accepted behavior or explicitly designed and calibrated under the existing project change-control rules; this task cannot infer the effect from command names.
 
-The next implementation must add a versioned command-aware BK6 evidence/receipt contract; tick-boundary command application to actual BK6 state; independently reconstructed command order, ownership, timing, conflicts, targets and physical consequences in both BK2 and BK3 auditors; mandatory replay from the command transcript; and checkpoint persistence for pending/accepted/applied/rejected command history. The v2 no-command receipt and all legacy hashes must remain unchanged. Candidate commands must be limited to effects that the BK6 physical equations and audits can verify; a command with no physical effect cannot be marked applied. Attack/follow/chase effort, energy and physical movement must be proven rather than projected visually. No BL3C behavior or CLI/API surface has been committed, and no tactical command is claimed to work.
+Once a BK6-compatible command effect model is established, BL3C.2 must add command-aware BK2/BK3 independent reconstruction and mandatory transcript replay. BL3C.3 must then extend the checkpoint version compatibly, preserve pending/applied/rejected history and prove command-driven restore equivalence. The v2 no-command receipt and BL3B checkpoint hashes/schemas remain unchanged. No tactical command is currently connected to BK6; no applied command is claimed.
 
-This is the precise BL3C gate; it is not a request for hosted access or additional permission. BL3A and BL3B remain committed and verified. Owner acceptance remains `338/338`, formal checklist `49/60`.
+This is the precise BL3C.2 gate. It is not a request for hosted access or permission. BL3A, BL3B and BL3C.1 are committed; BL3C.2/3 are not implemented. Owner acceptance remains `338/338`, formal checklist `49/60`.
 
 ## Verification record
 
@@ -65,4 +72,11 @@ BL3B checkpoint acceptance (after BL3A command above):
 ```cmd
 call ..\.uranius-043bl1-review\node_modules\.bin\esbuild.cmd tests\uraniusBK6CheckpointAcceptance.ts --bundle --platform=node --format=esm --outfile=.bl3-build\bl3b-checkpoint.mjs
 node .bl3-build\bl3b-checkpoint.mjs --offline-only
+```
+
+BL3C.1 command-contract acceptance:
+
+```cmd
+call ..\.uranius-043bl1-review\node_modules\.bin\esbuild.cmd tests\uraniusBK6TacticalCommandContractAcceptance.ts --bundle --platform=node --format=esm --outfile=.bl3-build\bl3c1-contract.mjs
+node .bl3-build\bl3c1-contract.mjs --offline-only
 ```

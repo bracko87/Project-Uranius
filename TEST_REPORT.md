@@ -1,10 +1,14 @@
 # Test report
 
-## 043BL.3C â€” Tactical command investigation (2026-12-12)
+## 043BL.3C.1 — Versioned tactical command evidence contract (2026-12-12)
 
-No tactical-command implementation or acceptance test was run or claimed. Code inspection found the material integration gate documented in `BLOCKERS.md` and the BL3 implementation review: BK6 requires `StageInput.orders=[]`; its movement generator has no tactical boundary; the independent BK2/BK3 audit chain reconstructs command-free target/energy state and replay; existing `orderRaceCommand.ts`/`simulateMultiGroupTick.ts` effects operate on legacy `SimulationState`. The authorized next package requires a command-aware versioned evidence/receipt, actual bounded BK6 physical effects, independent target/workload reconstruction and transcript replay, plus checkpoint persistence. Implementing a live command wrapper without those pieces would create an unaudited state mutation, so the C package remains blocked and no partial command API was committed.
+`tests/uraniusBK6TacticalCommandContractAcceptance.ts --offline-only` passed **4/4 groups**. The contract test covers version and transcript integrity; synthetic race/team/rider ownership; request revision, submission/application tick and deterministic ordering; typed pre/post physical state; and accepted/rejected/applied/expired outcome constraints. It rejects unauthorized or cross-race identities, invalid timing/order, unsupported request shapes, no-op effects, missing application state, rejected-command effects and changed transcript digests. This is contract validation only: it does not claim a command affects BK6 movement or energy.
 
-BL3A and BL3B remain committed and pass. Owner acceptance remains `338/338`; master checklist remains `49/60`. This investigation had no hosted or production access and made no deployment.
+## 043BL.3C.2–.3 — BK6 execution and checkpoint extension blocked
+
+Source review found no accepted tactical effect model in the BK6 equations. The frozen policy explicitly prohibits chase speed bonuses. The existing U3.08/.09 effects and attack/chase helpers execute only through the legacy `SimulationState` engine; candidate formulas outside that path are labeled experimental POCs and have not been admitted to BK6. Therefore no BK6 command is submitted, accepted, executed or claimed, and no command-aware receipt/checkpoint schema was added. Extending the core now would alter physical/energy policy or reuse the prohibited legacy engine. The exact model/audit gate and proposed next dependencies are in `BLOCKERS.md` and the BL3 implementation review.
+
+BL3A and BL3B remain committed and pass. Owner acceptance remains `338/338`; master checklist remains `49/60`. This work had no hosted or production access and made no deployment.
 
 ## 043BL.3B â€” BK6 checkpoint and deterministic resume (2026-12-12)
 
