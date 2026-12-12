@@ -28,6 +28,14 @@ export type OfflineRaceBridgeSegment = Readonly<{
   stationary: boolean
 }>
 
+export type OfflineRaceBridgeSample = Readonly<{
+  raceId: string
+  stageId: string
+  raceSecond: number
+  groups: readonly Readonly<{ groupId: string; riderIds: readonly string[]; distanceKm: number; speedKmh: number }>[]
+  authority: typeof AUTHORITY
+}>
+
 export type OfflineRaceBridge = Readonly<{
   contractVersion: typeof OFFLINE_RACE_BRIDGE_VERSION
   provenance: 'synthetic_review_fixture'
@@ -57,6 +65,7 @@ const fail: (condition: unknown, message: string) => asserts condition = (condit
   if (!condition) throw new Error(`043BL.1 ${message}`)
 }
 const close = (a: number, b: number) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 1e-8
+const BOUNDARY_TOLERANCE_SECONDS = 1e-8
 const AUTHORITY = Object.freeze({ official: false as const, hostedWriteAllowed: false as const,
   publicationAllowed: false as const, sportingAllowed: false as const, accountingAllowed: false as const,
   liveCommandsAllowed: false as const, authoritativeSourceVerified: false as const, finalClassificationVerified: false as const })
@@ -66,6 +75,86 @@ function exactKeys(value: object, keys: readonly string[], label: string): void 
 }
 
 function projectionWithoutDigest(value: Omit<OfflineRaceBridge, 'projectionDigest'>) { return value }
+
+function cloneEvent<T>(source: T): T {
+  // Receipt evidence is plain structured data. Copy it so returned projections
+  // never retain references into the audited source receipt.
+  return structuredClone(source)
+}
+
+function freezeTree<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value as Record<string, unknown>)) freezeTree(child)
+    Object.freeze(value)
+  }
+  return value
+}
+
+function samplingSpans(bridge: OfflineRaceBridge) {
+  const semantic = [...new Set(bridge.timeline.events.map(event => event.raceSecond).filter(Number.isFinite))].sort((a, b) => a - b)
+  const endpoints = bridge.timeline.segments.flatMap(segment => [segment.fromSecond, segment.toSecond]).sort((a, b) => a - b)
+  for (const time of semantic) fail(endpoints.some(edge => Math.abs(edge - time) <= BOUNDARY_TOLERANCE_SECONDS),
+    'semantic event or finish boundary has no matching finalized movement endpoint')
+  const endpointClusters: { min: number; max: number; values: number[] }[] = []
+  for (const value of endpoints) {
+    const cluster = endpointClusters.at(-1)
+    if (cluster && value - cluster.max <= BOUNDARY_TOLERANCE_SECONDS) {
+      cluster.max = value; cluster.values.push(value)
+    } else endpointClusters.push({ min: value, max: value, values: [value] })
+  }
+  return bridge.timeline.segments.map(segment => {
+    const snap = (value: number) => {
+      const candidates = endpointClusters.filter(candidate => value >= candidate.min - BOUNDARY_TOLERANCE_SECONDS &&
+        value <= candidate.max + BOUNDARY_TOLERANCE_SECONDS)
+      fail(candidates.length === 1, 'timeline source edge is missing or ambiguous in boundary index')
+      const cluster = candidates[0]
+      const semanticMatches = semantic.filter(time => time >= cluster.min - BOUNDARY_TOLERANCE_SECONDS &&
+        time <= cluster.max + BOUNDARY_TOLERANCE_SECONDS)
+      fail(semanticMatches.length <= 1, 'distinct semantic events collide within floating-point boundary tolerance')
+      if (semanticMatches.length === 1) return semanticMatches[0]
+      // When adjoining source slices differ by roundoff, choose the most
+      // frequently represented exact source timestamp. Ties choose the
+      // earliest source value; every interval then shares one half-open edge.
+      const counts = new Map<number, number>()
+      for (const item of cluster.values) counts.set(item, (counts.get(item) ?? 0) + 1)
+      return [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0]
+    }
+    return { segment, fromSecond: snap(segment.fromSecond), toSecond: snap(segment.toSecond) }
+  })
+}
+
+function sampleVerifiedProjection(bridge: OfflineRaceBridge,
+  spans: readonly ReturnType<typeof samplingSpans>[number][], raceSecond: number): OfflineRaceBridgeSample {
+  fail(Number.isFinite(raceSecond) && raceSecond >= 0 && raceSecond <= bridge.timeline.durationSeconds,
+    'sample time is outside completed race')
+  const finishByRider = new Map(bridge.provisionalPhysicalClassification.rows.map(row => [row.riderId, row.finishTimeSeconds]))
+  const active = spans.filter(span => raceSecond >= span.fromSecond && raceSecond < span.toSecond)
+  const groups = new Map<string, { groupId: string; riderIds: string[]; distanceKm: number; speedKmh: number }>()
+  const groupForRider = new Map<string, string>()
+  for (const { segment, fromSecond, toSecond } of active) {
+    const elapsed = Math.max(0, Math.min(segment.toSecond - segment.fromSecond, raceSecond - segment.fromSecond))
+    const position = segment.fromKm + segment.speedKmh * elapsed / 3600
+    const current = groups.get(segment.groupId)
+    if (current) fail(close(current.distanceKm, position), 'ambiguous group sample at a physical boundary')
+    else groups.set(segment.groupId, { groupId: segment.groupId, riderIds: [], distanceKm: position, speedKmh: segment.speedKmh })
+    for (const riderId of segment.riderIds) {
+      const finishSecond = finishByRider.get(riderId)
+      fail(finishSecond !== undefined, 'timeline refers to an unclassified rider')
+      if (raceSecond >= finishSecond) continue
+      const previousGroup = groupForRider.get(riderId)
+      fail(previousGroup === undefined, `rider ${riderId} appears in multiple active timeline intervals at one sample`)
+      groupForRider.set(riderId, segment.groupId)
+      const group = groups.get(segment.groupId)!
+      if (!group.riderIds.includes(riderId)) group.riderIds.push(riderId)
+    }
+  }
+  const activeGroups = [...groups.values()].filter(group => group.riderIds.length > 0)
+    .map(group => ({ ...group, riderIds: group.riderIds.sort() }))
+    .sort((a, b) => b.distanceKm - a.distanceKm || a.groupId.localeCompare(b.groupId))
+  return Object.freeze({ raceId: bridge.identity.raceId, stageId: bridge.identity.stageId, raceSecond,
+    groups: Object.freeze(activeGroups.map(group => Object.freeze({ ...group, riderIds: Object.freeze(group.riderIds) }))),
+    authority: AUTHORITY })
+}
 
 function assertAdmission(evidence: CombinedFullScaleEvidence, receipt: CombinedFullScaleReceipt): void {
   fail(evidence?.provenance === 'synthetic_review_fixture' && evidence.mode === '043BK6_full_scale_combined_physics_v1',
@@ -107,7 +196,7 @@ function makeBridge(evidence: CombinedFullScaleEvidence, receipt: CombinedFullSc
   const segments: OfflineRaceBridgeSegment[] = []
   const riderIntervals = new Map<string, { fromSecond: number; toSecond: number; groupId: string }[]>()
   const groupLast = new Map<string, { toSecond: number; members: string; consumedAt: number | null }>()
-  const contactEvents: any[] = [], splitEvents: any[] = [], incidentEvents: any[] = []
+  const sourceEvents: { kind: 'split' | 'contact' | 'incident'; raceSecond: number; kilometre: number | null; source: unknown }[] = []
   const physicalGroupRows: { groupId: string; riderIds: readonly string[]; fromSecond: number; toSecond: number }[] = []
   const allSplits = receipt.ticks.flatMap((tick: any) => tick.separations ?? [])
   const allIncidents: readonly any[] = receipt.incidentEvents ?? receipt.ticks.flatMap((tick: any) => tick.incidentEvents ?? [])
@@ -115,6 +204,10 @@ function makeBridge(evidence: CombinedFullScaleEvidence, receipt: CombinedFullSc
     const tick: any = receipt.ticks[tickIndex]
     fail(tick && Number.isFinite(tick.raceSecond) && Number.isFinite(tick.elapsedSeconds) && tick.elapsedSeconds > 0 && Array.isArray(tick.groups),
       'malformed physical tick chronology')
+    // The receipt stores event kinds in separate arrays. Preserve their source
+    // order within each tick as split, contact, then incident lifecycle rows.
+    for (const event of tick.separations ?? []) sourceEvents.push({ kind: 'split', raceSecond: event.raceSecond,
+      kilometre: event.kilometre, source: cloneEvent(event) })
     for (let groupIndex = 0; groupIndex < tick.groups.length; groupIndex++) {
       const group = tick.groups[groupIndex]
       fail(group && typeof group.groupId === 'string' && group.groupId.length > 0 && Array.isArray(group.riderIds) &&
@@ -127,12 +220,23 @@ function makeBridge(evidence: CombinedFullScaleEvidence, receipt: CombinedFullSc
         fail(previous.consumedAt === null && close(previous.toSecond, group.fromSecond), 'stale or discontinuous physical group identity')
         const oldMembers = previous.members.split(',')
         if (!equalReceiptStructure(oldMembers, members)) {
-          const validIncidentOnset = allIncidents.some(event => event.kind === 'incident_onset' && event.sourceGroupId === group.groupId &&
-            close(event.raceSecond, group.fromSecond) && equalReceiptStructure([...new Set([event.riderId, event.helperRiderId].filter(Boolean))].sort(),
-              oldMembers.filter((id: string) => !members.includes(id)).sort()))
-          fail(validIncidentOnset || allSplits.some((event: any) => event.sourceGroupId === group.groupId &&
-            close(event.raceSecond, group.fromSecond) && equalReceiptStructure([...event.riderIds].sort(), oldMembers.filter((id: string) => !members.includes(id)).sort())),
-            'group membership changed without a source split at the exact boundary')
+          const transitions = [
+            ...allSplits.filter((event: any) => event.sourceGroupId === group.groupId && close(event.raceSecond, group.fromSecond))
+              .map((event: any) => ({ kind: 'split' as const, raceSecond: event.raceSecond, order: 0, event })),
+            ...allIncidents.filter((event: any) => event.kind === 'incident_onset' && event.sourceGroupId === group.groupId &&
+              close(event.raceSecond, group.fromSecond)).map((event: any, index: number) => ({ kind: 'incident' as const,
+                raceSecond: event.raceSecond, order: index + 1, event })),
+          ].sort((a, b) => a.raceSecond - b.raceSecond || a.order - b.order)
+          let remaining = new Set(oldMembers)
+          for (const transition of transitions) {
+            const removed = transition.kind === 'split' ? transition.event.riderIds :
+              [transition.event.riderId, transition.event.helperRiderId].filter(Boolean)
+            fail(Array.isArray(removed) && new Set(removed).size === removed.length &&
+              removed.every((id: string) => remaining.has(id)), 'ordered membership transition removes an absent or duplicate rider')
+            for (const riderId of removed) remaining.delete(riderId)
+          }
+          fail(transitions.length > 0 && equalReceiptStructure([...remaining].sort(), members),
+            'group membership change is not explained by the complete ordered boundary transitions')
         }
       }
       const groupFrom = group.fromSecond
@@ -162,10 +266,10 @@ function makeBridge(evidence: CombinedFullScaleEvidence, receipt: CombinedFullSc
     }
     for (const event of tick.contacts ?? []) {
       fail(event && Number.isFinite(event.atSecond) && Number.isFinite(event.atKm), 'malformed physical contact event')
-      contactEvents.push({ kind: 'contact' as const, raceSecond: event.atSecond, kilometre: event.atKm, source: event })
+      sourceEvents.push({ kind: 'contact', raceSecond: event.atSecond, kilometre: event.atKm, source: cloneEvent(event) })
     }
-    for (const event of tick.incidentEvents ?? []) incidentEvents.push({ kind: 'incident' as const,
-      raceSecond: Number.isFinite(event.raceSecond) ? event.raceSecond : tick.raceSecond, kilometre: Number.isFinite(event.kilometre) ? event.kilometre : null, source: event })
+    for (const event of tick.incidentEvents ?? []) sourceEvents.push({ kind: 'incident',
+      raceSecond: Number.isFinite(event.raceSecond) ? event.raceSecond : tick.raceSecond, kilometre: Number.isFinite(event.kilometre) ? event.kilometre : null, source: cloneEvent(event) })
     // Close contact participants before reading the next tick, so a stale
     // consumed identity cannot be hidden by a later receipt row.
     for (const event of tick.contacts ?? []) {
@@ -195,8 +299,6 @@ function makeBridge(evidence: CombinedFullScaleEvidence, receipt: CombinedFullSc
     fail(merged && equalReceiptStructure([...merged.riderIds].sort(), union), 'contact has no matching recomputed merged trajectory')
     consumed.add(followerId); consumed.add(targetId); created.add(mergedId)
   }
-  for (const event of allSplits) splitEvents.push({ kind: 'split' as const, raceSecond: event.raceSecond,
-    kilometre: event.kilometre, source: event })
   for (const riderId of roster) {
     const intervals = riderIntervals.get(riderId)?.sort((a, b) => a.fromSecond - b.fromSecond || a.toSecond - b.toSecond) ?? []
     const finish = receipt.classification.find(row => row.riderId === riderId)!
@@ -207,8 +309,13 @@ function makeBridge(evidence: CombinedFullScaleEvidence, receipt: CombinedFullSc
   }
   const finishes = rows.map(row => ({ kind: 'finish' as const, raceSecond: row.finishTimeSeconds, kilometre: stage.distanceKm,
     source: { riderId: row.riderId, rank: row.rank, finishTimeSeconds: row.finishTimeSeconds, terminalEnergy: row.terminalEnergy } }))
-  const events = [...splitEvents, ...contactEvents, ...incidentEvents, ...finishes].sort((a, b) => a.raceSecond - b.raceSecond ||
-    a.kind.localeCompare(b.kind) || deterministicHashValue(a.source).localeCompare(deterministicHashValue(b.source)))
+  // The source contract has separate ordered arrays rather than one event log.
+  // Stable ties retain tick order and each receipt array's order; finish rows
+  // follow in classification order. Never use a hash as a tie-breaker.
+  const events = [...sourceEvents, ...finishes]
+    .map((event, sourceOrder) => ({ event, sourceOrder }))
+    .sort((a, b) => a.event.raceSecond - b.event.raceSecond || a.sourceOrder - b.sourceOrder)
+    .map(({ event }) => event)
   const body = {
     contractVersion: OFFLINE_RACE_BRIDGE_VERSION, provenance: 'synthetic_review_fixture' as const,
     identity: { raceId: stage.raceId, stageId: stage.stageId, runId: null as null, seed: stage.seed },
@@ -241,20 +348,25 @@ export function reconstructOfflineRaceIntegrationBridge(evidence: CombinedFullSc
   return rebuilt
 }
 
+/**
+ * Admit a verified immutable replay session. Full source auditing, mandatory
+ * deterministic replay and projection reconstruction happen exactly once here.
+ * The closure holds a private frozen copy; callers cannot replace its verified
+ * state or pass a trusted-cache token. Repeated samples do not reference the
+ * source receipt or invoke the physical engine.
+ */
+export function openOfflineRaceReplaySession(evidence: CombinedFullScaleEvidence, receipt: CombinedFullScaleReceipt,
+  stored?: OfflineRaceBridge) {
+  const verified = reconstructOfflineRaceIntegrationBridge(evidence, receipt, stored)
+  const privateProjection = freezeTree(structuredClone(verified))
+  const spans = Object.freeze(samplingSpans(privateProjection))
+  return Object.freeze({
+    sample: (raceSecond: number): OfflineRaceBridgeSample => sampleVerifiedProjection(privateProjection, spans, raceSecond),
+  })
+}
+
 /** Time-driven completed replay sample. Each point is evaluated only inside one actual source slice. */
 export function sampleOfflineRaceIntegrationBridge(evidence: CombinedFullScaleEvidence, receipt: CombinedFullScaleReceipt,
   stored: OfflineRaceBridge, raceSecond: number) {
-  const bridge = reconstructOfflineRaceIntegrationBridge(evidence, receipt, stored)
-  fail(Number.isFinite(raceSecond) && raceSecond >= 0 && raceSecond <= bridge.timeline.durationSeconds, 'sample time is outside completed race')
-  const active = bridge.timeline.segments.filter(segment => raceSecond >= segment.fromSecond && raceSecond < segment.toSecond)
-  const groups = new Map<string, { groupId: string; riderIds: readonly string[]; distanceKm: number; speedKmh: number }>()
-  for (const segment of active) {
-    const position = segment.fromKm + segment.speedKmh * (raceSecond - segment.fromSecond) / 3600
-    const current = groups.get(segment.groupId)
-    if (current) fail(equalReceiptStructure(current.riderIds, segment.riderIds) && close(current.distanceKm, position), 'ambiguous group sample at a physical boundary')
-    else groups.set(segment.groupId, { groupId: segment.groupId, riderIds: segment.riderIds, distanceKm: position, speedKmh: segment.speedKmh })
-  }
-  return { raceId: bridge.identity.raceId, stageId: bridge.identity.stageId, raceSecond,
-    groups: [...groups.values()].sort((a, b) => b.distanceKm - a.distanceKm || a.groupId.localeCompare(b.groupId)),
-    authority: AUTHORITY }
+  return openOfflineRaceReplaySession(evidence, receipt, stored).sample(raceSecond)
 }

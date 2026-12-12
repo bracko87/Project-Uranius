@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createCanonicalHashedValue } from '../src/race-engine/simulation/canonicalSerialization'
 import { COMBINED_CROSSWIND_ECHELON_POLICY, COMBINED_FULL_SCALE_POLICY,
   COMBINED_INCIDENT_EQUIPMENT_POLICY, auditCombinedFullScaleReceipt, runCombinedFullScalePhysicalStage,
+  readCombinedPhysicalDiagnostics, resetCombinedPhysicalDiagnostics,
   type CombinedFullScaleEvidence } from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import { DEFAULT_CROSSWIND_REVIEW_POLICY } from '../scripts/uranius-crosswind-separation-review'
 import { DEFAULT_ECHELON_REVIEW_POLICY } from '../src/race-engine/simulation/echelonFormation'
@@ -9,10 +10,35 @@ import { runDeterministicRoadRace } from '../src/race-engine/simulation/runDeter
 import { createReplayStageModelFromSimulationOutput } from '../src/race-replay/createReplayStageModelFromSimulationOutput'
 import { validateReplayStageModel } from '../src/race-replay/validateReplayStageModel'
 import { createOfflineRaceIntegrationBridge, reconstructOfflineRaceIntegrationBridge,
-  sampleOfflineRaceIntegrationBridge } from '../src/race-engine/integration/offlineRaceIntegrationBridge'
+  openOfflineRaceReplaySession, sampleOfflineRaceIntegrationBridge } from '../src/race-engine/integration/offlineRaceIntegrationBridge'
 
 assert.deepEqual(process.argv.slice(2), ['--offline-only'])
 const uid=(n:number)=>'81000000-0000-4000-8000-'+String(n).padStart(12,'0')
+function adjacentFloat(value:number,direction:-1|1){
+ const bytes=new ArrayBuffer(8),view=new DataView(bytes);view.setFloat64(0,value,false)
+ const bits=view.getBigUint64(0,false);view.setBigUint64(0,bits+BigInt(direction),false);return view.getFloat64(0,false)
+}
+function samplePositions(sample:any):Map<string,{groupId:string;km:number}>{
+ const result=new Map<string,{groupId:string;km:number}>()
+ for(const group of sample.groups as any[])for(const riderId of group.riderIds as string[])
+  result.set(riderId,{groupId:group.groupId,km:group.distanceKm})
+ return result
+}
+function assertExactBoundaryTriplet(session:{sample:(second:number)=>any},receipt:any,second:number,label:string){
+ const before=session.sample(adjacentFloat(second,-1)),exact=session.sample(second),after=session.sample(adjacentFloat(second,1))
+ for(const [sample,time] of [[before,adjacentFloat(second,-1)],[exact,second],[after,adjacentFloat(second,1)]] as const){
+  const riderIds=sample.groups.flatMap((group:any)=>group.riderIds)
+  assert.equal(new Set(riderIds).size,riderIds.length,`${label}: a rider must occur in only one group`)
+  assert.equal(riderIds.length,receipt.classification.filter((row:any)=>row.finishTimeSeconds>time).length,
+   `${label}: active timeline must conserve every unfinished rider at ${time}`)
+ }
+ const prior=samplePositions(before),at=samplePositions(exact),next=samplePositions(after)
+ for(const [riderId,previous] of prior){const current=at.get(riderId);if(current)
+  assert.ok(Math.abs(current.km-previous.km)<1e-8,`${label}: position continuity before/at for ${riderId}`)}
+ for(const [riderId,current] of at){const following=next.get(riderId);if(following)
+  assert.ok(Math.abs(following.km-current.km)<1e-8,`${label}: position continuity at/after for ${riderId}`)}
+ return {before,exact,after}
+}
 const componentKinds=['frame','wheelset','tires','groupset','helmet','shoes'] as const
 function makeEvidence(count:number,distanceKm:number,physicalMode:'bk3'|'bk4'='bk3'):CombinedFullScaleEvidence{
  const bk4=physicalMode==='bk4'
@@ -102,6 +128,12 @@ const topologyEvidence=makeEvidence(24,6),topologyReceipt=runCombinedFullScalePh
 assert.ok(topologyReceipt.ticks.some(t=>t.separations.length>0)&&topologyReceipt.ticks.some(t=>t.contacts.length>0),
  'the retained natural fixture must contain real separation and contact events')
 const topologyBridge=createOfflineRaceIntegrationBridge(topologyEvidence,topologyReceipt)
+const topologyReceiptBeforeProjectionMutation=JSON.stringify(topologyReceipt)
+const isolatedEventProjection=createOfflineRaceIntegrationBridge(topologyEvidence,topologyReceipt) as any
+const projectedSplit=isolatedEventProjection.timeline.events.find((event:any)=>event.kind==='split')
+assert.ok(projectedSplit,'natural fixture has split event evidence')
+projectedSplit.source.riderIds[0]='mutated-projection-only'
+assert.equal(JSON.stringify(topologyReceipt),topologyReceiptBeforeProjectionMutation,'projected event source must not alias receipt objects')
 const topologyContact=topologyReceipt.ticks.flatMap(t=>t.contacts)[0]
 assert.ok(topologyBridge.timeline.events.some(event=>event.kind==='contact'&&event.raceSecond===topologyContact.atSecond&&event.kilometre===topologyContact.atKm))
 assert.equal(topologyBridge.provisionalPhysicalClassification.rows.length,24)
@@ -110,6 +142,28 @@ const contactSample=sampleOfflineRaceIntegrationBridge(topologyEvidence,topology
 assert.ok(contactSample.groups.some(group=>group.groupId===topologyContact.mergedGroupId),'post-contact timeline samples use the surviving merged identity')
 for(const row of topologyBridge.provisionalPhysicalClassification.rows)
  assert.equal(row.terminalEnergy,topologyReceipt.terminalEnergy[row.riderId])
+resetCombinedPhysicalDiagnostics()
+const topologySession=openOfflineRaceReplaySession(topologyEvidence,topologyReceipt,topologyBridge)
+const diagnosticsAfterAdmission=readCombinedPhysicalDiagnostics()
+assert.ok(diagnosticsAfterAdmission.physicalSimulationInvocations>0,'session admission runs the existing independently audited physical replay')
+const topologyBoundaryTimes=[...topologyReceipt.ticks.flatMap(t=>t.separations.map((event:any)=>event.raceSecond)),
+ ...topologyReceipt.ticks.flatMap(t=>t.contacts.map((event:any)=>event.atSecond))]
+for(const boundary of topologyBoundaryTimes)assertExactBoundaryTriplet(topologySession,topologyReceipt,boundary,'BK3 split/contact')
+for(let index=0;index<100;index++)topologySession.sample(index%2?topologyBridge.timeline.durationSeconds/3:topologyBridge.timeline.durationSeconds/2)
+assert.deepEqual(readCombinedPhysicalDiagnostics(),diagnosticsAfterAdmission,
+ 'repeated session samples must not invoke audit or physical simulation after verified admission')
+assert.equal(topologySession.sample(topologyContact.atSecond).groups.some((group:any)=>group.groupId===topologyContact.mergedGroupId),true,
+ 'the exact contact timestamp belongs to the post-contact merged group')
+const mutableSourceCopy=structuredClone(topologyReceipt)
+const isolatedSession=openOfflineRaceReplaySession(topologyEvidence,mutableSourceCopy,topologyBridge)
+const isolatedSample=isolatedSession.sample(topologyBridge.timeline.durationSeconds/2)
+const diagnosticsBeforeRepeatedPrivateSamples=readCombinedPhysicalDiagnostics()
+mutableSourceCopy.ticks[0].groups[0].slices[0].fromKm+=.5
+assert.deepEqual(isolatedSession.sample(topologyBridge.timeline.durationSeconds/2),isolatedSample,
+ 'session samples use a defensive private copy after verification admission')
+assert.equal(Object.isFrozen(isolatedSample.groups),true)
+assert.deepEqual(readCombinedPhysicalDiagnostics(),diagnosticsBeforeRepeatedPrivateSamples,
+ 'caller source mutation and repeated session sampling do not re-enter audit or simulation')
 console.log(`PASS 2/4 natural mass-start group timeline and physical contact: riders=24 splits=${topologyReceipt.ticks.flatMap(t=>t.separations).length} contacts=${topologyReceipt.ticks.flatMap(t=>t.contacts).length}`)
 
 // C: ordinary BK4 full-scale receipt with its real repair/helper lifecycle and fractional finish timing.
@@ -122,6 +176,29 @@ assert.ok(bk4Bridge.timeline.events.some(event=>event.kind==='incident')&&bk4Bri
 const repair=bk4Receipt.incidentEvents!.find(event=>event.kind==='incident_onset')!
 assert.ok(bk4Bridge.timeline.segments.some(segment=>segment.stationary&&segment.fromSecond<=repair.raceSecond&&segment.toSecond>repair.raceSecond))
 assert.equal(bk4Bridge.provisionalPhysicalClassification.rows.length,24)
+const bk4Session=openOfflineRaceReplaySession(bk4Evidence,bk4Receipt,bk4Bridge)
+const incidentBoundaryEvents=bk4Receipt.incidentEvents!.filter(event=>['incident_onset','repair_complete','helper_pickup','parent_rejoin'].includes(event.kind))
+for(const event of incidentBoundaryEvents)assertExactBoundaryTriplet(bk4Session,bk4Receipt,event.raceSecond,event.kind)
+const fractionalFinish=bk4Receipt.classification.find(row=>!Number.isInteger(row.finishTimeSeconds))!
+assertExactBoundaryTriplet(bk4Session,bk4Receipt,fractionalFinish.finishTimeSeconds,'fractional finish')
+assert.equal(bk4Session.sample(fractionalFinish.finishTimeSeconds).groups.flatMap((group:any)=>group.riderIds).includes(fractionalFinish.riderId),false,
+ 'finished riders leave the active timeline at the exact fractional finish boundary')
+const coincidentEvidence={...bk4Evidence,incident:{...bk4Evidence.incident!,onsetSecond:300}}
+const coincidentReceipt=runCombinedFullScalePhysicalStage(coincidentEvidence)
+const coincidentOnset=coincidentReceipt.incidentEvents!.find(event=>event.kind==='incident_onset')!
+const coincidentSplit=coincidentReceipt.ticks.flatMap(tick=>tick.separations).find(event=>event.sourceGroupId===coincidentOnset.sourceGroupId&&
+ Math.abs(event.raceSecond-coincidentOnset.raceSecond)<=1e-8)
+assert.ok(coincidentSplit,'candidate overlaps the real synthetic BK4 split boundary')
+assert.throws(()=>auditCombinedFullScaleReceipt(coincidentEvidence,coincidentReceipt),
+ /incident onset must split the independently reconstructed common-start group/,
+ 'the engine audit currently refuses the coincident split/onset candidate, so it is not admitted as an ordinary audited receipt')
+const tiedFinishTimes=new Set(bk4Bridge.timeline.events.filter(event=>event.kind==='finish').map(event=>event.raceSecond))
+const tiedFinishTime=[...tiedFinishTimes].find(time=>bk4Bridge.timeline.events.filter(event=>event.kind==='finish'&&event.raceSecond===time).length>1)
+if(tiedFinishTime!==undefined){
+ const timelineOrder=bk4Bridge.timeline.events.filter(event=>event.kind==='finish'&&event.raceSecond===tiedFinishTime).map((event:any)=>event.source.riderId)
+ const classificationOrder=bk4Bridge.provisionalPhysicalClassification.rows.filter(row=>row.finishTimeSeconds===tiedFinishTime).map(row=>row.riderId)
+ assert.deepEqual(timelineOrder,classificationOrder,'equal-time finish events retain source classification order')
+}
 console.log(`PASS 3/4 BK4 ordinary receipt repair/helper replay and fractional physical classification: incidents=${bk4Receipt.incidentEvents!.length}`)
 
 // D: deterministic projection reconstruction and rehashed source/projection attacks.

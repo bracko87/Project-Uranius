@@ -1,5 +1,9 @@
 # Blockers
 
+## 043BL.1 simultaneous split/onset admission boundary (2026-12-12)
+
+A single targeted synthetic BK4 case aligned incident onset to the existing fixture's real 300-second same-source split. The ordinary full-scale independent audit rejected that generated candidate before bridge admission: `incident onset must split the independently reconstructed common-start group`. No valid audited receipt currently exercises combined split-plus-incident removal at one boundary. The bridge reconciles ordered, disjoint removal sets without weakening admission; the BK4 incident/common-start invariant is the precise blocker. No race-engine changes are authorized by this task.
+
 ## 043BL.1 offline integration bridge — scope limitations (2026-12-11)
 
 - The completed physical bridge is not a resumable authoritative race run. Ordinary BK6 evidence does not carry a run ID, so the projection records `runId: null`.
