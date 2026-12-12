@@ -63,6 +63,6 @@ node .bl3-build\bl3a.mjs --offline-only
 BL3B checkpoint acceptance (after BL3A command above):
 
 ```cmd
-call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6CheckpointAcceptance.ts --bundle --platform=node --format=esm --outfile=.bl3-build\bl3b-checkpoint.mjs
+call ..\.uranius-043bl1-review\node_modules\.bin\esbuild.cmd tests\uraniusBK6CheckpointAcceptance.ts --bundle --platform=node --format=esm --outfile=.bl3-build\bl3b-checkpoint.mjs
 node .bl3-build\bl3b-checkpoint.mjs --offline-only
 ```
