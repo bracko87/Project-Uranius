@@ -2225,3 +2225,53 @@ node --max-old-space-size=8192 C:\Users\Aleks\AppData\Roaming\npm\node_modules\t
 ```
 
 The exact-base side used the same command with the working directory set to `C:\Users\Aleks\Desktop\Project-Uranius\.uranius-bl3a-base`; both outputs were compared as normalized complete diagnostic multisets.
+
+## BL3 final acceptance review and full regression matrix (2026-12-12)
+
+On the existing BL3 branch, the final command/session implementation was reviewed against the BL3A/B/C requirements. Supported command scope is explicitly listed in `043BL3_RESUMABLE_STATE_COMMANDS_IMPLEMENTATION_REVIEW.md`: `effort`, `attack`, `chase`, `follow`, and `support` are available only in the synthetic offline BK6/BK3 path through one paid effort model. The inherited `join_breakaway`, `protect`, `hold_position`, `leadout`, `sprint`, and live plan-following commands remain unsupported. All command requests require frozen synthetic ownership, exact race/stage/rider binding, tick-boundary validity, unique sequence and no duplicate actor/tick command. Command outcomes and checkpoint limits are documented; no production authentication or durable hosted command log is claimed.
+
+The requested inherited regression matrix completed **37/37 PASS** on 2026-12-12. Its exact fixed 37 test names are listed in the BK4/BK5 implementation review and reproducible with the matrix command below. BL3A passed 4/4; BL3B checkpoint/resume and fresh-process controls passed; BL3C.1 passed 4/4; BL3C physical/checkpoint suite passed 8/8. Additional focused acceptance results: BK1 4/4, BK2 4/4, BK3 4/4, BK4 4/4, BK5 4/4, BK6 focused controls passed, BL1 4/4, BL2 4/4, 043N 6/6. Historical receipt hash controls passed 3/3 exactly: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`.
+
+### Full-distance command-free and command-driven session sample
+
+The existing 100-rider/100-km BK6 fixture passed its full independent audit and deterministic replay. A separate opt-in session run checkpointed at tick 260 and verified exact command-free receipt equality. The command-driven session submitted one effort command at the checkpoint boundary, restored, applied it once, passed independent full receipt audit plus mandatory replay, and matched a separate deterministic replay. It completed with all 100 classified riders over 522 ticks.
+
+| Measurement | Command-free incremental | One effort command, incremental/resumed |
+|---|---:|---:|
+| End-to-end generation including checkpoint/restore | 7,305.0 ms | 7,403.5 ms |
+| Checkpoint creation | 1,508.7 ms | 1,257.9 ms |
+| Restore | 1,222.8 ms | 1,607.0 ms |
+| Post-restore suffix and finalization | 4,073.5 ms | 3,814.1 ms |
+| Checkpoint JSON bytes | 35,989,970 | 35,991,183 |
+| Independent audit plus mandatory replay | baseline receipt already independently audited | 20,501.7 ms |
+| Standalone deterministic replay | baseline full-stage replay recorded above | 4,064.0 ms |
+
+The same process reported sampled peak RSS of 1,298 MiB and final heap of 1,087.6 MiB while retaining several full-distance receipts/checkpoints; this aggregate sample is not an isolated per-run peak. The command-free full-stage fixture reported 5,676.4 ms generation, 21,083.1 ms audit plus mandatory replay, 4,726.7 ms standalone replay and a 59,213,740-byte receipt in this run. No 150/200-km command-driven benchmark was repeated; earlier owner-native command-free full-distance benchmarks remain the applicable recorded evidence. No Grand Tour was rerun.
+
+The first performance-harness attempt exposed a fixture timing assertion: it expected a command to remain pending although it had already crossed its application tick. The harness was corrected to submit at the tick-260 checkpoint boundary; the rerun passed, preserving the intended pending-command restoration check. This was a test-harness correction, not an engine failure.
+
+`npm.cmd run build` exited 0; translations passed for 8 languages, 2 strict namespaces, and 8 Premium files. Committed-tree whitespace verification passed. Exact-base TypeScript 5.9.3 comparison remains **2,485 diagnostics on base and review**, with zero normalized additions/removals and zero diagnostics in changed BL3 files. Full-project TypeScript is not clean; the diagnostics are inherited. Owner acceptance remains **338/338** and the formal checklist remains **49/60**. Conditional BL3 owner acceptance is authorized by the owner after these gates. The branch is being prepared for the expressly authorized PR/merge; no deployment or hosted operation occurred.
+
+### Windows CMD: BL3 focused, 37-suite matrix, and optional session benchmark
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bl3-review
+if not exist .bl3-build mkdir .bl3-build
+call ..\.uranius-043bl1-review\node_modules\.bin\esbuild.cmd tests\uraniusBK6TacticalEffortAcceptance.ts --bundle --platform=node --format=esm --outfile=.bl3-build\bl3c-effort.mjs
+node .bl3-build\bl3c-effort.mjs --offline-only
+call ..\.uranius-043bl1-review\node_modules\.bin\esbuild.cmd tests\uraniusBK6TacticalCommandContractAcceptance.ts --bundle --platform=node --format=esm --outfile=.bl3-build\bl3c1-contract.mjs
+node .bl3-build\bl3c1-contract.mjs --offline-only
+call ..\.uranius-043bl1-review\node_modules\.bin\esbuild.cmd tests\uraniusBK6IncrementalSessionAcceptance.ts --bundle --platform=node --format=esm --outfile=.bl3-build\bl3a.mjs
+node .bl3-build\bl3a.mjs --offline-only
+call ..\.uranius-043bl1-review\node_modules\.bin\esbuild.cmd tests\uraniusBK6CheckpointAcceptance.ts --bundle --platform=node --format=esm --outfile=.bl3-build\bl3b-checkpoint.mjs
+node .bl3-build\bl3b-checkpoint.mjs --offline-only
+call ..\.uranius-043bl1-review\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bl3-build\bk6.mjs
+node .bl3-build\bk6.mjs --offline-only
+node .bl3-build\bk6.mjs --offline-only --full-distance-100 --bl3-session-performance-100
+call ..\.uranius-043bl1-review\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bl3-build\legacy-hashes.mjs
+node .bl3-build\legacy-hashes.mjs
+npm.cmd run build
+git -c core.whitespace=cr-at-eol diff --check
+```
+
+The exact full-project TypeScript command/comparison procedure is recorded above. The 37-suite matrix command uses the fixed list in `043BK4_COMBINED_INCIDENT_EQUIPMENT_IMPLEMENTATION_REVIEW.md`; the exact evidence logs are retained under the local `.bl3-build\matrix-37` scratch directory and are not source files.

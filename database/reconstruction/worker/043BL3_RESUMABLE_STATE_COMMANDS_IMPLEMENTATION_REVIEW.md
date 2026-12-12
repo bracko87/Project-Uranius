@@ -78,6 +78,32 @@ The session now records accepted, rejected and applied command decisions in a bo
 
 BL3C physical/checkpoint acceptance passed 8/8; BL3C.1 passed 4/4; BL3A and BL3B passed. The focused BK1-BK6 controls, BL1/BL2, 043N and historical BK2/BK3/BK4 hash tests passed; the exact per-suite counts and no-full-matrix qualification are recorded in `TEST_REPORT.md`. Build and translations passed. Exact-base full-project TypeScript 5.9.3: 2,485 diagnostics on base and review, 0 normalized additions/removals, 0 diagnostics in changed BL3 files. Full-project typecheck is not clean. The 107 prior count is from a narrower BL2 dependency-closure scope. Owner acceptance remains 338/338; formal checklist 49/60; review remains isolated pending owner acceptance.
 
+## Final BL3 acceptance gate and tactical support matrix (2026-12-12)
+
+Exact branch base is `47fa31e90c1fca6d69f81d34dd43646d52f3c761`; current implementation is on `review/043bl3-resumable-race-state-tactical-commands`. BL3A and BL3B commits remain `07eb9ecfc490f582e30b16b18c09fb28017bcccc` and `3c4b6f70a91b93a1fc67144e1ab8afa2b9065535`; BL3C.1 contract commits are `d37e44f1a5e130651dac6314fc0f8a8c0e98ad66`, `fafd1a0`, and `7a10e4e`. The integrated C2/C3 implementation and acceptance results are detailed in `TEST_REPORT.md`.
+
+| Documented intent/order | BL3 status | Canonical physical effect | Independent verification and recovery |
+|---|---|---|---|
+| `effort` | Supported, explicit synthetic BK6/BK3 only | Bounded one-tick rider power/workload increase; group speed responds only through the existing canonical group-mean power calculation and all existing terrain, weather, traction and speed caps. | Eligibility, per-slice workload, terminal reserve and replay are independently checked; pending/applied state survives checkpoint v2. |
+| `attack` | Supported as an effort attempt, not a forced attack result | Same paid effort effect; no direct split, position or group assignment. | Same independent physical checks; transcript records the actual result, including no guaranteed breakaway. |
+| `chase` | Supported only for current physically forward target | Actor contributes paid effort to the existing group trajectory; no guaranteed catch or pursuit speed exemption. | Target eligibility and physical result are independently reconstructed; pending/applied state is checkpointed. |
+| `follow` | Supported only when the target rider is in the current forward target group | Actor makes a paid effort to follow; joining remains a natural contact result. | Target/group eligibility, movement and energy are audited; pending/applied state is checkpointed. |
+| `support` | Supported for another active same-team rider in the actor's current group | Actor contributes paid effort through shared group power. No free energy, direct shelter, or equipment benefit is granted to the target. | Same independent movement/workload checks; pending/applied state is checkpointed. |
+| `join_breakaway` | Unsupported | No forced group joining model. | Rejected by the BL3 command contract. |
+| `protect` | Unsupported | No leader-protection/position-shelter command model. | Rejected; existing passive echelon mechanics remain engine-derived. |
+| `hold_position` | Unsupported | No direct position control is admitted. | Rejected; positions remain physical outputs. |
+| `leadout` | Unsupported | No lead-out sequencing or rider-targeted shelter model is admitted. | Rejected. |
+| `sprint` | Unsupported | No sprint-zone acceleration or finish-power model is admitted. | Rejected; no direct finish rank effect. |
+| legacy `follow_team_plan` / pre-race plan status | Unsupported as a live BL3 command | No live translation from legacy plan statuses is inferred. | Rejected or absent from the BL3 request schema. |
+
+All admitted commands use the synthetic frozen owner/team/rider map. The model multiplier is a configurable synthetic balancing parameter, not inherited or physiologically calibrated. One rider cannot receive two commands in a tick. The local bounded decision journal retains accepted/rejected/applied outcomes through checkpoint restoration. Rejections do not enter physical receipts. A session with no tactical authority rejects tactical calls as disabled and does not create a tactical checkpoint journal. The journal caps at 8,192 records. These boundaries are explicit; production identity, hosted durability, real multiplayer and official result authority are not implemented.
+
+### Full-distance incremental/checkpoint performance sample
+
+On the existing synthetic 100-rider/100-km fixture (522 ticks, checkpoint at tick 260), command-free checkpoint/resume matched the complete baseline receipt exactly. Command-driven BK6/BK3 execution accepted one effort at tick 260, checkpointed it pending, restored it, applied it once, and passed full independent audit and mandatory replay; separate deterministic replay matched exactly. Results: command-free incremental/checkpoint total 7,305.0 ms, checkpoint creation 1,508.7 ms, restore 1,222.8 ms, suffix/finalize 4,073.5 ms, checkpoint 35,989,970 bytes. Command-driven total 7,403.5 ms, checkpoint 1,257.9 ms, restore 1,607.0 ms, suffix/finalize 3,814.1 ms, checkpoint 35,991,183 bytes, audit+mandatory replay 20,501.7 ms, standalone replay 4,064.0 ms. The combined-process sampled peak RSS was 1,298 MiB; this process retained multiple 100-km receipts and checkpoint data, so it is not an isolated per-run peak measurement. The test is an offline performance sample, not a production latency guarantee.
+
+Final acceptance review reran the inherited **37/37** offline regression matrix, all BL3 suites, the additional BK1-BK6 / BL1 / BL2 / 043N controls, exact legacy hashes, build, translations and exact-base TypeScript comparison. Detailed output and limitations are in `TEST_REPORT.md`. No full Grand Tour was rerun. BL3 remains isolated pending the authorized PR/merge completion; no deployment is in scope.
+
 ## Windows CMD reproduction
 
 ```cmd

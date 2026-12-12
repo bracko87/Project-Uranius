@@ -1,10 +1,10 @@
 # Blockers
 
-## Current BL3C disposition — offline implementation verified, owner review pending (2026-12-12)
+## Current BL3 disposition — conditional acceptance gates passed; merge pending (2026-12-12)
 
 The earlier BL3C.2 physical-model blocker and its statement that no BK6 command implementation exists are superseded by the BL3C work recorded later in this branch and in the current implementation review. Five effort-bearing intents (`effort`, `attack`, `chase`, `follow`, `support`) now operate only in explicit synthetic BK6/BK3 mode through a bounded one-tick paid effort model. The same BK6 iterator, workload, independent audit, deterministic replay and versioned checkpoint session are used; command-free schemas and historical hashes remain unchanged. Unsupported legacy orders remain rejected.
 
-Offline acceptance and regression evidence is recorded in `TEST_REPORT.md`. The task remains isolated and unmerged pending owner acceptance. A bounded local decision journal now records accepted, rejected and applied submission outcomes and is retained in tactical checkpoints; it is not hosted/durable storage. Synthetic owner maps are not production authentication. Distributed locking, live multiplayer, official classification and authority to activate the engine remain absent. Full-project TypeScript remains non-clean with 2,485 inherited diagnostics; the latest exact-base comparison has zero added or removed normalized messages and zero diagnostics in changed BL3 files. Owner acceptance remains 338/338 and formal checklist remains 49/60.
+Offline acceptance and regression evidence is recorded in `TEST_REPORT.md`. The user authorized conditional acceptance and merge after final gates; the 37-suite matrix, focused BL3/BK1–BK6/BL1/BL2/043N tests, exact hashes, production build, translations, whitespace, and exact-base TypeScript parity are recorded as passing. Merge remains pending repository push/PR verification. A bounded local decision journal records accepted, rejected and applied submission outcomes in tactical checkpoints; it is not hosted/durable storage. Synthetic owner maps are not production authentication. Distributed locking, live multiplayer, official classification and engine activation remain absent. Full-project TypeScript remains non-clean with 2,485 inherited diagnostics; exact-base comparison has zero added or removed normalized messages and zero diagnostics in changed BL3 files. Owner acceptance remains 338/338 and formal checklist remains 49/60.
 
 ## 043BL.3B checkpoint/resume package (2026-12-12)
 
