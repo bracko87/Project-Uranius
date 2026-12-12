@@ -2,7 +2,7 @@
 
 ## Disposition
 
-**BL3A, BL3B and BL3C.1 PASSED; BL3C.2 BLOCKED pending a supported BK6 tactical physical model (2026-12-12).** This isolated branch is based on verified BL2 merge commit `47fa31e90c1fca6d69f81d34dd43646d52f3c761`. BL3A provides offline incremental execution; BL3B adds versioned state transfer and resume; BL3C.1 adds a strict, versioned command-evidence contract. No hosted operation, migration, official publication or production change is included.
+**BL3A, BL3B, BL3C.1 and the offline BL3C.2/3 implementation are locally verified on this isolated branch; owner acceptance is pending.** Base: verified BL2 merge commit `47fa31e90c1fca6d69f81d34dd43646d52f3c761`. BL3A provides incremental BK6 execution; BL3B adds versioned restoration; BL3C adds versioned command evidence and paid tactical effort within the same BK6 engine. No hosted operation, migration, official publication or production change is included.
 
 ## Architecture and BL3A implementation
 
@@ -52,17 +52,31 @@ Once a BK6-compatible command effect model is established, BL3C.2 must add comma
 
 The owner explicitly authorized development of missing command-aware BK6 models on 2026-12-12. The earlier conclusion that unaccepted synthetic models were a blocker is superseded. The implementation must still preserve command-free hashes, use the canonical BK6 runner, extend independent audit reconstruction, and keep BK4/legacy behavior isolated.
 
-## BL3C physical model development (2026-12-12)
+## BL3C offline synthetic tactical models (2026-12-12)
 
-The model specification is `043BL3C_TACTICAL_PHYSICAL_MODEL_SPECIFICATION.md`. Initial scope is one tick-aligned `effort` command. It adds a 1.15 one-tick energy workload multiplier only for the commanded rider; it grants no immediate speed bonus, position change or forced split. The resulting reserve is fed into the existing BK6 capability/fatigue calculation on following ticks. The coefficient is a proposed synthetic gameplay parameter, not recovered production behavior or physiologically validated. Attack, chase, follow and support remain closed until separately modeled and audited.
+The model specification is `043BL3C_TACTICAL_PHYSICAL_MODEL_SPECIFICATION.md`. An evidence-bound model multiplier in [1.01, 1.15] is applied for one world tick. It scales that rider's canonical energy workload once and contributes to the existing group's cube-root-of-mean-power movement response before terrain, maximum-speed and traction constraints. It never directly sets speed, position, membership or a successful catch. A binding physical cap may suppress the speed witness, but the energy cost remains and is audited. The default 1.15 coefficient and response curve are new synthetic balancing parameters, not inherited rules or physiological claims.
 
-BL3C.2 work is in progress. No command is considered physically supported until command admission, one-time execution, workload, next-tick movement, independent receipt audit, mandatory replay and checkpoint restoration all pass together. The former command-free receipt v2 and checkpoint v1 contracts must remain byte-identical when no tactical authorization/commands are supplied.
+The admitted effort-bearing intents are `effort`, `attack`, `chase`, `follow`, and `support`. Each shares the paid effort effect but has its own eligibility: multi-rider actor, canonical forward group, rider in that forward group, or same-team rider in the actor's current group. `attack` is an effort attempt only; `chase` and `follow` cannot force contact; `support` grants no free energy/shelter. All effects expire at the tick boundary. Legacy orders `join_breakaway`, `protect`, `hold_position`, `leadout`, `sprint`, and plan-following remain unsupported and rejected. The offline submit result reports accepted/rejected status; accepted requests are checkpointed pending and completed receipts record applied outcomes. A durable rejected-command log is not claimed.
+
+Independent BK2/BK3 audit reconstructs authority and intent eligibility at the tick boundary, recalculates the ordered canonical group speed response, checks the speed/energy effect witnesses, recalculates per-slice workload and reserve carryover, and requires mandatory deterministic replay from admitted requests. Checkpoint v2 binds pending submissions, applied records, ids, sequences and rider/tick duplicate-prevention state; v1 remains unchanged for command-free sessions. Fresh-process restore tests include pending and already-applied commands.
+
+Focused BL3C.1 contract groups and BL3C.2/3 physical/checkpoint acceptance passed. This is local synthetic input only: no production authentication, durable command log, live multiplayer synchronization, official classification or hosted execution is provided.
+
+## TypeScript discrepancy clarification
+
+The previously reported `107` and `2,485` diagnostic counts are not competing runs of the same scope. The 107 result is the BL2-scoped dependency-closure comparison; 2,485 is the complete-project comparison. Both were exit 2 with TypeScript 5.9.3, same flags and exact task base in their respective comparisons. The final BL3 full-project comparison is rerun and recorded in the latest `TEST_REPORT.md` section; changed-file errors found during that run were corrected before final verification. Neither count describes a clean project typecheck.
 
 ## Verification record
 
 BL3B follow-up (2026-12-12): exact-base TypeScript 5.9.3 comparison used base `47fa31e90c1fca6d69f81d34dd43646d52f3c761`, identical compiler/config/dependencies and an 8 GiB heap. Both exact base and review produced 2,485 diagnostics (exit 2), with zero normalized additions/removals and no changed BL3 source/test diagnostics. This is diagnostic parity, not a clean typecheck; inherited diagnostics include missing `vitest` declarations. Production build exited 0 and translation validation passed (8 languages, 2 strict namespaces, 8 Premium files). The focused BK1–BK6, BL1/BL2, BL3A/BL3B, 043N and historical receipt hash controls passed. Exact command and per-suite outcomes are in `TEST_REPORT.md`.
 
 BL3A passed its four focused acceptance groups and adjacent regression controls. Exact-base TypeScript 5.9.3 comparison: merge/base `47fa31e90c1fca6d69f81d34dd43646d52f3c761`; same dependency junction/config and 8 GiB heap; 2,485 diagnostics on both sides, zero normalized additions/removals, zero changed-file diagnostics. This is diagnostic parity only. Owner acceptance remains `338/338`; formal checklist remains `49/60`.
+
+## Final BL3C decision journal and verification update (2026-12-12)
+
+The session now records accepted, rejected and applied command decisions in a bounded defensive-copy journal. The 8,192-entry cap fails closed for additional submissions. Checkpoint v2 carries the journal; restore independently validates contiguous ordinals, command/submission identity and boundary binding, and the accepted/pending/applied transcript correspondence. Rejected decisions remain local session/checkpoint evidence and never claim physical effects or enter a completed race receipt. Command-free checkpoint v1 and historical command-free receipt hashes are unchanged.
+
+BL3C physical/checkpoint acceptance passed 8/8; BL3C.1 passed 4/4; BL3A and BL3B passed. The focused BK1-BK6 controls, BL1/BL2, 043N and historical BK2/BK3/BK4 hash tests passed; the exact per-suite counts and no-full-matrix qualification are recorded in `TEST_REPORT.md`. Build and translations passed. Exact-base full-project TypeScript 5.9.3: 2,485 diagnostics on base and review, 0 normalized additions/removals, 0 diagnostics in changed BL3 files. Full-project typecheck is not clean. The 107 prior count is from a narrower BL2 dependency-closure scope. Owner acceptance remains 338/338; formal checklist 49/60; review remains isolated pending owner acceptance.
 
 ## Windows CMD reproduction
 

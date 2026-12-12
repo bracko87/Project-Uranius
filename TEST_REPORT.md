@@ -2169,4 +2169,59 @@ Owner CMD log records all 37 named suites executing through the final wet-road a
 
 ## BL3C tactical model authorization and specification (2026-12-12)
 
-The owner authorized development of bounded synthetic tactical physical models. Added database/reconstruction/worker/043BL3C_TACTICAL_PHYSICAL_MODEL_SPECIFICATION.md. First proposed vertical command is a one-tick effort intensity that charges 1.15x rider-specific workload, gives no immediate speed/position effect, and affects later canonical capability through the resulting energy reserve. This is a new synthetic gameplay coefficient, not inherited or physiologically calibrated. No engine execution or tactical acceptance gate is claimed by this documentation-only step. Historical command-free receipt/checkpoint contracts remain required byte-identical. Owner acceptance 338/338; formal checklist 49/60.
+The owner authorized development of bounded synthetic tactical physical models. Added database/reconstruction/worker/043BL3C_TACTICAL_PHYSICAL_MODEL_SPECIFICATION.md. The first end-to-end command is one-tick `effort`: 1.15 rider power and workload multipliers, with group speed response through the cube-root of mean power inside the existing canonical speed path, before existing caps. This is a new synthetic coefficient, not inherited production behavior or physiologically calibrated. The lower reserve carries forward; later speed changes are not guaranteed. Implementation and acceptance remain in progress. Historical command-free receipt/checkpoint contracts must remain byte-identical. Owner acceptance 338/338; formal checklist 49/60.
+
+## BL3C offline synthetic commands, audit and resumable replay (2026-12-12)
+
+Worktree/branch: `.uranius-043bl3-review`, `review/043bl3-resumable-race-state-tactical-commands`; exact BL2 base `47fa31e90c1fca6d69f81d34dd43646d52f3c761`. This section supersedes the earlier BL3C “implementation in progress” status; those lines remain historical authorization evidence.
+
+The BK6 incremental runner now admits five effort-bearing intents in explicit synthetic BK6/BK3 evidence only: `effort`, `attack`, `chase`, `follow`, and `support`. Each applies an evidence-bound 1.01–1.15 multiplier for one tick. The default 1.15 is synthetic. It scales that rider's paid canonical workload once and contributes through the cube root of group mean power before existing terrain, speed and traction restrictions. The engine does not assign speed/position, force breakaways or joins, bypass caps, add free energy, or alter command-free behavior. `attack` is an effort attempt; `chase`/`follow` use only a current physical forward target; `support` targets another same-team active rider in the group. All expire at the tick boundary. A cap can suppress the speed effect witness; energy remains charged and independently checked. Legacy commands `join_breakaway`, `protect`, `hold_position`, `leadout`, `sprint`, and legacy plan-following remain unsupported/rejected.
+
+Submission returns accepted/rejected status and a reason. Accepted requests persist as pending checkpoint state and produce an applied transcript record only when executed. The completed physical receipt records applied outcomes, not rejected submissions; there is no durable/global rejected-command log. This is explicitly offline and synthetic, with no production authentication or multiplayer/durable locking claim.
+
+The independent BK2/BK3 path checks synthetic owner/team/rider/race binding, intent eligibility, command sequence and one-rider-per-tick conflict rules, pre-state, ordered canonical group speed response, actual speed witness when not capped, per-rider effort witness, per-slice workload, energy debit, terminal reserve and subsequent reserve continuity. Mandatory deterministic replay resubmits requests rather than trusting claimed outcomes. Rehashed forged effect/workload receipts are rejected. Checkpoint v2 binds model via frozen evidence, pending commands, applied record history, sequence/ID and rider/tick duplicate-prevention state; v1 remains in use for command-free sessions. Tests include pending and applied commands across repeated checkpoint restores and a fresh local Node process.
+
+**Acceptance and regressions observed:** BL3A incremental session passed; BL3B checkpoint/resume passed (including fresh-process exact hash); BL3C.1 contract passed **4/4**; BL3C physical/checkpoint suite passed **8 assertions/groups**. BK1 combined terrain/weather **4/4**; BK2 group pursuit **4/4**; BK3 crosswind/echelon **4/4**; BK4 incident/equipment **4/4**; BK5 multistage **4/4**; BK6 full-scale focused controls passed; BL1 bridge **4/4**; BL2 lifecycle **4/4**; 043N frozen readiness **6/6**. Historical hashes remain exact: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. All these operations were offline and synthetic. No full-distance benchmark or Grand Tour was repeated.
+
+`npm.cmd run build` exited **0** and translation validation passed (8 languages, 2 strict namespaces, 8 Premium source files); only the existing nonblocking stale Browserslist database notice appeared. Exact-base TypeScript used compiler **5.9.3**, Node **24.23.0**, `tsconfig.json`, identical dependency junctions, `--max-old-space-size=8192 --noEmit --pretty false --incremental false --noErrorTruncation`; base `47fa31e90c1fca6d69f81d34dd43646d52f3c761` and review each had **2,485** diagnostics (exit 2). Complete normalized multiline diagnostic multiset comparison: **0 added, 0 removed**; changed BL3 files: **0 diagnostics**. The project is not TypeScript-clean; all 2,485 are inherited. The earlier **107** count was the scoped BL2 dependency-closure check; it is not comparable to the later full-project count of 2,485. Both are inherited-diagnostic reports at different scopes, not a 2,378-error regression.
+
+Whitespace `git diff --check` passed. No source was pushed or merged; no hosted resource, production database or official race path was contacted. Owner acceptance remains **338/338** and formal master checklist remains **49/60** pending owner review. Remaining limitations: synthetic unauthenticated owner mapping; no durable rejected-command log; no live multiplayer synchronization, durable cross-process storage/locking, production command authentication, official classification or engine activation. Unsupported tactical intents listed above remain closed. Historical command-free receipts and checkpoint schemas/hashes remain exact.
+
+### Windows CMD reproduction
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bl3-review
+if not exist .bl3-build mkdir .bl3-build
+call ..\.uranius-043bl1-review\node_modules\.bin\esbuild.cmd tests\uraniusBK6TacticalCommandContractAcceptance.ts --bundle --platform=node --format=esm --outfile=.bl3-build\bl3c1-contract.mjs
+node .bl3-build\bl3c1-contract.mjs --offline-only
+call ..\.uranius-043bl1-review\node_modules\.bin\esbuild.cmd tests\uraniusBK6TacticalEffortAcceptance.ts --bundle --platform=node --format=esm --outfile=.bl3-build\bl3c-effort.mjs
+node .bl3-build\bl3c-effort.mjs --offline-only
+call ..\.uranius-043bl1-review\node_modules\.bin\esbuild.cmd tests\uraniusBK6IncrementalSessionAcceptance.ts --bundle --platform=node --format=esm --outfile=.bl3-build\bl3a.mjs
+node .bl3-build\bl3a.mjs --offline-only
+call ..\.uranius-043bl1-review\node_modules\.bin\esbuild.cmd tests\uraniusBK6CheckpointAcceptance.ts --bundle --platform=node --format=esm --outfile=.bl3-build\bl3b-checkpoint.mjs
+node .bl3-build\bl3b-checkpoint.mjs --offline-only
+call ..\.uranius-043bl1-review\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bl3-build\bk6.mjs
+node .bl3-build\bk6.mjs --offline-only
+call ..\.uranius-043bl1-review\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bl3-build\legacy-hashes.mjs
+node .bl3-build\legacy-hashes.mjs
+npm.cmd run build
+```
+
+## BL3C command-decision checkpoint hardening (2026-12-12)
+
+Closed the remaining session-history gap found during final review. Tactical sessions now retain an ordered, defensive-copy decision journal with `accepted`, `rejected`, and `applied` states. Rejections store a bounded reason and safe command identity metadata, but never alter physical state or enter the completed physical receipt. Accepted decisions transition to applied only when the canonical BK6 tick records the independently audited command effect. Checkpoint v2 serializes this journal and validates ordinal continuity, accepted submission identity/timing, pending-versus-applied lifecycle state and exact correspondence with the physical command transcript. The journal is capped at 8,192 entries; requests after capacity are rejected as `decision_history_limit`. Command-free checkpoint v1 and command-free receipt hashes are unchanged. This is local checkpoint state, not hosted durable storage.
+
+**Latest verification:** BL3C effort/command acceptance passed **8/8** assertions, including retained rejection outcomes, accepted-to-applied transition, pending and applied history across restoration, fresh Node-process resume, and rehashed decision-journal forgery rejection. BL3A passed 4/4; BL3B checkpoint acceptance passed all groups; BL3C.1 passed 4/4. BK1 terrain/weather 4/4, BK2 pursuit 4/4, BK3 crosswind/echelon 4/4, BK4 incident/equipment 4/4, BK5 multistage 4/4, BK6 focused controls passed, BL1 bridge 4/4, BL2 lifecycle 4/4, and 043N readiness 6/6. Historical receipt hashes remain exact: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. No full 37-suite matrix or expensive full-distance benchmark was repeated in this final refinement.
+
+`npm.cmd run build` exited **0** and translation validation passed (8 languages, 2 strict namespaces, 8 Premium files); only the existing stale Browserslist data notice appeared. Exact-base full-project TypeScript comparison used base `47fa31e90c1fca6d69f81d34dd43646d52f3c761`, TypeScript **5.9.3**, Node **24.23.0**, identical `tsconfig.json` and dependency junctions, and an 8 GiB heap. Base and review each reported **2,485 diagnostics** (exit 2); normalized full multiline diagnostic multisets had **0 added and 0 removed**, and changed BL3 files had **0 diagnostics**. The project is not TypeScript-clean; these diagnostics are inherited. The earlier 107 count was a scoped BL2 dependency-closure comparison, not the full-project diagnostic scope.
+
+Working tree remains on `review/043bl3-resumable-race-state-tactical-commands`; changes are local and unmerged. Owner acceptance remains **338/338**, formal checklist remains **49/60**. No hosted resources, production systems, original game, deployment, push or merge were used. Remaining limits: synthetic unauthenticated owner mapping; local bounded checkpoint journal only; no distributed durability/locking, production authentication, live multiplayer or official race authority; legacy order names outside the five admitted intents remain unsupported.
+
+For BL3C decision-journal verification, run the focused command bundle above. The full TypeScript comparison was run with the following PowerShell-equivalent commands from the review worktree (the diagnostic exit code 2 is expected because the project inherits diagnostics):
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bl3-review
+node --max-old-space-size=8192 C:\Users\Aleks\AppData\Roaming\npm\node_modules\typescript\bin\tsc --noEmit --pretty false --incremental false --noErrorTruncation
+```
+
+The exact-base side used the same command with the working directory set to `C:\Users\Aleks\Desktop\Project-Uranius\.uranius-bl3a-base`; both outputs were compared as normalized complete diagnostic multisets.
