@@ -1,5 +1,11 @@
 # Test report
 
+## 043BL.3C — Tactical command investigation (2026-12-12)
+
+No tactical-command implementation or acceptance test was run or claimed. Code inspection found the material integration gate documented in `BLOCKERS.md` and the BL3 implementation review: BK6 requires `StageInput.orders=[]`; its movement generator has no tactical boundary; the independent BK2/BK3 audit chain reconstructs command-free target/energy state and replay; existing `orderRaceCommand.ts`/`simulateMultiGroupTick.ts` effects operate on legacy `SimulationState`. The authorized next package requires a command-aware versioned evidence/receipt, actual bounded BK6 physical effects, independent target/workload reconstruction and transcript replay, plus checkpoint persistence. Implementing a live command wrapper without those pieces would create an unaudited state mutation, so the C package remains blocked and no partial command API was committed.
+
+BL3A and BL3B remain committed and pass. Owner acceptance remains `338/338`; master checklist remains `49/60`. This investigation had no hosted or production access and made no deployment.
+
 ## 043BL.3B — BK6 checkpoint and deterministic resume (2026-12-12)
 
 **Focused checkpoint suite:** `tests/uraniusBK6CheckpointAcceptance.ts` passed five acceptance groups. The 24-rider BK3 race produced 38 ticks and three natural splits; checkpoints at race opening, intermediate ticks, accumulated crosswind exposure/split chronology, midpoint and near-finish resumed to exact baseline receipt `c0bf983b1092d20e`. The 24-rider BK4 stage produced 62 ticks and four incident lifecycle events; checkpoints persisted repair/helper/equipment state and resumed to exact baseline receipt `bc9de5800d7388e9`. Both completed receipts passed `auditCombinedFullScaleReceipt`, which performs independent audit and mandatory deterministic replay. Multiple successive restore cycles also preserved complete equality.

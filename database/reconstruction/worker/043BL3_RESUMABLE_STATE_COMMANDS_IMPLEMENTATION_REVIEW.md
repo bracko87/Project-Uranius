@@ -2,7 +2,7 @@
 
 ## Disposition
 
-**BL3A and BL3B PASSED; BL3C IN PROGRESS (2026-12-12).** This isolated branch is based on the verified BL2 merge commit `47fa31e90c1fca6d69f81d34dd43646d52f3c761`. BL3A provides offline incremental execution; BL3B adds a versioned state transfer and resume format. No hosted operation, migration, official publication, or production change is included.
+**BL3A and BL3B PASSED; BL3C BLOCKED pending command-aware BK6 audit integration (2026-12-12).** This isolated branch is based on verified BL2 merge commit `47fa31e90c1fca6d69f81d34dd43646d52f3c761`. BL3A provides offline incremental execution; BL3B adds versioned state transfer and resume. No hosted operation, migration, official publication or production change is included.
 
 ## Architecture and BL3A implementation
 
@@ -31,9 +31,19 @@ Focused BL3B acceptance passed. A 24-rider BK3 race with three physical splits c
 
 BL3B adversarial checkpoint controls reject corruption, wrong identity/evidence, missing fields, roster loss, counter/time gaps, forged energy history, extra group IDs and unsupported random state. Receipt hashes and physical coefficients are unchanged. Test details and adjacent regression results are in `TEST_REPORT.md`.
 
-## BL3C tactical command prerequisite
+## BL3C tactical command audit blocker (2026-12-12)
 
-Do not begin BL3C until BL3B passes. Current BK6 rejects `StageInput.orders`; legacy command processing cannot be applied to a completed BL1 projection. BL3C must introduce commands at canonical future tick boundaries within the BK6 session and prove actual physical effects using existing mechanics. It must bind ordered command history to checkpoint/resume and independent audit/replay, while preserving default no-command receipt compatibility. No command may be reported as applied unless it changes the actual supported BK6 simulation state.
+BL3B gates pass, so BL3C investigation began. Implementation stopped before command execution because the accepted BK6 receipt/audit contract has no command-aware state transition path:
+
+- `validateEvidence` in `combinedSurfacePhysicalStage.ts` requires `StageInput.orders.length === 0`; `validateFullScale` admits only fixed BK3/BK4 evidence and has no tactical transcript field.
+- `iterateCombinedGroupPursuitCore` computes movement and state exclusively from that frozen command-free evidence. No accepted command boundary or per-rider tactical effect exists in the BK6 core.
+- `auditCombinedGroupPursuitCore` and `auditCombinedCrosswindChronology` independently reconstruct group membership, target aliases, pursuit eligibility, movement and energy from the command-free evidence. A changed target/effort command would be rejected by those audits unless both independent reconstructions learned the command state transitions.
+- `auditCombinedFullScaleReceipt` then requires those independent audits plus deterministic replay. Adding a post-run projection or skipping either audit would be an unsafe bypass.
+- Existing `orderRaceCommand.ts` defines request admission, while `simulateMultiGroupTick.ts` applies command effects through `applyEligibleTeamOrders` / `applyExecutedTeamOrderEffects` to the prohibited legacy `SimulationState`. Reusing that path would violate the owner's explicit architecture boundary.
+
+The next implementation must add a versioned command-aware BK6 evidence/receipt contract; tick-boundary command application to actual BK6 state; independently reconstructed command order, ownership, timing, conflicts, targets and physical consequences in both BK2 and BK3 auditors; mandatory replay from the command transcript; and checkpoint persistence for pending/accepted/applied/rejected command history. The v2 no-command receipt and all legacy hashes must remain unchanged. Candidate commands must be limited to effects that the BK6 physical equations and audits can verify; a command with no physical effect cannot be marked applied. Attack/follow/chase effort, energy and physical movement must be proven rather than projected visually. No BL3C behavior or CLI/API surface has been committed, and no tactical command is claimed to work.
+
+This is the precise BL3C gate; it is not a request for hosted access or additional permission. BL3A and BL3B remain committed and verified. Owner acceptance remains `338/338`, formal checklist `49/60`.
 
 ## Verification record
 
