@@ -194,6 +194,7 @@ assert.throws(()=>auditCombinedFullScaleReceipt(coincidentEvidence,coincidentRec
  'the engine audit currently refuses the coincident split/onset candidate, so it is not admitted as an ordinary audited receipt')
 const tiedFinishTimes=new Set(bk4Bridge.timeline.events.filter(event=>event.kind==='finish').map(event=>event.raceSecond))
 const tiedFinishTime=[...tiedFinishTimes].find(time=>bk4Bridge.timeline.events.filter(event=>event.kind==='finish'&&event.raceSecond===time).length>1)
+assert.notEqual(tiedFinishTime,undefined,'the deterministic BK4 fixture must exercise equal-time event source ordering')
 if(tiedFinishTime!==undefined){
  const timelineOrder=bk4Bridge.timeline.events.filter(event=>event.kind==='finish'&&event.raceSecond===tiedFinishTime).map((event:any)=>event.source.riderId)
  const classificationOrder=bk4Bridge.provisionalPhysicalClassification.rows.filter(row=>row.finishTimeSeconds===tiedFinishTime).map(row=>row.riderId)
