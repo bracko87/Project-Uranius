@@ -37,7 +37,7 @@ BL3B adversarial checkpoint controls reject corruption, wrong identity/evidence,
 
 The focused BL3C.1 contract acceptance passed **4/4 groups**: valid versioned identity/effect evidence; explicit accepted/rejected/expired outcome separation; owner/race/team/rider/timing/order rejection; and malformed, no-op, missing-state, fabricated rejected-effect and digest-tamper rejection.
 
-## BL3C.2 tactical execution boundary
+## BL3C.2 tactical execution boundary (authorization superseded)
 
 BL3C.1 contracts do not authorize execution. BL3C.2 remains blocked before engine changes because the accepted BK6 physical contract has no admitted tactical state transition/effect model:
 
@@ -50,7 +50,13 @@ BL3C.1 contracts do not authorize execution. BL3C.2 remains blocked before engin
 
 Once a BK6-compatible command effect model is established, BL3C.2 must add command-aware BK2/BK3 independent reconstruction and mandatory transcript replay. BL3C.3 must then extend the checkpoint version compatibly, preserve pending/applied/rejected history and prove command-driven restore equivalence. The v2 no-command receipt and BL3B checkpoint hashes/schemas remain unchanged. No tactical command is currently connected to BK6; no applied command is claimed.
 
-This is the precise BL3C.2 gate. It is not a request for hosted access or permission. BL3A, BL3B and BL3C.1 are committed; BL3C.2/3 are not implemented. Owner acceptance remains `338/338`, formal checklist `49/60`.
+The owner explicitly authorized development of missing command-aware BK6 models on 2026-12-12. The earlier conclusion that unaccepted synthetic models were a blocker is superseded. The implementation must still preserve command-free hashes, use the canonical BK6 runner, extend independent audit reconstruction, and keep BK4/legacy behavior isolated.
+
+## BL3C physical model development (2026-12-12)
+
+The model specification is `043BL3C_TACTICAL_PHYSICAL_MODEL_SPECIFICATION.md`. Initial scope is one tick-aligned `effort` command. It adds a 1.15 one-tick energy workload multiplier only for the commanded rider; it grants no immediate speed bonus, position change or forced split. The resulting reserve is fed into the existing BK6 capability/fatigue calculation on following ticks. The coefficient is a proposed synthetic gameplay parameter, not recovered production behavior or physiologically validated. Attack, chase, follow and support remain closed until separately modeled and audited.
+
+BL3C.2 work is in progress. No command is considered physically supported until command admission, one-time execution, workload, next-tick movement, independent receipt audit, mandatory replay and checkpoint restoration all pass together. The former command-free receipt v2 and checkpoint v1 contracts must remain byte-identical when no tactical authorization/commands are supplied.
 
 ## Verification record
 
