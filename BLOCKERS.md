@@ -1,8 +1,28 @@
 # Blockers
 
+## Current BL3 disposition — conditional acceptance gates passed; merge pending (2026-12-12)
+
+The earlier BL3C.2 physical-model blocker and its statement that no BK6 command implementation exists are superseded by the BL3C work recorded later in this branch and in the current implementation review. Five effort-bearing intents (`effort`, `attack`, `chase`, `follow`, `support`) now operate only in explicit synthetic BK6/BK3 mode through a bounded one-tick paid effort model. The same BK6 iterator, workload, independent audit, deterministic replay and versioned checkpoint session are used; command-free schemas and historical hashes remain unchanged. Unsupported legacy orders remain rejected.
+
+Offline acceptance and regression evidence is recorded in `TEST_REPORT.md`. The user authorized conditional acceptance and merge after final gates; the 37-suite matrix, focused BL3/BK1–BK6/BL1/BL2/043N tests, exact hashes, production build, translations, whitespace, and exact-base TypeScript parity are recorded as passing. Merge remains pending repository push/PR verification. A bounded local decision journal records accepted, rejected and applied submission outcomes in tactical checkpoints; it is not hosted/durable storage. Synthetic owner maps are not production authentication. Distributed locking, live multiplayer, official classification and engine activation remain absent. Full-project TypeScript remains non-clean with 2,485 inherited diagnostics; exact-base comparison has zero added or removed normalized messages and zero diagnostics in changed BL3 files. Owner acceptance remains 338/338 and formal checklist remains 49/60.
+
+## 043BL.3B checkpoint/resume package (2026-12-12)
+
+BL3B passed focused BK3/BK4 checkpoint, repeated-restore, corruption and fresh-local-process acceptance on the isolated BL3 review branch. Restored complete receipts passed the existing independent BK6 audit and mandatory deterministic replay. Exact evidence is in `TEST_REPORT.md` and the BL3 implementation review. Owner acceptance remains `338/338`; master checklist remains `49/60`.
+
+Checkpoint hashes detect accidental/ordinary corruption and input mismatch; they are not authenticated signatures. Checkpoints remain synthetic local artifacts. A fresh-process test does not establish durable cross-process storage, transactionality, worker leasing, network trust, or distributed execution. BK6 still runs synthetic `StageInput.orders=[]`; tactical commands have not been integrated.
+
+## 043BL.3C.1–.2 tactical command integration (2026-12-12)
+
+BL3C.1 added `bk6TacticalCommandContract.ts` and four focused offline acceptance groups. The versioned contract binds synthetic owner/team/rider/race/stage identities, request revision and timing, stable ordering, and before/after physical witnesses. It distinguishes accepted, rejected, applied and expired outcomes and disallows claiming a physical effect for no-op or rejected commands. This validates evidence structure only; it is not an engine command API.
+
+BL3C.2 remains blocked at physical-model admission. BK6 requires `StageInput.orders=[]`; its movement and independent BK2/BK3 audit/replay chain have no tactical transitions. The existing legacy `SimulationState` command path is prohibited for BL3. More specifically, the BK6 policy freezes pursuit as `natural_group_pace_only_target_front_parent_no_speed_bonus`. The prior `pelotonChaseEffort.ts` and launch-speed candidates are explicitly experimental/offline POCs and are not part of the accepted BK6 physical equations. U3.08/.09 acceptance verifies those command effects only in the legacy hybrid state engine, not their equivalence in the BK6 physics model. Applying them to BK6 would add or reinterpret physics and energy policy without a defined approved BK6 contract. Other commands likewise have no accepted BK6 effect model.
+
+No commands have been accepted, applied or tested in a BK6 race. BL3C.2/3 are not implemented. To proceed safely, a BK6-compatible command effect model must be established and admitted, then audited independently at BK2/BK3 movement, group, workload and replay levels before checkpoint persistence can follow. No hosted or production access occurred. Owner acceptance remains `338/338`; checklist `49/60`.
+
 ## 043BL.2 offline preparation/lifecycle boundary (2026-12-12)
 
-The scoped offline implementation is conditionally owner-accepted after final repository verification on `review/043bl2-race-preparation-lifecycle`; four focused acceptance groups and adjacent offline regressions passed. Merge is pending. No hosted execution, official result, or U5.07/master task PASS is recorded. Owner acceptance remains `338/338`, formal checklist `49/60`.
+The scoped offline implementation is conditionally owner-accepted after final repository verification and merged by PR #18 at `47fa31e90c1fca6d69f81d34dd43646d52f3c761`; four focused acceptance groups and adjacent offline regressions passed. No hosted execution, official result, or U5.07/master task PASS is recorded. Owner acceptance remains `338/338`, formal checklist `49/60`.
 
 Remaining integration blockers are source/authority boundaries, not local test failures:
 
@@ -12,6 +32,14 @@ Remaining integration blockers are source/authority boundaries, not local test f
 - The accepted 043N readiness builder requires at least two rows, so this source-shaped lifecycle refuses singleton packets even though BK6 itself supports a singleton. No DNS/withdrawal, OTL, GC or sporting classification is inferred.
 - The controller is process-local and in-memory. It does not provide durable claim atomicity, database transactions, worker leases, persisted result/replay, checkpoints/resume, live privacy enforcement, command execution or official publication.
 - BL1 physical replay has `runId: null`; run identity is kept in a separate false-authority envelope. No official identity is injected into the receipt.
+
+## 043BL.3A — BK6 incremental session (2026-12-12)
+
+The previously recorded architecture blocker is resolved for the BL3A scope. The BK6 core now yields only after a fully finalized world tick. `createCombinedFullScalePhysicsSession` advances one or a bounded number of ticks, exposes defensive current-state snapshots, reports completion, and finalizes the ordinary BK6 receipt. The existing `runCombinedFullScalePhysicalStage` drains the same iterator; no alternate engine or legacy `SimulationState` path was introduced. BK6 has no runtime random-number calls; deterministic input seed and all physical mutable state remain in the session's suspended core frame.
+
+BL3A focused tests and adjacent regressions passed, including BK1–BK6 controls, BL1/BL2, frozen readiness, legacy hashes, build/translations, whitespace and scoped exact-base TypeScript parity. Exact outcomes are in `TEST_REPORT.md`. Exact historical hashes remain unchanged. Owner acceptance remains `338/338`; checklist remains `49/60`.
+
+BL3B is now the next package. Its remaining work is a serialized versioned snapshot and restore path that resumes from the next unprocessed tick, with integrity/input identity validation and multi-cycle equivalence. The current generator frame is process-local and is not itself a durable checkpoint. No persistence or cross-process guarantee is claimed.
 
 Next safe dependency is review of server-owned source extraction and authoritative schedule/preparation contracts, followed by resumable canonical state and a separately authorized lifecycle persistence proposal. U5.02 remains blocked. No external service, paid resource, hosted or production system was contacted.
 
@@ -407,3 +435,6 @@ Natural mass-start same-tick disjoint contacts and natural mass-start sequential
 Final targeted BK6 controls passed, including ordinary 100 km selector parity, the 150 km mountain stage, controlled four-contact saturation and explicit fifth-contact rejection. The latest owner-native sequential-selector benchmark and retained Grand Tour evidence are recorded in TEST_REPORT.md. Exact-base TypeScript diagnostics: 2,488 at original merge-base da62e83cbe349b6d0416ff096958e08d2c38750f, 2,485 current; full normalized multiset has zero additions and three inherited BigInt-literal diagnostics removed. The previous 2,560 figure used an earlier base/comparison and is superseded. The TypeScript build remains non-clean due 2,485 inherited messages.
 
 Still open for owner review: natural mass-start same-tick disjoint contacts and natural mass-start sequential contacts. Controlled canonical same-tick contact evidence is not substituted for those natural race requirements. BK4 sequential incident chains remain fail-closed. No scope or acceptance-count change: owner 330/330, formal checklist 49/60.
+## BL3C tactical model authorization update (2026-12-12)
+
+Owner authorization now permits new bounded synthetic BK6 tactical models. The prior BL3C.2 blocker is superseded as an authorization barrier. Implementation remains gated on a complete audited model. The first proposed model is the one-tick `effort` command documented in `database/reconstruction/worker/043BL3C_TACTICAL_PHYSICAL_MODEL_SPECIFICATION.md`; attack/chase/follow/support remain unsupported until their own models and audits pass. No tactical command is yet claimed as accepted by BK6. Owner acceptance remains 338/338; checklist remains 49/60.

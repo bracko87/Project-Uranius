@@ -5,8 +5,10 @@ import {readCanonicalSerializationDiagnostics,resetCanonicalSerializationDiagnos
 import type {StageInput,StageWeatherInput} from '../src/race-engine/domain/StageInput'
 import type {RiderState} from '../src/race-engine/domain/RiderState'
 import {COMBINED_CROSSWIND_ECHELON_POLICY,COMBINED_FULL_SCALE_POLICY,COMBINED_SURFACE_POLICY,
- auditCombinedFullScaleReceipt,runCombinedFullScalePhysicalStage,type CombinedFullScaleEvidence} from
+ auditCombinedFullScaleReceipt,createCombinedFullScalePhysicsSession,restoreCombinedFullScalePhysicsSession,runCombinedFullScalePhysicalStage,
+ type CombinedFullScaleEvidence} from
  '../src/race-engine/simulation/combinedSurfacePhysicalStage'
+import {BK6_DEFAULT_EFFORT_MODEL,type BK6TacticalCommandSubmission} from '../src/race-engine/simulation/bk6TacticalCommandContract'
 import {runBK6DisjointContactComponentForAcceptance,runBK6SequentialContactComponentForAcceptance,
  auditBK6SequentialContactComponentForAcceptance,auditBK6DisjointContactComponentForAcceptance,
  runBK6CanonicalContactRaceForAcceptance,auditBK6CanonicalContactRaceForAcceptance} from
@@ -21,7 +23,10 @@ import {calculateCombinedSurfaceSpeedKmh} from '../src/race-engine/simulation/co
 
 const args=process.argv.slice(2)
 assert.ok(args.includes('--offline-only')&&args.every(x=>['--offline-only','--full-scale-admission','--full-distance-100',
- '--full-distance-100-sequential','--paired-full-distance-100','--full-distance-150','--full-distance-150-mountain','--full-distance-200','--profile-10km'].includes(x)))
+ '--full-distance-100-sequential','--paired-full-distance-100','--full-distance-150','--full-distance-150-mountain','--full-distance-200','--profile-10km',
+ '--bl3-session-performance-100'].includes(x)))
+assert.ok(!args.includes('--bl3-session-performance-100')||args.includes('--full-distance-100'),
+ '--bl3-session-performance-100 requires the existing 100-rider/100-km fixture')
 assert.ok(!args.includes('--full-distance-100-sequential')||args.includes('--full-distance-100'),
  '--full-distance-100-sequential is a dedicated selector for the existing 100 rider / 100 km fixture')
 const uid=(n:number)=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
@@ -997,6 +1002,56 @@ if(args.some(x=>['--full-distance-100','--full-distance-100-sequential','--paire
   console.log(`INFO BK6 ${distanceKm}km metrics: generationMs=${generationMs.toFixed(1)} auditPlusMandatoryReplayMs=${auditReplayMs.toFixed(1)} replayOnlyMs=${replayOnlyMs.toFixed(1)} receiptJsonBytes=${receiptBytes} projectedLegacyExpandedReceiptBytes=${legacyExpandedReceiptBytes} expandedWorkloadArraysBytes=${expandedWorkloadBytes} compactWorkloadArraysBytes=${workloadExpansion.compactBytes} duplicatedPhysicalEvidenceBytes=${expandedWorkloadBytes-workloadExpansion.compactBytes} workloadArrayTreeBytes=${workloadBytes} receiptBytesSavedByCompactWorkloadRefs=${legacyExpandedReceiptBytes-receiptBytes} heapAfterGenerationMiB=${(afterGeneration.heapUsed/1048576).toFixed(1)} heapAfterAuditMiB=${(afterAudit.heapUsed/1048576).toFixed(1)} rssAfterGenerationMiB=${(afterGeneration.rss/1048576).toFixed(1)} rssAfterAuditMiB=${(afterAudit.rss/1048576).toFixed(1)} expandedLegacyEchelonSectionBytes=${expandedEchelonBytes} compactReferenceSectionBytes=${serializedJsonUtf8ByteLength(longReceipt.echelonTicks)}`)
  console.log(`INFO BK6 ${distanceKm}km work counters: generationSimulations=${generationSimulationMetrics.physicalSimulationInvocations} generationFullScaleRuns=${generationSimulationMetrics.fullScaleRunnerInvocations} generationHashValues=${generationHashMetrics.hashValueCalls} generationCanonicalPasses=${generationHashMetrics.canonicalTraversalPasses} generationReceiptHashes=${generationHashMetrics.fullScaleReceiptHashOperations} auditSimulations=${auditSimulationMetrics.physicalSimulationInvocations} auditFullScaleRuns=${auditSimulationMetrics.fullScaleRunnerInvocations} auditHashValues=${auditHashMetrics.hashValueCalls} auditCanonicalPasses=${auditHashMetrics.canonicalTraversalPasses} auditReceiptHashes=${auditHashMetrics.fullScaleReceiptHashOperations} replaySimulations=${replaySimulationMetrics.physicalSimulationInvocations} replayFullScaleRuns=${replaySimulationMetrics.fullScaleRunnerInvocations} replayHashValues=${replayHashMetrics.hashValueCalls}`)
   console.log(`PASS ${distanceKm>=150?`full-distance ${riderCount} riders/${distanceKm} km`:distanceKm===100?'3/4 100 km':'profile'} synthetic stage complete with full independent audit and deterministic replay`)
+  if(args.includes('--bl3-session-performance-100')){
+   assert.equal(distanceKm,100);assert.equal(riderCount,100)
+   const runToCheckpoint=(session:any,targetTicks:number)=>{
+    while(session.getCurrentState().completedTicks<targetTicks){const done=session.getCurrentState().completedTicks
+     session.advanceTicks(Math.min(16,targetTicks-done))}
+   }
+   const drain=(session:any)=>{while(!session.isComplete())session.advanceTicks(16);return session.finalize()}
+   const checkpointTick=260,plainStart=performance.now(),plainSession=createCombinedFullScalePhysicsSession(longEvidence)
+   runToCheckpoint(plainSession,checkpointTick)
+   const plainCheckpointStart=performance.now(),plainCheckpoint=plainSession.createCheckpoint(),plainCheckpointMs=performance.now()-plainCheckpointStart
+   const plainCheckpointBytes=Buffer.byteLength(JSON.stringify(plainCheckpoint)),plainRestoreStart=performance.now()
+   const plainRestored=restoreCombinedFullScalePhysicsSession(longEvidence,plainCheckpoint),plainRestoreMs=performance.now()-plainRestoreStart
+   const plainSuffixStart=performance.now(),plainIncrementalReceipt=drain(plainRestored),plainSuffixMs=performance.now()-plainSuffixStart
+   const plainIncrementalTotalMs=performance.now()-plainStart
+   assert.deepEqual(plainIncrementalReceipt,longReceipt,'command-free incremental checkpoint continuation must preserve the complete ordinary receipt')
+   const ownerByTeam=Object.fromEntries(longStage.teams.map((team,index)=>[team.teamId,uid(9500+index)]))
+   const commandEvidence:CombinedFullScaleEvidence={...longEvidence,
+    tacticalAuthority:{version:'043BL3C_synthetic_owner_map_v1',ownerByTeam},tacticalModel:BK6_DEFAULT_EFFORT_MODEL}
+   const actor=longRiders[0],applicationTick=checkpointTick,command:BK6TacticalCommandSubmission={commandId:'bl3-session-perf-effort-0',
+    raceId:longStage.raceId,stageId:longStage.stageId,ownerId:ownerByTeam[actor.teamId]!,teamId:actor.teamId!,riderId:actor.riderId,
+    sequence:1,submittedTick:applicationTick,applicationTick,expectedRevision:applicationTick,
+    requested:{expectedRevision:applicationTick,requestedTick:applicationTick,kind:'effort',payload:{level:'increased'}}}
+   const commandStart=performance.now(),commandSession=createCombinedFullScalePhysicsSession(commandEvidence)
+   runToCheckpoint(commandSession,applicationTick)
+   assert.deepEqual(commandSession.submitTacticalCommand(command),{accepted:true,reason:null,revision:applicationTick})
+   const commandCheckpointStart=performance.now(),commandCheckpoint=commandSession.createCheckpoint(),commandCheckpointMs=performance.now()-commandCheckpointStart
+   const commandCheckpointBytes=Buffer.byteLength(JSON.stringify(commandCheckpoint)),commandRestoreStart=performance.now()
+   const commandRestored=restoreCombinedFullScalePhysicsSession(commandEvidence,commandCheckpoint),commandRestoreMs=performance.now()-commandRestoreStart
+   assert.ok(commandRestored.getTacticalCommandDecisions().some(row=>row.commandId===command.commandId&&row.status==='accepted'),
+    'pending accepted command decision survives the checkpoint')
+   const commandSuffixStart=performance.now(),commandReceipt=drain(commandRestored),commandSuffixMs=performance.now()-commandSuffixStart
+   const commandGenerationTotalMs=performance.now()-commandStart
+   assert.equal(commandReceipt.classification.length,100)
+   assert.equal(commandReceipt.tacticalCommands?.records.length,1)
+   assert.equal(commandRestored.getTacticalCommandDecisions().find(row=>row.commandId===command.commandId)?.status,'applied')
+   const commandAuditStart=performance.now();assert.equal(auditCombinedFullScaleReceipt(commandEvidence,commandReceipt),true)
+   const commandAuditAndMandatoryReplayMs=performance.now()-commandAuditStart
+   const commandReplayStart=performance.now(),commandReplay=runCombinedFullScalePhysicalStage(commandEvidence,[command]),commandStandaloneReplayMs=performance.now()-commandReplayStart
+   assert.deepEqual(commandReplay,commandReceipt,'command-driven deterministic replay must match the checkpoint-restored receipt exactly')
+   console.log(`INFO BL3 100km incremental performance: riders=100 ticks=${commandReceipt.ticks.length} checkpointTick=${checkpointTick} `+
+    `commandFreeTotalMs=${plainIncrementalTotalMs.toFixed(1)} commandFreeCheckpointMs=${plainCheckpointMs.toFixed(1)} `+
+    `commandFreeRestoreMs=${plainRestoreMs.toFixed(1)} commandFreeSuffixFinalizeMs=${plainSuffixMs.toFixed(1)} commandFreeCheckpointBytes=${plainCheckpointBytes} `+
+    `commandDrivenTotalMs=${commandGenerationTotalMs.toFixed(1)} commandDrivenCheckpointMs=${commandCheckpointMs.toFixed(1)} `+
+    `commandDrivenRestoreMs=${commandRestoreMs.toFixed(1)} commandDrivenSuffixFinalizeMs=${commandSuffixMs.toFixed(1)} `+
+    `commandDrivenCheckpointBytes=${commandCheckpointBytes} commandAuditAndMandatoryReplayMs=${commandAuditAndMandatoryReplayMs.toFixed(1)} `+
+    `commandStandaloneReplayMs=${commandStandaloneReplayMs.toFixed(1)} commandRecords=${commandReceipt.tacticalCommands?.records.length} `+
+    `decisionJournalEntries=${commandRestored.getTacticalCommandDecisions().length} rssMiB=${(process.memoryUsage().rss/1048576).toFixed(1)} `+
+    `heapMiB=${(process.memoryUsage().heapUsed/1048576).toFixed(1)}`)
+   console.log('PASS BL3 command-free and tactical 100 km incremental/checkpoint runs preserve baseline, independent audit and deterministic replay')
+  }
 }
 await new Promise(resolve=>setTimeout(resolve,150));await rssSampler.terminate()
 console.log(`INFO BK6 sampledPeakRssMiB=${Atomics.load(rssSamplerState,0).toFixed(1)} rssSampleIntervalMs=100 samples=${Atomics.load(rssSamplerState,1)}`)
