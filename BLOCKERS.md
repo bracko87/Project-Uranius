@@ -1,5 +1,11 @@
 # Blockers
 
+## Current BL1 disposition — accepted with limitations
+
+Owner-approved conditional BL1 acceptance (2026-12-12): PR #17 merged final owner-native head `dd64ceda6f798edd8f3c1a952305fd0c026298ee` at `704b3ecf0944cad4910df16deeeb9e407eff1a79`. Native ledger `e85e8cb627c17a5e67e2330735910862891f594a`: 338/338 distinct accepted groups (334 prior + four BL1, no reruns counted). Final native BL1 4/4, focused BK6, historical hashes 3/3 exact, build/translation and whitespace passed. Verified immutable session: 100 repeated samples with no additional physical simulations; no full-distance sampling latency/memory benchmark. Simultaneous same-source split/onset candidate rejected by existing BK4 auditor, not admitted or passed. Scoped TypeScript comparison reports 114 inherited diagnostics each side, zero normalized differences/touched-file errors; not a clean/full repository check. Offline completed projection only; runId null; no live privacy, checkpoints, commands, official or sporting/accounting authority. Prior BK6 limitations unchanged. U5.07 dependency only, not task PASS; master checklist 49/60. No hosted or official activation. This supersedes earlier pending-review acceptance counts below, not historical evidence.
+
+The simultaneous split/onset restriction remains a verification blocker for that scenario, not for the accepted offline bridge.
+
 ## 043BL.1 simultaneous split/onset admission boundary (2026-12-12)
 
 A single targeted synthetic BK4 case aligned incident onset to the existing fixture's real 300-second same-source split. The ordinary full-scale independent audit rejected that generated candidate before bridge admission: `incident onset must split the independently reconstructed common-start group`. No valid audited receipt currently exercises combined split-plus-incident removal at one boundary. The bridge reconciles ordered, disjoint removal sets without weakening admission; the BK4 incident/common-start invariant is the precise blocker. No race-engine changes are authorized by this task.
