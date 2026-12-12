@@ -2,15 +2,17 @@
 
 ## Review status
 
+Owner-approved conditional BL1 acceptance (2026-12-12): PR #17 merged final owner-native head `dd64ceda6f798edd8f3c1a952305fd0c026298ee` at `704b3ecf0944cad4910df16deeeb9e407eff1a79`. Native ledger `e85e8cb627c17a5e67e2330735910862891f594a`: 338/338 distinct accepted groups (334 prior + four BL1, no reruns counted). Final native BL1 4/4, focused BK6, historical hashes 3/3 exact, build/translation and whitespace passed. Verified immutable session: 100 repeated samples with no additional physical simulations; no full-distance sampling latency/memory benchmark. Simultaneous same-source split/onset candidate rejected by existing BK4 auditor, not admitted or passed. Scoped TypeScript comparison reports 114 inherited diagnostics each side, zero normalized differences/touched-file errors; not a clean/full repository check. Offline completed projection only; runId null; no live privacy, checkpoints, commands, official or sporting/accounting authority. Prior BK6 limitations unchanged. U5.07 dependency only, not task PASS; master checklist 49/60. No hosted or official activation. This supersedes earlier pending-review acceptance counts below, not historical evidence.
+
 - Branch: `review/043bl1-offline-race-integration-bridge`
 - Base: `e04bcb29f5cebddc997d5c6b27fa6374fce1cf80`
 - Scope: offline versioned bridge from ordinary audited BK6 evidence/receipts into a completed private timeline and provisional physical classification.
 - No changes to the physical engine, legacy replay contracts, hosted systems, public routes, workers, or official result paths.
-- Master checklist remains **49/60**. Owner acceptance remains **334/334**; this bounded task adds no owner-accepted groups and is not a master-plan PASS.
+- Master checklist remains **49/60**. Owner acceptance is **338/338** after four BL1 groups; this bounded dependency is not a master-plan PASS.
 
 ## Contract map and implementation
 
-Frozen race identity (`raceId`, `stageId`, `seed`) comes from `StageInput` (`src/race-engine/contracts/StageInput.ts`). BK6 runner/evidence/receipt types and the ordinary source audit are in `src/race-engine/simulation/combinedSurfacePhysicalStage.ts`. The bridge calls `auditCombinedFullScaleReceipt` before projecting anything, retaining its independent audit and mandatory deterministic replay.
+Frozen race identity (`raceId`, `stageId`, `seed`) comes from `StageInput` (`src/race-engine/domain/StageInput.ts`). BK6 runner/evidence/receipt types and the ordinary source audit are in `src/race-engine/simulation/combinedSurfacePhysicalStage.ts`. The bridge calls `auditCombinedFullScaleReceipt` before projecting anything, retaining its independent audit and mandatory deterministic replay.
 
 The legacy `SimulationOutput` and generic `ReplayStageModel` (`src/race-engine/domain/SimulationOutput.ts`, `src/race-replay/replayTypes.ts`, `createReplayStageModelFromSimulationOutput.ts`, `validateReplayStageModel.ts`) cannot faithfully encode BK6 receipts: they constrain engine/mode literals, assume the legacy minimum roster, and require lifecycle/group-state fields absent from ordinary BK6 evidence. A separate versioned BK6 timeline is used; the legacy adapter and validator remain unchanged and are exercised as a compatibility control.
 
