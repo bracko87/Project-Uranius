@@ -2,7 +2,7 @@
 
 ## 043BL.2 offline preparation/lifecycle boundary (2026-12-12)
 
-The scoped offline implementation is complete on `review/043bl2-race-preparation-lifecycle`; four focused acceptance groups and adjacent offline regressions passed. It remains a review candidate only: no owner-native acceptance, merge, hosted execution, official result, or U5.07/master task PASS is recorded. Owner acceptance remains `338/338`, formal checklist `49/60`.
+The scoped offline implementation is conditionally owner-accepted after final repository verification on `review/043bl2-race-preparation-lifecycle`; four focused acceptance groups and adjacent offline regressions passed. Merge is pending. No hosted execution, official result, or U5.07/master task PASS is recorded. Owner acceptance remains `338/338`, formal checklist `49/60`.
 
 Remaining integration blockers are source/authority boundaries, not local test failures:
 

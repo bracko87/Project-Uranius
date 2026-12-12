@@ -1,5 +1,13 @@
 # Test report
 
+## 043BL.2 conditional owner acceptance and final repository verification (2026-12-12)
+
+The owner conditionally accepted BL2, subject to independent repository verification and merge. The isolated branch is `review/043bl2-race-preparation-lifecycle`, commit `f9875387392dc29ef2570a9a1bc2818bb879cdf2`, based on refreshed `origin/main` `fbe22b9b96facf59e66e7bf2015eb06ba2d5a942`. The repository identity was verified as public `bracko87/Project-Uranius`. The clean committed tree passed `git show --check`.
+
+Independent rerun: BL2 4/4; BL1 4/4; BK6 offline controls; BK3 4/4; BK4 4/4; 043N readiness 6/6; historical receipt hashes 3/3 exact. Production build exited 0 and included translation validation (8 languages, 2 strict namespaces, 8 Premium files); only the existing stale Browserslist data notice appeared. The scoped exact-base TypeScript 5.9.3 rerun used identical base/review dependency closure and `--noEmit --incremental false --pretty false --noErrorTruncation` with an 8 GiB Node heap: base and review each had 107 diagnostics and exit 2, normalized full diagnostic multiset difference 0, touched BL2-file diagnostics 0. This is diagnostic parity, not a clean project TypeScript build. The prior 114 figure in the earlier scoped report is retained as historical run evidence; this rerun's actual count and exact setup are recorded here rather than silently substituted.
+
+No production database, hosted race execution, official publication, original ProPeloton Manager resource, deployment, or production integration was accessed or changed. Conditional acceptance does not clear the documented synthetic-input, schedule/lock, singleton-readiness, process-local claim, or no-durable-lifecycle limitations. Owner baseline remains 338/338 and formal checklist remains 49/60. Push/PR/merge remain pending these successful gates.
+
 ## 043BL.2 offline race preparation and lifecycle integration (2026-12-12)
 
 Fresh isolated branch `review/043bl2-race-preparation-lifecycle` is based on exact `origin/main` / task base `fbe22b9b96facf59e66e7bf2015eb06ba2d5a942`. The four focused BL2 acceptance groups passed. The ordinary 24-rider BK4 synthetic stage completed 24/24 through the real BK6 runner, BL1 verified replay session and independent audit/mandatory replay. It included the accepted frozen equipment contract and incident onset/repair lifecycle. The generated receipt exactly matched a direct run on the identical derived frozen evidence. Repeated private replay sampling did not increase either physical-simulation or full-scale-runner diagnostics.
