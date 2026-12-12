@@ -1,5 +1,23 @@
 # Test report
 
+## 043BL.1 offline race integration bridge (2026-12-11)
+
+Fresh isolated worktree based on `e04bcb29f5cebddc997d5c6b27fa6374fce1cf80`, branch `review/043bl1-offline-race-integration-bridge`. Four focused bridge groups passed: ordinary BK6 admission/binding and legacy replay isolation; 24-rider BK3 split/contact timeline (24 classified, 3 splits, 1 contact); ordinary BK4 incident/repair/helper/fractional-finish projection (4 incident events); deterministic reconstruction plus rehashed projection/receipt adversaries and authority/identity/controlled-envelope refusal.
+
+Regression controls passed: BK6 offline acceptance; BK3 acceptance 4/4; BK4 acceptance 4/4; exact legacy receipt hashes BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. Full-distance and Grand Tour tests were not repeated.
+
+`npm.cmd run build` exit 0. Translation check passed for 8 languages, 2 strict namespaces, 8 Premium source files; only non-blocking stale Browserslist data notice. Exact-base TypeScript 5.9.3 scoped comparison: identical flags/dependencies, temporary base worktree at the exact task base plus the same two bridge files on both sides; 114 diagnostics each, exit 2 each, normalized full diagnostic multiset difference 0, touched-file diagnostics 0. TypeScript remains non-clean due inherited diagnostics.
+
+No hosted or production access, deployment, remote writes or official activation occurred. The bridge is an offline completed physical timeline and provisional physical classification only; see `database/reconstruction/worker/043BL1_OFFLINE_RACE_INTEGRATION_BRIDGE_IMPLEMENTATION_REVIEW.md` for contract boundaries and remaining limitations.
+
+## BL1 final independent-review refinement (2026-12-12)
+
+The four BL1 groups passed with immediately-before/exactly-at/immediately-after IEEE-754 timestamp triplets around all retained BK3 split/contact boundaries, every BK4 incident onset/repair/pickup/rejoin event, and a fractional finish. Each triplet checked unique rider membership, expected unfinished-rider conservation and positional continuity. Exact contact time selected the merged group; a rider was removed at exact finish time. Timeline boundaries reconcile endpoints within `1e-8` seconds without changing stored receipt timestamps: unique semantic event times take precedence; ambiguous distinct event times fail closed; comparisons remain exact half-open comparisons after endpoint normalization.
+
+The verified replay session audits/reconstructs once and keeps a private frozen defensive projection. Existing physical simulation diagnostics were unchanged across 100 samples after admission; source mutation and event-payload mutation tests passed. Equal-time event sorting is stable using tick and source-array order, then classification order for finishes; hash ordering is no longer used as a tie-breaker.
+
+Same-source split/onset investigation: the existing ordinary BK4 fixture split at 300 seconds and incident onset at 30 seconds. A bounded candidate set onset to its actual observed split timestamp (300 seconds); the generated candidate was rejected by the existing independent BK4 audit with `incident onset must split the independently reconstructed common-start group`. It is therefore not a valid audited ordinary receipt and does not demonstrate a bridge rejection defect on admissible evidence. Ordered combined-removal reconciliation is implemented in the bridge for an admitted receipt if the engine contract supplies one; no engine or audit rules changed.
+
 ## U1.01 — Freeze source provenance
 
 Local evidence from 21 November 2026. Scope was read-only Git metadata and tracked source inspection. The four handover documents are at the workspace root.

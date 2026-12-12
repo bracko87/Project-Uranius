@@ -1,5 +1,19 @@
 # Blockers
 
+## 043BL.1 simultaneous split/onset admission boundary (2026-12-12)
+
+A single targeted synthetic BK4 case aligned incident onset to the existing fixture's real 300-second same-source split. The ordinary full-scale independent audit rejected that generated candidate before bridge admission: `incident onset must split the independently reconstructed common-start group`. No valid audited receipt currently exercises combined split-plus-incident removal at one boundary. The bridge reconciles ordered, disjoint removal sets without weakening admission; the BK4 incident/common-start invariant is the precise blocker. No race-engine changes are authorized by this task.
+
+## 043BL.1 offline integration bridge — scope limitations (2026-12-11)
+
+- The completed physical bridge is not a resumable authoritative race run. Ordinary BK6 evidence does not carry a run ID, so the projection records `runId: null`.
+- No elapsed-only client/API integration, persistent checkpoint/state, tactical command lifecycle, privacy boundary implementation or live timeline revision replacement is included. These require follow-up contracts and must not be inferred from this offline projection.
+- The bridge emits only provisional physical finish classification. Sporting results, OTL, GC, accounting, official status and settlement are unsupported and explicitly denied by fixed authority flags.
+- Generic legacy replay contracts cannot represent BK6 fields without falsifying engine/mode identity or inventing lifecycle/frame data; a separate versioned BK6 physical timeline is used, while the legacy replay path remains unchanged.
+- BK6 conditionally accepted limitations remain: natural mass-start same-tick disjoint/sequential contacts are unproven; BK4 sequential incident chains remain fail-closed.
+- U5.02 remains blocked. No hosted database, deployment, production integration or official engine activation was attempted or authorized by this task.
+- The exact-base TypeScript check remains non-clean with 114 inherited diagnostics in the scoped dependency closure; the complete normalized multiset is identical between base and review and the new files contribute no diagnostics.
+
 ## Current BK6 disposition — owner accepted with limitations
 
 Owner-approved conditional BK6 acceptance, 2026-12-11: PR #16 merged final owner-tested head `47fd955b8e5f9d76a967b62763b385ed8e63cd59` at `04fdc7c8ce199c2634fbb06508a7c1f39e5a2bb8`. Acceptance ledger commit `e1f953f41f59c4c312edae8521d99b8d12f5e088` records 334/334 distinct accepted native groups (four new BK6 groups within the approved scope; no reruns counted). Final owner-native regression matrix 37/37 and production build/translation exit 0. Natural mass-start same-tick disjoint and sequential contacts remain unproven and expressly deferred by owner approval; controlled canonical evidence and four-contact saturation are accepted only in demonstrated scope. Fifth-event rejection used a rehashed receipt. BK4 incident chains remain fail-closed. TypeScript remains non-clean (2,485 inherited diagnostics, no added messages in exact-base comparison). Formal 49/60 and all master-plan gates unchanged. This supersedes earlier pending-review status/counts below, not the historical test observations. No official engine activation, hosted database operation or deployment authorized.
