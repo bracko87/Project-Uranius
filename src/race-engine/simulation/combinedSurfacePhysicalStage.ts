@@ -392,6 +392,20 @@ export type CombinedFullScaleReceipt=Readonly<{
  equipmentAdjustments?:Readonly<Record<string,number>>;physicalMode:'bk3'|'bk4'
  hash:string;official:false;hostedWriteAllowed:false;sportingAllowed:false;accountingAllowed:false
 }>
+export type CombinedFullScaleSessionState=Readonly<{
+ raceId:string;stageId:string;completedTicks:number;currentSecond:number;complete:boolean
+ activeGroups:readonly Readonly<{groupId:string;riderIds:readonly string[];positionKm:number;targetGroupId:string|null;
+  energy:Readonly<Record<string,number>>;exposure:Readonly<Record<string,number>>;crosswindExposure?:Readonly<Record<string,number>>}>[]
+ finishedAt:Readonly<Record<string,number>>;terminalEnergy:Readonly<Record<string,number>>;latestTick:Readonly<any>|null
+  crosswindCooldown:readonly Readonly<{groupId:string;untilSecond:number}>[];usedGroupIds:readonly string[]
+  incident:Readonly<{phase:string;started:boolean;repairUntil?:number;helperReleased?:boolean}>|null
+}>
+export interface CombinedFullScalePhysicsSession{
+ advanceTicks(maxTicks?:number):CombinedFullScaleSessionState
+ getCurrentState():CombinedFullScaleSessionState
+ isComplete():boolean
+ finalize():CombinedFullScaleReceipt
+}
 export type BK2Topology=Readonly<{minimumRiders:number;maximumGroups:number;maximumContactsPerTick:number}>
 const BK2_LEGACY_TOPOLOGY:BK2Topology={minimumRiders:24,maximumGroups:3,maximumContactsPerTick:1}
 const BK6_TOPOLOGY:BK2Topology={minimumRiders:1,maximumGroups:COMBINED_FULL_SCALE_POLICY.maximumActiveGroups,
@@ -1074,8 +1088,8 @@ function validateBK6AcceptanceGroups(openingGroups:readonly BK6ContactComponentO
  * one physical contact is admitted per tick. Contact terminates both old
  * paths; merged membership receives a fresh remainder, or starts at the next
  * tick opening when contact is exactly on the world-tick boundary. */
-function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3Context,extension?:BK4Runtime,topology:BK2Topology=BK2_LEGACY_TOPOLOGY,
- compactWorkloadRefs=false,acceptanceRun?:BK6AcceptanceRun,allowSequentialContacts=false):CombinedGroupPursuitReceipt{
+function* iterateCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3Context,extension?:BK4Runtime,topology:BK2Topology=BK2_LEGACY_TOPOLOGY,
+ compactWorkloadRefs=false,acceptanceRun?:BK6AcceptanceRun,allowSequentialContacts=false):Generator<any,CombinedGroupPursuitReceipt,void>{
  combinedDiagnostics.physicalSimulationInvocations+=1
   const {initial,weather,caps,base}=validateBK2(e,topology),combined=combineTimelines(base,weather,context?.echelonPolicy.rotationDurationSeconds,
    topology===BK6_TOPOLOGY?2048:512),ids=initial.groups[Object.keys(initial.groups)[0]].riderIds.slice().sort(),boundaries=allSpatialBoundaries(base,context?.roadWidths)
@@ -1256,10 +1270,13 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
   }
    groups=next.sort((a,b)=>a.groupId.localeCompare(b.groupId));bk2Fail(groups.filter(g=>!g.finished).length<=topology.maximumGroups,'active group bound exceeded')
   const elapsed=Math.max(...rows.map(r=>r.toSecond-second));bk2Fail(elapsed>0,'world tick did not advance')
-  ticks.push({raceSecond:second,elapsedSeconds:elapsed,groups:rows,separations:rows.flatMap(r=>r.splitAfter?[r.splitAfter]:[]),
+   const completedTick={raceSecond:second,elapsedSeconds:elapsed,groups:rows,separations:rows.flatMap(r=>r.splitAfter?[r.splitAfter]:[]),
    contacts:contacts.filter((item:any)=>item.event).map((item:any)=>item.event),
-   ...(extension?{incidentEvents:tickIncidentEvents}:{})})
-  second+=elapsed
+    ...(extension?{incidentEvents:tickIncidentEvents}:{})}
+   ticks.push(completedTick)
+   second+=elapsed
+   yield {tick:completedTick,captureState:()=>({second,groups:structuredClone(groups),crosswindCooldown:[...crosswindCooldown.entries()],
+    finishedAt:{...finishedAt},terminalEnergy:{...terminalEnergy},usedIds:[...usedIds],incident:extension?structuredClone(extension):null})}
  }
  const classification=ids.map(riderId=>({riderId,finishTimeSeconds:finishedAt[riderId],energy:terminalEnergy[riderId],rank:0}))
   .sort((a,b)=>a.finishTimeSeconds-b.finishTimeSeconds||a.riderId.localeCompare(b.riderId)).map((r,i)=>({...r,rank:i+1}))
@@ -1267,6 +1284,13 @@ function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3
   terminalEnergy:Object.fromEntries(ids.map(id=>[id,classification.find(r=>r.riderId===id)!.energy])),official:false as const,hostedWriteAllowed:false as const,
   sportingAllowed:false as const,accountingAllowed:false as const}
  return {...baseValue,evidence:e,hash:deterministicHashValue(baseValue)}
+}
+function runCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context?:BK3Context,extension?:BK4Runtime,topology:BK2Topology=BK2_LEGACY_TOPOLOGY,
+ compactWorkloadRefs=false,acceptanceRun?:BK6AcceptanceRun,allowSequentialContacts=false):CombinedGroupPursuitReceipt{
+ const iterator=iterateCombinedGroupPursuitCore(e,context,extension,topology,compactWorkloadRefs,acceptanceRun,allowSequentialContacts)
+ let completed=iterator.next();while(!completed.done)completed=iterator.next()
+ bk2Fail(completed.done,'physical race iterator did not finalize after its last tick')
+ return completed.value
 }
 export function runCombinedGroupPursuitPhysicalStage(e:CombinedGroupPursuitEvidence):CombinedGroupPursuitReceipt{
  return runCombinedGroupPursuitCore(e)
@@ -1373,28 +1397,74 @@ function validateFullScale(e:CombinedFullScaleEvidence){
   'BK4 full-scale mode requires complete equipment and incident evidence')
   if(e.physicalMode==='bk3'){
    const base=fullScaleAsBK3(e),v=validateBK3(base,BK6_TOPOLOGY)
-    return {base,context:v.context,runtime:undefined as BK4Runtime|undefined,allowSequentialContacts:e.contactScheduling==='bk6_bk3_sequential_contacts_v1'}
+     return {base,context:v.context,initial:v.initial,runtime:undefined as BK4Runtime|undefined,allowSequentialContacts:e.contactScheduling==='bk6_bk3_sequential_contacts_v1'}
   }
   const v=validateBK4(fullScaleAsBK4(e),BK6_TOPOLOGY)
-   return {base:v.base,context:v.context,runtime:v.runtime,allowSequentialContacts:false}
+    return {base:v.base,context:v.context,initial:v.initial,runtime:v.runtime,allowSequentialContacts:false}
 }
-/** Full-scale mode is explicit and opt-in. The same canonical BK3/BK4 movement,
- * workload and audit primitives are used with bounded eight-group topology. */
-export function runCombinedFullScalePhysicalStage(e:CombinedFullScaleEvidence):CombinedFullScaleReceipt{
+/** Create an offline incremental BK6 session. The iterator suspends only after a
+ * canonical world tick has been fully finalized; no physics work is duplicated. */
+export function createCombinedFullScalePhysicsSession(input:CombinedFullScaleEvidence):CombinedFullScalePhysicsSession{
  combinedDiagnostics.fullScaleRunnerInvocations+=1
-  const validated=validateFullScale(e),base=validated.base
- let core:CombinedGroupPursuitReceipt
-   core=runCombinedGroupPursuitCore(bk3AsBK2(base),validated.context,validated.runtime,BK6_TOPOLOGY,true,undefined,validated.allowSequentialContacts)
+ const e=structuredClone(input),validated=validateFullScale(e),base=validated.base
+ const iterator=iterateCombinedGroupPursuitCore(bk3AsBK2(base),validated.context,validated.runtime,BK6_TOPOLOGY,true,undefined,
+  validated.allowSequentialContacts)
+ let completedTicks=0,latestTick:any=null,core:CombinedGroupPursuitReceipt|null=null
+ let captured:any=null,finalReceipt:CombinedFullScaleReceipt|null=null
+ let currentCapture:(()=>any)|null=null
+ const openingGroup=validated.initial.groups[Object.keys(validated.initial.groups)[0]]
+ const openingEnergy=Object.fromEntries(openingGroup.riderIds.map(id=>[id,validated.initial.riders[id].energy]))
+ const openingState={second:0,groups:[{groupId:'g0',riderIds:openingGroup.riderIds.slice().sort(),position:0,energy:openingEnergy,
+  exposure:Object.fromEntries(openingGroup.riderIds.map(id=>[id,0])),crosswindExposure:validated.context?
+   Object.fromEntries(openingGroup.riderIds.map(id=>[id,0])):undefined,targetGroupId:null,finished:false}],
+  finishedAt:{},terminalEnergy:openingEnergy,crosswindCooldown:[],usedIds:['g0'],incident:validated.runtime??null}
+ const captureOneTick=()=>{
+  const step=iterator.next()
+  if(step.done){core=step.value;return false}
+  latestTick=step.value.tick;currentCapture=step.value.captureState;completedTicks++
+  return true
+ }
+ const state=():CombinedFullScaleSessionState=>{
+  const snap=captured??openingState
+  return structuredClone({raceId:e.stage.raceId,stageId:e.stage.stageId,completedTicks,currentSecond:snap.second,complete:core!==null,
+   activeGroups:snap.groups.filter((group:any)=>!group.finished).map((group:any)=>({groupId:group.groupId,riderIds:group.riderIds,
+    positionKm:group.position,targetGroupId:group.targetGroupId,energy:group.energy,exposure:group.exposure,
+    ...(group.crosswindExposure?{crosswindExposure:group.crosswindExposure}:{})})),
+   finishedAt:snap.finishedAt,terminalEnergy:snap.terminalEnergy,latestTick,
+   crosswindCooldown:snap.crosswindCooldown.map(([groupId,untilSecond]:[string,number])=>({groupId,untilSecond})),usedGroupIds:snap.usedIds,
+   incident:snap.incident})
+ }
+ const finalize=():CombinedFullScaleReceipt=>{
+  bk2Fail(core!==null,'cannot finalize an incomplete BK6 physical session')
+  if(finalReceipt)return structuredClone(finalReceipt)
   const incidentEvents=core.ticks.flatMap((tick:any)=>tick.incidentEvents??[])
-  // BK6 stores one ordered pointer per physical tick. Formation, slot, rotation,
-  // pursuit and split evidence remain on the canonical physical slices/events.
-  const echelonTicks=bk6EchelonReferences(core.ticks)
- const equipmentAdjustments=validated.runtime?.adjustments
+  const echelonTicks=bk6EchelonReferences(core.ticks),equipmentAdjustments=validated.runtime?.adjustments
   const value={receiptVersion:'043BK6_compact_physical_workload_refs_v2' as const,evidenceSha256:deterministicHashValue(e),physicalMode:e.physicalMode,ticks:core.ticks,
-  classification:core.classification,classificationSha256:core.classificationSha256,terminalEnergy:core.terminalEnergy,
-  echelonTicks,...(validated.runtime?{incidentEvents,equipmentAdjustments}:{}),official:false as const,
-  hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const}
- return {...value,evidence:e,hash:deterministicHashValue(value)}
+   classification:core.classification,classificationSha256:core.classificationSha256,terminalEnergy:core.terminalEnergy,
+   echelonTicks,...(validated.runtime?{incidentEvents,equipmentAdjustments}:{}),official:false as const,
+   hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const}
+  finalReceipt={...value,evidence:e,hash:deterministicHashValue(value)}
+  return structuredClone(finalReceipt)
+ }
+ return {
+  advanceTicks(maxTicks=1){bk2Fail(Number.isSafeInteger(maxTicks)&&maxTicks>0&&maxTicks<=100000,'BK6 tick batch must be a positive bounded integer')
+   let processed=0;for(;processed<maxTicks&&core===null;processed++)if(!captureOneTick())break
+   if(currentCapture){captured=currentCapture();currentCapture=null}
+   if(core===null&&captured&&!captured.groups.some((group:any)=>!group.finished)){
+    const end=iterator.next();bk2Fail(end.done,'completed BK6 topology yielded another simulation tick');core=end.value
+   }
+   return state()},
+  getCurrentState:state,
+  isComplete(){return core!==null},
+  finalize,
+ }
+}
+/** Full-scale compatibility entry point drains the incremental session through
+ * the same tick path used by offline resume and tactical-command packages. */
+export function runCombinedFullScalePhysicalStage(e:CombinedFullScaleEvidence):CombinedFullScaleReceipt{
+ const session=createCombinedFullScalePhysicsSession(e)
+ while(!session.isComplete())session.advanceTicks(512)
+ return session.finalize()
 }
 export type BK6ContactComponentOpeningGroup=Readonly<{groupId:string;riderIds:readonly string[];positionKm:number;targetGroupId:string|null}>
 type BK6ControlledContactRaceReceipt=Readonly<{receiptVersion:'043BK6_controlled_contact_race_acceptance_v1';physicalMode:'bk3';
