@@ -1,5 +1,21 @@
 # Test report
 
+## 043BL.3B — BK6 checkpoint and deterministic resume (2026-12-12)
+
+**Focused checkpoint suite:** `tests/uraniusBK6CheckpointAcceptance.ts` passed five acceptance groups. The 24-rider BK3 race produced 38 ticks and three natural splits; checkpoints at race opening, intermediate ticks, accumulated crosswind exposure/split chronology, midpoint and near-finish resumed to exact baseline receipt `c0bf983b1092d20e`. The 24-rider BK4 stage produced 62 ticks and four incident lifecycle events; checkpoints persisted repair/helper/equipment state and resumed to exact baseline receipt `bc9de5800d7388e9`. Both completed receipts passed `auditCombinedFullScaleReceipt`, which performs independent audit and mandatory deterministic replay. Multiple successive restore cycles also preserved complete equality.
+
+The fresh-process test serialized evidence and a checkpoint to a local ignored scratch file, restored it in a new Node process, completed the BK4 race and independently audited/replayed it. Its receipt hash matched exactly. Diagnostics after restoration and before advancing showed zero physical simulation invocations, so the completed tick prefix was not simulated again. This demonstrates local process state transfer only, not durable storage/worker guarantees.
+
+Checkpoint rejection tests passed for a modified checksum, rehashed wrong race/evidence identity, missing group fields, removed rider membership, altered tick count, noncontiguous tick times, forged terminal energy with recomputed checkpoint digest, stale unused group identity and unsupported random-state version. The checkpoint's exact used-ID ledger is reconstructed from finalized tick/group/split/contact/incident history. Historical BK2/BK3/BK4 receipt hashes remain exact: `72635c295073dc23`, `759b80c5036471bb`, `a2766d3c06125cd1`.
+
+**Adjacent offline regression controls:** BK1 4/4; BK2 4/4; BK3 4/4; BK4 4/4; BK6 focused physical suite passed; BK5/BK6 multistage suite passed its four groups (`--offline-only --bk6-only`); BL1 4/4; BL2 4/4; BL3A 4/4; 043N readiness 6/6; historical receipt hashes 3/3 exact. The multistage script initially failed because its ignored `.bk6-test-build` parent was absent; after creating the expected scratch directory, the same test passed. The first 043N invocation omitted its required `--offline-only` argument; the correct invocation passed.
+
+**Build/translation:** `npm.cmd run build` exited 0. Translation check passed 8 languages, 2 strict namespaces and 8 Premium files. Existing stale Browserslist data notice only.
+
+**TypeScript:** exact base `47fa31e90c1fca6d69f81d34dd43646d52f3c761` versus review, TypeScript 5.9.3, same `tsconfig.json`, same dependency junction and `--max-old-space-size=8192 --noEmit --incremental false --pretty false --noErrorTruncation`: base exit 2 with 2,485 diagnostics; review exit 2 with 2,485; complete normalized diagnostic multiset had 0 additions and 0 removals; changed BL3 source/test files had 0 diagnostics. This is diagnostic parity, not a clean typecheck. The inherited set includes unresolved `vitest` declarations. `git diff --check` passed.
+
+The standalone acceptance additions do not change owner acceptance (`338/338`) or formal checklist progress (`49/60`). No hosted systems, production resources, deployments or official results were accessed.
+
 ## 043BL.3A — BK6 incremental session (2026-12-12)
 
 Resolved the previously documented whole-race-only BK6 boundary without using the legacy `SimulationState` engine. The physical core is now an internal tick iterator that yields after each finalized world tick. `createCombinedFullScalePhysicsSession` supports initialization, bounded tick advancement, defensive current-state access, completion detection and final receipt generation. `runCombinedFullScalePhysicalStage` drains the same iterator in 512-tick batches. Receipt construction, physics arithmetic, audit and replay formats are unchanged. The BK6 core contains no random-number calls; seed/input and mutable simulation state remain in the session's suspended execution frame.

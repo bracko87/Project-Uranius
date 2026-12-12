@@ -1,5 +1,11 @@
 # Blockers
 
+## 043BL.3B checkpoint/resume package (2026-12-12)
+
+BL3B passed focused BK3/BK4 checkpoint, repeated-restore, corruption and fresh-local-process acceptance on the isolated BL3 review branch. Restored complete receipts passed the existing independent BK6 audit and mandatory deterministic replay. Exact evidence is in `TEST_REPORT.md` and the BL3 implementation review. Owner acceptance remains `338/338`; master checklist remains `49/60`.
+
+Checkpoint hashes detect accidental/ordinary corruption and input mismatch; they are not authenticated signatures. Checkpoints remain synthetic local artifacts. A fresh-process test does not establish durable cross-process storage, transactionality, worker leasing, network trust, or distributed execution. BK6 still runs synthetic `StageInput.orders=[]`; tactical commands have not been integrated. BL3C is now in progress on the isolated branch; no command is accepted or authorized yet.
+
 ## 043BL.2 offline preparation/lifecycle boundary (2026-12-12)
 
 The scoped offline implementation is conditionally owner-accepted after final repository verification and merged by PR #18 at `47fa31e90c1fca6d69f81d34dd43646d52f3c761`; four focused acceptance groups and adjacent offline regressions passed. No hosted execution, official result, or U5.07/master task PASS is recorded. Owner acceptance remains `338/338`, formal checklist `49/60`.
