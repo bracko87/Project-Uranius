@@ -26,6 +26,9 @@ const rejected:BK6TacticalCommandRecord={...applied,commandId:'command-rejected'
 const expired:BK6TacticalCommandRecord={...applied,commandId:'command-expired',sequence:1,outcome:{status:'expired',reason:'target_no_longer_active',
  effectiveBehavior:null,before:null,after:null,effects:[]}}
 for(const record of [pending,rejected,expired])assert.equal(validateBK6TacticalCommandTranscript(createBK6TacticalCommandTranscript([record],context),context),true)
+const unauthorizedAttempt:BK6TacticalCommandRecord={...rejected,commandId:'command-unauthorized',ownerId:'another-owner',
+ outcome:{status:'rejected',reason:'ownership',effectiveBehavior:null,before:null,after:null,effects:[]}}
+assert.equal(validateBK6TacticalCommandTranscript(createBK6TacticalCommandTranscript([unauthorizedAttempt],context),context),true)
 pass('accepted, rejected and expired outcomes remain explicit and cannot claim unverified execution effects')
 
 const mustReject=(records:readonly BK6TacticalCommandRecord[],ctx=context)=>assert.throws(()=>

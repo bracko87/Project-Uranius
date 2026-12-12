@@ -87,6 +87,13 @@ function validateOutcome(value:any,applicationTick:number){
    (effect.after===null||typeof effect.after==='string'||Number.isFinite(effect.after))&&
    ['km/h','energy_points','group_id','rider_membership'].includes(effect.unit),
    'physical effect witness is malformed')
+  const expectedUnit=effect.kind==='movement_speed'?'km/h':effect.kind==='energy'?'energy_points':
+   effect.kind==='pursuit_target'?'group_id':'rider_membership'
+  fail(effect.unit===expectedUnit&&
+   (effect.kind==='movement_speed'||effect.kind==='energy'?Number.isFinite(effect.before)&&Number.isFinite(effect.after):
+    effect.kind==='pursuit_target'?(effect.before===null||validId(effect.before))&&(effect.after===null||validId(effect.after)):
+     typeof effect.before==='string'&&typeof effect.after==='string'),
+   'physical effect value type does not match its declared unit')
   fail(effect.before!==effect.after,'no-op physical effects cannot be recorded as executed')
  }
 }
@@ -106,8 +113,9 @@ export function validateBK6TacticalCommandRecords(records:readonly BK6TacticalCo
   fail(record&&exact(record,['commandId','raceId','stageId','ownerId','teamId','riderId','sequence','submittedTick','applicationTick','requested','outcome']),
    `command record ${index} has unknown or missing fields`)
   fail(validId(record.commandId)&&!ids.has(record.commandId)&&record.raceId===context.raceId&&record.stageId===context.stageId&&
-   validId(record.ownerId)&&validId(record.teamId)&&validId(record.riderId)&&context.roster.get(record.riderId)===record.teamId&&
-   context.owners[record.teamId]===record.ownerId,'command identity or synthetic team ownership is invalid')
+   validId(record.ownerId)&&validId(record.teamId)&&validId(record.riderId)&&
+   (record.outcome.status==='rejected'||context.roster.get(record.riderId)===record.teamId&&context.owners[record.teamId]===record.ownerId),
+   'command identity or synthetic team ownership is invalid')
   fail(validTick(record.sequence)&&record.sequence>0&&!sequences.has(record.sequence)&&validTick(record.submittedTick)&&
    validTick(record.applicationTick)&&record.submittedTick<=record.applicationTick&&record.requested.requestedTick===record.applicationTick&&
    record.applicationTick<context.tickCount,
