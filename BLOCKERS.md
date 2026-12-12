@@ -2,7 +2,7 @@
 
 ## 043BL.2 offline preparation/lifecycle boundary (2026-12-12)
 
-The scoped offline implementation is conditionally owner-accepted after final repository verification on `review/043bl2-race-preparation-lifecycle`; four focused acceptance groups and adjacent offline regressions passed. Merge is pending. No hosted execution, official result, or U5.07/master task PASS is recorded. Owner acceptance remains `338/338`, formal checklist `49/60`.
+The scoped offline implementation is conditionally owner-accepted after final repository verification and merged by PR #18 at `47fa31e90c1fca6d69f81d34dd43646d52f3c761`; four focused acceptance groups and adjacent offline regressions passed. No hosted execution, official result, or U5.07/master task PASS is recorded. Owner acceptance remains `338/338`, formal checklist `49/60`.
 
 Remaining integration blockers are source/authority boundaries, not local test failures:
 
@@ -12,6 +12,19 @@ Remaining integration blockers are source/authority boundaries, not local test f
 - The accepted 043N readiness builder requires at least two rows, so this source-shaped lifecycle refuses singleton packets even though BK6 itself supports a singleton. No DNS/withdrawal, OTL, GC or sporting classification is inferred.
 - The controller is process-local and in-memory. It does not provide durable claim atomicity, database transactions, worker leases, persisted result/replay, checkpoints/resume, live privacy enforcement, command execution or official publication.
 - BL1 physical replay has `runId: null`; run identity is kept in a separate false-authority envelope. No official identity is injected into the receipt.
+
+## 043BL.3 resumable state/tactical command engine seam (2026-12-12)
+
+BL3 is blocked before implementation because the existing resumable command runner and the accepted BK6 physical runner have incompatible authoritative state contracts:
+
+- `src/race-engine/simulation/combinedSurfacePhysicalStage.ts`: BK6's `runCombinedGroupPursuitCore` owns the group, energy, exposure, cooldown, incident, movement, and receipt state inside a whole-race loop. `runCombinedFullScalePhysicalStage` validates a full evidence packet and returns a completed full receipt; it has no tick-level checkpoint export, restore, or continuation operation. BK6's common input validation requires `StageInput.orders.length === 0`.
+- `src/race-engine/hybrid/simulationCheckpoint.ts`, `raceContinuation.ts`, and `raceAuthority.ts`: existing version-1 checkpoint, resume, command ordering, team ownership, idempotency, and accepted attack/chase/follow/support/effort processing operate on legacy `SimulationState` and advance through `simulateMultiGroupTick`. This state does not contain BK6-specific physical state or receipt chronology.
+- `src/race-engine/integration/offlineRaceIntegrationBridge.ts`: BL1 accepts a complete ordinary BK6 receipt, performs complete receipt admission/audit/replay, and returns a completed projection with `runId: null` and all `liveCommandsAllowed: false`.
+- `src/race-engine/integration/offlineRacePreparationLifecycle.ts`: BL2 derives and freezes the canonical BK6 evidence, then calls the whole-stage runner and BL1 completed-replay admission. It does not expose a continuation state.
+
+Therefore restoring a hybrid `SimulationState` after a BK6 checkpoint would switch the simulation engine mid-race; applying commands to the completed BL1 projection would not recalculate physical movement. Either would violate the requested engine reuse, no-command equivalence, and future-only command guarantees. No such substitution or bypass was implemented.
+
+Safe next implementation prerequisite: create an internal BK6 tick-session/checkpoint contract that captures every authoritative BK6 runtime field, can restore and advance from the next unprocessed tick, and can accept only ordered commands at its defined tick boundary. Extend the independent BK6 auditor/replay and BL1 timeline adapter to validate that command log and continuation from the original frozen input while retaining exact no-command BK6 receipt compatibility. Reuse existing tactical policy checks only after each action has a documented BK6 physical effect. This is a material engine-integration slice, not a wrapper around the current completed-receipt API. Until that seam exists, BL3 does not pass and owner acceptance/master counts remain unchanged. No production or hosted resources were used.
 
 Next safe dependency is review of server-owned source extraction and authoritative schedule/preparation contracts, followed by resumable canonical state and a separately authorized lifecycle persistence proposal. U5.02 remains blocked. No external service, paid resource, hosted or production system was contacted.
 

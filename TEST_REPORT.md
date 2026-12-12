@@ -1,12 +1,20 @@
 # Test report
 
+## 043BL.3 architecture gate (2026-12-12) — blocked before implementation
+
+The requested BL3 checkpoint/command path cannot be safely connected to the accepted BK6/BL1/BL2 lane with the current contracts. Source audit confirms that the public BK6 runner accepts complete `CombinedFullScaleEvidence`, runs its private group/tick loop to completion, and returns a complete receipt; it exposes no serializable intermediate BK6 state or step/resume API. BK6 admission also requires empty `StageInput.orders`. The BL1 bridge admits only a completed ordinary BK6 receipt, verifies/audits it as complete evidence, and fixes `runId:null` and `liveCommandsAllowed:false`. BL2 invokes that full-stage path and returns a verified private completed receipt/projection.
+
+The existing versioned checkpoint and `RaceAuthority` command/idempotency/recovery implementation is tied to legacy `SimulationState`, `RaceContinuation`, and `simulateMultiGroupTick`, not the BK6 group physics, workload, weather, equipment, incident, formation, exposure, or receipt auditor. Using it as BL3's executor would replace the accepted BK6 path with a different engine; exposing a completed BL1 timeline to it would mutate no physical future and would falsely imply tactical execution. No BL3 code, new engine, receipt bypass, or migration was added. BL3 acceptance groups and application/type checks were not run because this contract gate failed before an implementation could be tested.
+
+Phase A is complete: PR #18 was merged; GitHub confirmed PR #18 merged at `47fa31e90c1fca6d69f81d34dd43646d52f3c761`, and a fresh `origin/main` fetch resolved to that SHA. BL2 verification remains as recorded above. Owner acceptance is 338/338; formal checklist is 49/60.
+
 ## 043BL.2 conditional owner acceptance and final repository verification (2026-12-12)
 
 The owner conditionally accepted BL2, subject to independent repository verification and merge. The isolated branch is `review/043bl2-race-preparation-lifecycle`, commit `f9875387392dc29ef2570a9a1bc2818bb879cdf2`, based on refreshed `origin/main` `fbe22b9b96facf59e66e7bf2015eb06ba2d5a942`. The repository identity was verified as public `bracko87/Project-Uranius`. The clean committed tree passed `git show --check`.
 
 Independent rerun: BL2 4/4; BL1 4/4; BK6 offline controls; BK3 4/4; BK4 4/4; 043N readiness 6/6; historical receipt hashes 3/3 exact. Production build exited 0 and included translation validation (8 languages, 2 strict namespaces, 8 Premium files); only the existing stale Browserslist data notice appeared. The scoped exact-base TypeScript 5.9.3 rerun used identical base/review dependency closure and `--noEmit --incremental false --pretty false --noErrorTruncation` with an 8 GiB Node heap: base and review each had 107 diagnostics and exit 2, normalized full diagnostic multiset difference 0, touched BL2-file diagnostics 0. This is diagnostic parity, not a clean project TypeScript build. The prior 114 figure in the earlier scoped report is retained as historical run evidence; this rerun's actual count and exact setup are recorded here rather than silently substituted.
 
-No production database, hosted race execution, official publication, original ProPeloton Manager resource, deployment, or production integration was accessed or changed. Conditional acceptance does not clear the documented synthetic-input, schedule/lock, singleton-readiness, process-local claim, or no-durable-lifecycle limitations. Owner baseline remains 338/338 and formal checklist remains 49/60. Push/PR/merge remain pending these successful gates.
+No production database, hosted race execution, official publication, original ProPeloton Manager resource, deployment, or production integration was accessed or changed. Conditional acceptance does not clear the documented synthetic-input, schedule/lock, singleton-readiness, process-local claim, or no-durable-lifecycle limitations. Owner baseline remains 338/338 and formal checklist remains 49/60. PR #18 merged after these gates passed.
 
 ## 043BL.2 offline race preparation and lifecycle integration (2026-12-12)
 
