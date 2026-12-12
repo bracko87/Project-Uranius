@@ -1,5 +1,9 @@
 # Test report
 
+## BL1 final owner-native acceptance (2026-12-12)
+
+Owner-approved conditional BL1 acceptance (2026-12-12): PR #17 merged final owner-native head `dd64ceda6f798edd8f3c1a952305fd0c026298ee` at `704b3ecf0944cad4910df16deeeb9e407eff1a79`. Native ledger `e85e8cb627c17a5e67e2330735910862891f594a`: 338/338 distinct accepted groups (334 prior + four BL1, no reruns counted). Final native BL1 4/4, focused BK6, historical hashes 3/3 exact, build/translation and whitespace passed. Verified immutable session: 100 repeated samples with no additional physical simulations; no full-distance sampling latency/memory benchmark. Simultaneous same-source split/onset candidate rejected by existing BK4 auditor, not admitted or passed. Scoped TypeScript comparison reports 114 inherited diagnostics each side, zero normalized differences/touched-file errors; not a clean/full repository check. Offline completed projection only; runId null; no live privacy, checkpoints, commands, official or sporting/accounting authority. Prior BK6 limitations unchanged. U5.07 dependency only, not task PASS; master checklist 49/60. No hosted or official activation. This supersedes earlier pending-review acceptance counts below, not historical evidence.
+
 ## 043BL.1 offline race integration bridge (2026-12-11)
 
 Fresh isolated worktree based on `e04bcb29f5cebddc997d5c6b27fa6374fce1cf80`, branch `review/043bl1-offline-race-integration-bridge`. Four focused bridge groups passed: ordinary BK6 admission/binding and legacy replay isolation; 24-rider BK3 split/contact timeline (24 classified, 3 splits, 1 contact); ordinary BK4 incident/repair/helper/fractional-finish projection (4 incident events); deterministic reconstruction plus rehashed projection/receipt adversaries and authority/identity/controlled-envelope refusal.
