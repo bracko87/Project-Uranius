@@ -1,6 +1,6 @@
 # Test report
 
-## 043BL.3C.1 — Versioned tactical command evidence contract (2026-12-12)
+## 043BL.3C.1 - Versioned tactical command evidence contract (2026-12-12)
 
 `tests/uraniusBK6TacticalCommandContractAcceptance.ts --offline-only` passed **4/4 groups**. The contract test covers version and transcript integrity; synthetic race/team/rider ownership; request revision, submission/application tick and deterministic ordering; typed pre/post physical state; and accepted/rejected/applied/expired outcome constraints. It rejects unauthorized or cross-race identities, invalid timing/order, unsupported request shapes, no-op effects, missing application state, rejected-command effects and changed transcript digests. This is contract validation only: it does not claim a command affects BK6 movement or energy.
 
