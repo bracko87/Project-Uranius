@@ -4,7 +4,7 @@
 
 `tests/uraniusBK6TacticalCommandContractAcceptance.ts --offline-only` passed **4/4 groups**. The contract test covers version and transcript integrity; synthetic race/team/rider ownership; request revision, submission/application tick and deterministic ordering; typed pre/post physical state; and accepted/rejected/applied/expired outcome constraints. It rejects unauthorized or cross-race identities, invalid timing/order, unsupported request shapes, no-op effects, missing application state, rejected-command effects and changed transcript digests. This is contract validation only: it does not claim a command affects BK6 movement or energy.
 
-## 043BL.3C.2–.3 — BK6 execution and checkpoint extension blocked
+## 043BL.3C.2ï¿½.3 ï¿½ BK6 execution and checkpoint extension blocked
 
 Source review found no accepted tactical effect model in the BK6 equations. The frozen policy explicitly prohibits chase speed bonuses. The existing U3.08/.09 effects and attack/chase helpers execute only through the legacy `SimulationState` engine; candidate formulas outside that path are labeled experimental POCs and have not been admitted to BK6. Therefore no BK6 command is submitted, accepted, executed or claimed, and no command-aware receipt/checkpoint schema was added. Extending the core now would alter physical/energy policy or reuse the prohibited legacy engine. The exact model/audit gate and proposed next dependencies are in `BLOCKERS.md` and the BL3 implementation review.
 
