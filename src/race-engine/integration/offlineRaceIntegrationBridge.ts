@@ -361,6 +361,11 @@ export function openOfflineRaceReplaySession(evidence: CombinedFullScaleEvidence
   const privateProjection = freezeTree(structuredClone(verified))
   const spans = Object.freeze(samplingSpans(privateProjection))
   return Object.freeze({
+    // Read-only linkage for offline lifecycle envelopes. This digest belongs
+    // to the projection produced by this session's own audit; it is not a
+    // trusted cache token and cannot be supplied back to bypass admission.
+    projectionDigest: privateProjection.projectionDigest,
+    durationSeconds: privateProjection.timeline.durationSeconds,
     sample: (raceSecond: number): OfflineRaceBridgeSample => sampleVerifiedProjection(privateProjection, spans, raceSecond),
   })
 }

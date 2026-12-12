@@ -1,5 +1,20 @@
 # Blockers
 
+## 043BL.2 offline preparation/lifecycle boundary (2026-12-12)
+
+The scoped offline implementation is complete on `review/043bl2-race-preparation-lifecycle`; four focused acceptance groups and adjacent offline regressions passed. It remains a review candidate only: no owner-native acceptance, merge, hosted execution, official result, or U5.07/master task PASS is recorded. Owner acceptance remains `338/338`, formal checklist `49/60`.
+
+Remaining integration blockers are source/authority boundaries, not local test failures:
+
+- Actual deployed schedule/game-clock and preparation lock/status semantics have not been independently established. The implementation uses explicit synthetic seconds/date and refuses to infer production timing.
+- Accepted entries, owner IDs and readiness rows are synthetic and digest-bound but not live-authenticated. No hosted database was queried.
+- The admitted first-stage slice supports only fit starters and neutral preparation modifiers. Original non-neutral tactical, supply, equipment, finance or staff effects are not silently discarded; they are refused. Equipment evidence uses the existing BK4 contract only.
+- The accepted 043N readiness builder requires at least two rows, so this source-shaped lifecycle refuses singleton packets even though BK6 itself supports a singleton. No DNS/withdrawal, OTL, GC or sporting classification is inferred.
+- The controller is process-local and in-memory. It does not provide durable claim atomicity, database transactions, worker leases, persisted result/replay, checkpoints/resume, live privacy enforcement, command execution or official publication.
+- BL1 physical replay has `runId: null`; run identity is kept in a separate false-authority envelope. No official identity is injected into the receipt.
+
+Next safe dependency is review of server-owned source extraction and authoritative schedule/preparation contracts, followed by resumable canonical state and a separately authorized lifecycle persistence proposal. U5.02 remains blocked. No external service, paid resource, hosted or production system was contacted.
+
 ## Current BL1 disposition — accepted with limitations
 
 Owner-approved conditional BL1 acceptance (2026-12-12): PR #17 merged final owner-native head `dd64ceda6f798edd8f3c1a952305fd0c026298ee` at `704b3ecf0944cad4910df16deeeb9e407eff1a79`. Native ledger `e85e8cb627c17a5e67e2330735910862891f594a`: 338/338 distinct accepted groups (334 prior + four BL1, no reruns counted). Final native BL1 4/4, focused BK6, historical hashes 3/3 exact, build/translation and whitespace passed. Verified immutable session: 100 repeated samples with no additional physical simulations; no full-distance sampling latency/memory benchmark. Simultaneous same-source split/onset candidate rejected by existing BK4 auditor, not admitted or passed. Scoped TypeScript comparison reports 114 inherited diagnostics each side, zero normalized differences/touched-file errors; not a clean/full repository check. Offline completed projection only; runId null; no live privacy, checkpoints, commands, official or sporting/accounting authority. Prior BK6 limitations unchanged. U5.07 dependency only, not task PASS; master checklist 49/60. No hosted or official activation. This supersedes earlier pending-review acceptance counts below, not historical evidence.
