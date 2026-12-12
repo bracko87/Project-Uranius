@@ -9,6 +9,13 @@ import {deterministicHashValue} from './canonicalSerialization'
 
 export const BK6_COMMAND_CONTRACT_VERSION='043BL3C_command_evidence_v1' as const
 export const BK6_COMMAND_ORDERING='effective_tick_then_sequence' as const
+export const BK6_EFFORT_MODEL_VERSION='043BL3C_effort_model_v1' as const
+export type BK6EffortModel=Readonly<{version:typeof BK6_EFFORT_MODEL_VERSION;multiplier:number;
+ speedResponse:'cube_root_group_mean_power';durationTicks:1}>
+export const BK6_DEFAULT_EFFORT_MODEL:BK6EffortModel=Object.freeze({version:BK6_EFFORT_MODEL_VERSION,multiplier:1.15,
+ speedResponse:'cube_root_group_mean_power',durationTicks:1})
+export const BK6_EFFORT_POLICY=Object.freeze({id:'043BL3C_one_tick_effort_v1',command:'effort',level:'increased',
+ energyMultiplier:1.15,powerMultiplier:1.15,speedResponse:'cube_root_of_group_mean_power',duration:'one_world_tick'})
 
 export type BK6TacticalRequest=Readonly<{
  expectedRevision:number;requestedTick:number;
@@ -30,6 +37,11 @@ export type BK6TacticalCommandRecord=Readonly<{
  commandId:string;raceId:string;stageId:string;ownerId:string;teamId:string;riderId:string;sequence:number;
  submittedTick:number;applicationTick:number;requested:BK6TacticalRequest;outcome:BK6CommandOutcome
 }>
+/** Local request accepted by an incremental BK6 session at its next tick boundary. */
+export type BK6TacticalCommandSubmission=Readonly<{
+ commandId:string;raceId:string;stageId:string;ownerId:string;teamId:string;riderId:string;sequence:number;
+ submittedTick:number;applicationTick:number;expectedRevision:number;requested:BK6TacticalRequest
+}>
 export type BK6TacticalCommandTranscript=Readonly<{
  version:typeof BK6_COMMAND_CONTRACT_VERSION;ordering:typeof BK6_COMMAND_ORDERING;records:readonly BK6TacticalCommandRecord[];sha256:string
 }>
@@ -38,7 +50,7 @@ export type BK6CommandContractContext=Readonly<{
  raceId:string;stageId:string;tickCount:number;roster:ReadonlyMap<string,string>;owners:Readonly<Record<string,string>>
 }>
 
-const fail=(ok:unknown,message:string):asserts ok=>{if(!ok)throw new Error(`BL3C.1 ${message}`)}
+const fail:(ok:unknown,message:string)=>asserts ok=(ok,message)=>{if(!ok)throw new Error(`BL3C.1 ${message}`)}
 const exact=(value:object,keys:string[])=>Object.keys(value).sort().join(',')===keys.slice().sort().join(',')
 const validId=(value:unknown):value is string=>typeof value==='string'&&value.length>0&&value.trim()===value&&value.length<=128
 const validTick=(value:unknown)=>Number.isSafeInteger(value)&&Number(value)>=0
@@ -48,8 +60,9 @@ function validateRequest(value:any){
   ['attack','chase','follow','support','effort'].includes(value.kind)&&value.payload&&typeof value.payload==='object'&&
   !Array.isArray(value.payload),'requested behavior is not a documented tactical command')
  const keys=Object.keys(value.payload).sort().join(',')
- fail(value.kind==='attack'||value.kind==='effort'?keys==='':value.kind==='chase'?keys==='targetGroupId':keys==='targetRiderId',
+ fail(value.kind==='attack'?keys==='':value.kind==='effort'?keys==='level':value.kind==='chase'?keys==='targetGroupId':keys==='targetRiderId',
   'requested command payload has missing or unsupported fields')
+ if(value.kind==='effort')fail(value.payload.level===BK6_EFFORT_POLICY.level,'effort command level is unsupported')
  if(value.kind==='chase')fail(validId(value.payload.targetGroupId),'chase target identity is invalid')
  if(value.kind==='follow'||value.kind==='support')fail(validId(value.payload.targetRiderId),'rider target identity is invalid')
 }
@@ -126,10 +139,10 @@ export function validateBK6TacticalCommandRecords(records:readonly BK6TacticalCo
   if(record.outcome.before){
    fail(record.outcome.before.tick===record.applicationTick&&record.outcome.before.riderIds.includes(record.riderId),
     'pre-command physical witness is outside the command boundary or omits its actor')
-   fail(record.outcome.before.riderIds.every(id=>context.roster.has(id)),'pre-command witness contains a rider outside the frozen roster')
+   fail(record.outcome.before.riderIds.every((id:string)=>context.roster.has(id)),'pre-command witness contains a rider outside the frozen roster')
   }
   if(record.outcome.after){
-   fail(record.outcome.after.tick===record.applicationTick&&record.outcome.after.riderIds.every(id=>context.roster.has(id)),
+   fail(record.outcome.after.tick===record.applicationTick&&record.outcome.after.riderIds.every((id:string)=>context.roster.has(id)),
     'post-command physical witness is outside the command boundary or frozen roster')
   }
   ids.add(record.commandId);sequences.add(record.sequence);previousTick=record.applicationTick;previousSequence=record.sequence
