@@ -1,8 +1,8 @@
 # Blockers
 
-## Current BL4A scope boundary (2026-12-12)
+## Current BL4 scope boundary (2026-12-13)
 
-BL3 merged at `f78f2546a88c91f29d21d22024b102d2ab1803cc` after PR #19; BL4A is implemented and its focused local synthetic acceptance passed on the separate BL4 branch. The current coordinator uses an in-process registry, injected local clock, fencing epoch, and explicit BK6 checkpoint. These are not database-backed or distributed guarantees. BL4B synchronization, BL4C interface integration, BL4D end-to-end recovery, final production build, and exact-base TypeScript review are still outstanding. Do not describe the live multiplayer architecture as complete until those gates pass. No hosted/production access or deployment occurred.
+BL3 merged at `f78f2546a88c91f29d21d22024b102d2ab1803cc` after PR #19. BL4A local authority and BL4B two-client synchronization passed focused synthetic acceptance on the separate BL4 branch. Both are process-local; the event journal, leases and checkpoints do not establish distributed durability, authentication or coordination. BL4C actual interface mounting/visual verification, BL4D end-to-end failure/recovery, final production build, full regression matrix and exact-base TypeScript review remain outstanding. Do not describe BL4 as complete until those gates pass. No hosted/production access or deployment occurred.
 
 ## Current BL3 disposition — conditional acceptance gates passed; merge pending (2026-12-12)
 

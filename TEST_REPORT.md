@@ -1,5 +1,13 @@
 # Test report
 
+## 043BL4B multiplayer synchronization (2026-12-13)
+
+Focused offline acceptance `tests/uraniusBL4MultiplayerSyncAcceptance.ts` passed with two synthetic teams/managers observing one BL4A owner. Both snapshots matched. Unknown managers and cross-team rider commands were rejected; a duplicate identical command was idempotent and conflicting id reuse was rejected. Two simultaneous effort commands were ordered deterministically by server-derived manager/rider/command identity and applied by the same BK6 session. A same-rider/tick conflict was rejected by the BK6 session. Rehashed receipt/physics bypass was not introduced: final receipt passed the normal independent audit and mandatory deterministic replay.
+
+The event/replica controls covered contiguous sequence numbers, idempotent duplicate delivery, out-of-order gap requiring snapshot recovery, disconnect rejection, reconnect and missed-event replay, compact changed-group deltas, and exact convergence of both client replicas on the same authoritative snapshot. The final receipt included three applied commands with sequence `[1,2,3]`; the conflicting request did not enter physical receipt evidence. Native focused result: `PASS BL4B two managers converged; commands=3; events=20+3; reconnect, dedupe, reorder, auth, audit and replay verified`.
+
+BL4B is process-local with synthetic managers and an in-memory bounded event journal. It does not claim network transport, server authentication, durable event replay, persistence, distributed ordering, or cross-instance coordination. BL4C panel mounting and BL4D interruption/concurrency end-to-end testing remain pending. See `043BL4B_MULTIPLAYER_SYNC_IMPLEMENTATION_REVIEW.md`.
+
 ## 043BL4A authoritative offline execution (2026-12-12)
 
 The isolated BL4 branch wraps the existing BK6 incremental session and BL3 checkpoints in a process-local authoritative owner. Focused test `uraniusBL4AuthoritativeExecutionAcceptance.ts` passed: scheduled-time gate; worker allow-list; duplicate run and competing claim prevention; optimistic state-version conflict rejection; checkpoint at tick 2; interruption at tick 3; lease-expiry takeover with a higher fencing epoch; stale worker rejection; canonical continuation from checkpoint; complete classification; standard independent receipt audit and mandatory deterministic replay. The final ordinary receipt exactly matched uninterrupted `runCombinedFullScalePhysicalStage` for identical frozen inputs. One synthetic rider finished in four ticks. Command race-identity mismatch was rejected.
