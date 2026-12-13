@@ -2327,3 +2327,48 @@ The fixed 37-suite matrix is reproduced by the interactive CMD `for %F in (...)`
 ```cmd
 node --max-old-space-size=8192 "%APPDATA%\npm\node_modules\typescript\bin\tsc" --noEmit --incremental false --pretty false --noErrorTruncation --project tsconfig.json
 ```
+
+
+## First local playable sandbox, BL5/BL6 accelerated review (2026-12-13)
+
+Work is on `review/043bl5-bl6-playable-sandbox`, based on exact BL4 main merge `c65fee2eb4ef92174f2d3d8158078834ab437b0e`. BL4 was already merged to main at that base (PR #20); this task has not pushed or merged new work. No hosted database, production service, original game, external credential, deployment or official result path was accessed.
+
+The new Windows startup wrapper builds and serves the local-only app at `http://127.0.0.1:4179/`. It seeds two isolated synthetic managers on a clean local SQLite database. First-run credentials are random and printed once in the local terminal, then stored only as scrypt hashes. Each manager owns ten synthetic riders; the race requires 2–10 riders from both teams. The owner can observe the shared authoritative BK6 state and exercise Effort, Attack, Chase, Follow and Support. The race uses a 4 km mixed rolling/mountain/wet-cobble course. Tick advancement is explicit; it is not wall-clock automated race scheduling. Fatigue and time-gap seconds show unavailable, not fabricated. Distance separation is based on authoritative positions.
+
+New offline tests: **8/8 pass** (`uraniusPlayableSandboxStore`, `uraniusPlayableSandboxResults`, `uraniusPlayableSandboxHttp`). The HTTP integration covers two-manager isolation, anonymous denial, roster selection, shared start, a physical effort command, cross-manager command rejection, persisted checkpoint restore after server restart, queued command application exactly once, stale tick rejection, independent BK6 completion audit/replay, idempotent finalization, balanced synthetic ledger postings and logout/session replay rejection. A separate child-process test kills the actual Node process after a command is queued, waits for bounded worker lease expiry, restores from SQLite in a new Node process, and verifies that the command remains pending and is applied once.
+
+Initial manager identity creation is atomic: a new store test deliberately introduces a second-account balance conflict and verifies rollback leaves no partially created manager or opening balance. The offline three-stage BK6 accounting wrapper was run successfully: 2 km per stage, starters 24/23/23, one actual OTL, finishers 23/23/23, stage modes BK4 then BK3/BK3, independent audits/replays passed, and the stored-stage evidence verifier accepted all three stages. Singleton continuation controls also passed at 2/1/1 and 1/1/1. This CLI scenario is separate from the single-day interactive page.
+
+Verified in this review: BL4A/B/C/D focused suites passed; BL3A/B/C.1/C.2/.3, BL1/BL2 and 043N focused acceptance passed; 043N passed **6/6**. The previously run offline regression matrix passed **37/37**. Historical hashes were exact: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. `npm.cmd run build` exited **0**; translations passed for 8 languages, 2 strict namespaces, and 8 Premium files. Existing stale Browserslist data warning is informational. `git diff --check` passes after the `.gitignore` line-ending correction.
+
+The local financial ledger uses explicitly synthetic policy `synthetic_local_playtest_financial_v1`, including the playtest opening credit and payout distribution. The exact original prize rules are not established by the available source evidence. Therefore the financial display is a local demonstration only: BL5 is not claimed complete/accepted, the amounts are not production values, and no official financial/result authority is implied. Similarly, the current interactive lifecycle is one single-day race; the existing offline 3-stage BK6 accounting acceptance scenario is available separately through `scripts/run-uranius-multistage-test.cmd`, but there is no interactive multistage owner UI yet.
+
+Full-project TypeScript is not represented as a clean build. Exact-base TypeScript 5.9.3 comparison used base `c65fee2eb4ef92174f2d3d8158078834ab437b0e`, Node `v24.23.0`, identical `tsconfig.json`, shared `node_modules` junction, and `--max-old-space-size=8192 --noEmit --incremental false --pretty false --noErrorTruncation`. Base and review both exited 2 with **2,485 diagnostics**. The complete normalized file/code/message multisets have **0 additions and 0 removals**; changed-file diagnostics for the modified panel, session/hub and playable runtime are **0**. Normalization removes line/column positions and worktree-specific absolute roots while preserving complete diagnostic messages and multiplicity. This is diagnostic parity, not a clean typecheck. Formal checklist remains `49/60`; owner acceptance remains `338/338`. This implementation is unmerged and unpushed pending review.
+
+### Windows CMD quick start and test scenario
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-bl5bl6-review
+call scripts\start-uranius-playable-sandbox.cmd
+```
+
+Open `http://127.0.0.1:4179/`; use `manager-a` or `manager-b` with the first-run password printed in the startup terminal. Save it privately. Select and lock 2–10 riders; both teams must lock before starting. Advance ticks, try the five command controls, complete the race and inspect results/credits. Stop the foreground server with Ctrl+C. For the existing multistage offline accounting scenario:
+
+```cmd
+call scripts\run-uranius-multistage-test.cmd
+```
+
+### Reproduce exact-base TypeScript diagnostic parity
+
+The recorded base worktree was detached at the exact review base, and its `node_modules` directory was a junction to the same dependency tree used by review.
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-bl5bl6-review
+git worktree add --detach .uranius-local\typescript-base c65fee2eb4ef92174f2d3d8158078834ab437b0e
+mklink /J .uranius-local\typescript-base\node_modules ..\.uranius-043bl1-review\node_modules
+pushd .uranius-local\typescript-base
+node --max-old-space-size=8192 "%APPDATA%\npm\node_modules\typescript\bin\tsc" --noEmit --incremental false --pretty false --noErrorTruncation > ..\typescript-base-diagnostics.txt 2>&1
+popd
+node --max-old-space-size=8192 "%APPDATA%\npm\node_modules\typescript\bin\tsc" --noEmit --incremental false --pretty false --noErrorTruncation > .uranius-local\typescript-review-diagnostics.txt 2>&1
+node scripts\compare-uranius-diagnostics.mjs .uranius-local\typescript-base-diagnostics.txt .uranius-local\typescript-review-diagnostics.txt .uranius-local\typescript-base .
+```

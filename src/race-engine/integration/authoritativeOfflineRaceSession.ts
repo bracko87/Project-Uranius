@@ -57,6 +57,8 @@ export type BL4AConfig = Readonly<{
   leaseDurationMs: number
   workerIds: readonly string[]
   now: () => number
+  /** Local durable adapter recovery only; validated against the frozen evidence before use. */
+  restoreCheckpoint?: Readonly<{ checkpoint: CombinedFullScaleCheckpoint; stateVersion: number; fencingToken?: number }>
 }>
 
 export type BL4AdvanceResult = Readonly<{
@@ -109,12 +111,21 @@ function validateConfig(config: BL4AConfig): CombinedFullScaleEvidence {
 export function createAuthoritativeOfflineRaceSession(config: BL4AConfig): AuthoritativeOfflineRaceSession {
   const evidence = validateConfig(config)
   const inputSha256 = deterministicHashValue({ evidence, runId: config.runId, scheduledStartMs: config.scheduledStartMs })
-  let status: BL4AStatus = 'scheduled'
-  let stateVersion = 0
-  let fencingToken = 0
+  if (config.restoreCheckpoint) {
+    fail(Number.isSafeInteger(config.restoreCheckpoint.stateVersion) && config.restoreCheckpoint.stateVersion >= 0 &&
+      Number.isSafeInteger(config.restoreCheckpoint.fencingToken ?? 0) && (config.restoreCheckpoint.fencingToken ?? 0) >= 0,
+      'persisted restoration metadata is malformed')
+    // Validate compatibility and integrity at admission. This temporary
+    // restored session is discarded; the claimed owner restores again when it
+    // acquires its new fenced execution lease.
+    restoreCombinedFullScalePhysicsSession(evidence, clone(config.restoreCheckpoint.checkpoint))
+  }
+  let status: BL4AStatus = config.restoreCheckpoint ? 'interrupted' : 'scheduled'
+  let stateVersion = config.restoreCheckpoint?.stateVersion ?? 0
+  let fencingToken = config.restoreCheckpoint?.fencingToken ?? 0
   let activeLease: BL4ALease | null = null
   let session: CombinedFullScalePhysicsSession | null = null
-  let savedCheckpoint: CombinedFullScaleCheckpoint | null = null
+  let savedCheckpoint: CombinedFullScaleCheckpoint | null = config.restoreCheckpoint ? clone(config.restoreCheckpoint.checkpoint) : null
   let verifiedReceipt: CombinedFullScaleReceipt | null = null
   const workerIds = new Set(config.workerIds)
   const now = () => {

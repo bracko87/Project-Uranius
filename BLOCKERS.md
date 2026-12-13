@@ -2,9 +2,24 @@
 
 ## Current BL3 and BL4 disposition (2026-12-13)
 
-BL3 was conditionally owner-accepted and merged by PR #19 at `f78f2546a88c91f29d21d22024b102d2ab1803cc`. The isolated BL4 branch is based on that exact merge. BL4A-D implementation and offline acceptance are now complete in this branch; BL4 remains unmerged pending separate owner review. The 37-suite inherited regression matrix passed 37/37; BL3A-C, BK6, BL1, BL2, 043N, historical hashes, production build and translation validation also passed. Exact-base TypeScript 5.9.3 produced 2,485 diagnostics on both base and review with zero normalized additions/removals and no BL4-touched-file diagnostics. This is parity, not a clean typecheck.
+BL3 was conditionally owner-accepted and merged by PR #19 at f78f2546a88c91f29d21d22024b102d2ab1803cc; BL4 was then conditionally owner-accepted and merged by PR #20 at c65fee2eb4ef92174f2d3d8158078834ab437b0e. Current local BL5/BL6 preview work is on an isolated review branch. The inherited 37-suite matrix passed 37/37; BL3A-C, BK6, BL1, BL2, 043N, historical hashes, production build and translation validation also passed. Exact-base TypeScript 5.9.3 comparison for this review found 2,485 diagnostics on both sides, zero normalized additions/removals, and zero diagnostics in changed TypeScript files. This is parity, not a clean typecheck.
 
 BL4 guarantees remain process-local and synthetic. No real authentication, hosted persistence, multi-process lease/locking, distributed event ordering or durable recovery was tested. The browser preview is loopback-only and is not wired into the legacy/Supabase race-detail route. It presents current energy but explicitly reports unsupported fatigue and time-gap values as unavailable. One final headless Edge rerun exited 21 without a DOM result; an earlier headless DOM render is recorded in the BL4C review, and current React-render plus live loopback HTTP integration tests pass. No hosted/production access, deployment or official result publication occurred. Owner acceptance remains 338/338 and formal master checklist remains 49/60.
+
+## 043BL.5 / first playable BL6 sandbox review (2026-12-13)
+
+The local interactive two-manager BK6 race preview is implemented and its offline HTTP, child-process recovery, result ledger, build and focused regression evidence is recorded in `TEST_REPORT.md` and `database/reconstruction/worker/043BL5_BL6_PLAYABLE_SANDBOX_IMPLEMENTATION_REVIEW.md`. This is not a BL5/BL6 acceptance or deployment claim.
+
+Material remaining blockers for complete BL5/BL6 acceptance:
+
+- Available source evidence does not establish authoritative original prize-money policy (amounts, splits, taxes, beneficiary accounts, ranking-point mapping and transaction semantics). The current `synthetic_local_playtest_financial_v1` policy is explicitly a local demo and must not be used as official economics. Recover and independently verify original policy before claiming BL5 financial acceptance.
+- The interactive preview currently contains one 4 km single-day race. A three-stage BK6 accounting test scenario runs offline by a separate CMD script, but there is no manager-facing multistage lifecycle in this preview.
+- The local loopback SQLite adapter and abrupt single-process recovery are tested, but distributed durability, multi-host worker fencing, authenticated multiplayer and cross-process guarantees beyond this single local adapter are not established. After process death, wait for the bounded worker lease (default 120 seconds) to expire before restarting.
+- The HTTP preview sets HttpOnly/SameSite=Strict session cookies but cannot mark them Secure over loopback HTTP. It is for the owner's trusted local machine only; do not expose the port to a network/tunnel.
+- Fatigue and time-gap seconds are unavailable in the preview and are disclosed as such; they are not fabricated.
+- Repository-wide TypeScript contains inherited diagnostics. Exact-base TypeScript 5.9.3 comparison at `c65fee2eb4ef92174f2d3d8158078834ab437b0e` found 2,485 diagnostics on both sides, zero added/removed normalized file-code-message entries, and zero diagnostics in changed TypeScript files. The check is not clean; do not describe it as such.
+
+These do not prevent an owner from trying the local single-day race, but they prevent declaring the complete BL5/BL6 sandbox release accepted. Do not increment formal checklist or owner acceptance counts. No hosted/production resource was contacted.
 
 ## Historical BL3 disposition — conditional acceptance review before PR #19 merge (2026-12-12; superseded)
 

@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react'
-import type { BL4Ack, BL4LiveSnapshot } from '../../race-engine/integration/offlineMultiplayerRaceHub'
+import type { BL4Ack, BL4LiveSnapshot, BL4RaceCommand } from '../../race-engine/integration/offlineMultiplayerRaceHub'
 
 export type AuthoritativeLiveRacePanelProps = Readonly<{
   snapshot: BL4LiveSnapshot
@@ -7,6 +7,7 @@ export type AuthoritativeLiveRacePanelProps = Readonly<{
   controlledTeamId: string | null
   acknowledgements?: readonly BL4Ack[]
   onRequestEffort?: (riderId: string) => void | Promise<void>
+  onRequestCommand?: (riderId: string, kind: BL4RaceCommand['kind'], payload: Readonly<Record<string,string>>) => void | Promise<void>
 }>
 
 function formatClock(totalSeconds: number): string {
@@ -30,22 +31,40 @@ export default function AuthoritativeLiveRacePanel({
   controlledTeamId,
   acknowledgements = [],
   onRequestEffort,
+  onRequestCommand,
 }: AuthoritativeLiveRacePanelProps): ReactElement {
   const [busyRider, setBusyRider] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<string | null>(null)
-  const canSubmit = connectionStatus === 'connected' && snapshot.status === 'running' && !!onRequestEffort
+  const [commandKind, setCommandKind] = useState<BL4RaceCommand['kind']>('effort')
+  const [targetRiderId, setTargetRiderId] = useState('')
+  const canSubmit = connectionStatus === 'connected' && snapshot.status === 'running' && (!!onRequestCommand || !!onRequestEffort)
   const activeRiders = snapshot.groups.flatMap((group) => group.riders)
   const controllableRiders = activeRiders.filter((rider) => rider.teamId === controlledTeamId)
 
-  const requestEffort = async (riderId: string) => {
-    if (!canSubmit || busyRider !== null || !onRequestEffort) return
+  const requestCommand = async (riderId: string) => {
+    if (!canSubmit || busyRider !== null) return
     setBusyRider(riderId)
     setFeedback(null)
     try {
-      await onRequestEffort(riderId)
-      setFeedback('Effort request submitted for authoritative validation.')
+      if (onRequestCommand) {
+        const groupIndex = snapshot.groups.findIndex(group => group.riders.some(rider => rider.riderId === riderId))
+        const targetGroup = commandKind === 'chase' ? snapshot.groups.slice(0, groupIndex).at(-1) : undefined
+        const otherRider = snapshot.groups.flatMap(group => group.riders).find(rider => rider.riderId === targetRiderId &&
+          rider.riderId !== riderId && rider.teamId === controlledTeamId)
+        let payload: Readonly<Record<string, string>> | null = {}
+        if (commandKind === 'effort') payload = { level: 'increased' }
+        else if (commandKind === 'chase') payload = targetGroup ? { targetGroupId: targetGroup.groupId } : null
+        else if (commandKind === 'follow' || commandKind === 'support') payload = otherRider ? { targetRiderId: otherRider.riderId } : null
+        if (payload === null) throw new Error('No eligible tactical target is active.')
+        await onRequestCommand(riderId, commandKind, payload)
+        setFeedback(`${commandKind} request submitted to authoritative validation.`)
+      } else {
+        if (commandKind !== 'effort' || !onRequestEffort) throw new Error('Only effort is enabled in this preview.')
+        await onRequestEffort(riderId)
+        setFeedback('Effort request submitted for authoritative validation.')
+      }
     } catch {
-      setFeedback('Effort request was rejected or could not be delivered.')
+      setFeedback('Tactical request was rejected or could not be delivered.')
     } finally {
       setBusyRider(null)
     }
@@ -127,7 +146,7 @@ export default function AuthoritativeLiveRacePanel({
             </dl>
             <ul className="mt-3 divide-y divide-slate-200">
               {group.riders.map((rider) => {
-                const canControl = rider.teamId === controlledTeamId && !!onRequestEffort
+                const canControl = rider.teamId === controlledTeamId && (!!onRequestEffort || !!onRequestCommand)
                 return (
                   <li key={rider.riderId} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
                     <span className="font-medium text-slate-700">{rider.riderId}</span>
@@ -138,11 +157,11 @@ export default function AuthoritativeLiveRacePanel({
                       <button
                         type="button"
                         disabled={!canSubmit || busyRider !== null}
-                        onClick={() => void requestEffort(rider.riderId)}
+                        onClick={() => void requestCommand(rider.riderId)}
                         className="rounded-full border border-emerald-700 px-3 py-1 font-semibold text-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
-                        aria-label={`Request increased effort for ${rider.riderId}`}
+                        aria-label={`Request ${onRequestCommand ? commandKind : 'increased effort'} for ${rider.riderId}`}
                       >
-                        {busyRider === rider.riderId ? 'Sending...' : 'Request effort'}
+                        {busyRider === rider.riderId ? 'Sending...' : `Request ${onRequestCommand ? commandKind : 'effort'}`}
                       </button>
                     )}
                   </li>
@@ -190,9 +209,23 @@ export default function AuthoritativeLiveRacePanel({
       <section aria-label="Tactical command feedback">
         <h3 className="font-semibold text-slate-900">Tactical commands</h3>
         <p className="mt-1 text-xs text-slate-500">
-          This offline view submits increased-effort requests only. BK6 revalidates ownership, command timing,
-          rider energy and physical limits.
+          {onRequestCommand ? 'Requests are authorized for your selected team and revalidated by BK6 at the next tick boundary.'
+            : 'This preview submits increased-effort requests only. BK6 revalidates ownership, command timing, rider energy and physical limits.'}
         </p>
+        {onRequestCommand && <div className="mt-3 flex flex-wrap gap-2">
+          <label className="text-sm">Command <select aria-label="Tactical command" value={commandKind}
+            onChange={event => setCommandKind(event.target.value as BL4RaceCommand['kind'])} className="ml-2 rounded border p-1">
+            <option value="effort">Effort</option><option value="attack">Attack</option><option value="chase">Chase</option>
+            <option value="follow">Follow</option><option value="support">Support</option>
+          </select></label>
+          {(commandKind === 'follow' || commandKind === 'support') && <label className="text-sm">Target rider
+            <select aria-label="Tactical target rider" value={targetRiderId} onChange={event => setTargetRiderId(event.target.value)} className="ml-2 rounded border p-1">
+              <option value="">Select your active teammate</option>{snapshot.groups.flatMap(group => group.riders)
+                .filter(rider => rider.teamId === controlledTeamId)
+                .map(rider => <option key={rider.riderId} value={rider.riderId}>{rider.riderId}</option>)}
+            </select>
+          </label>}
+        </div>}
         {controlledTeamId === null && (
           <p className="mt-2 text-sm text-slate-600">No team control is assigned to this viewer.</p>
         )}

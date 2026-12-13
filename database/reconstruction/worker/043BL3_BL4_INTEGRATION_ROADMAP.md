@@ -10,7 +10,7 @@ Supported commands are limited to `effort`, `attack`, `chase`, `follow`, and `su
 
 ## BL4 scope and package gates
 
-BL4 is implemented on isolated branch `review/043bl4-multiplayer-live-race-interface`, based on verified BL3 merge `f78f2546a88c91f29d21d22024b102d2ab1803cc`. It remains unmerged for separate owner review. No BL4 package deploys, accesses hosted databases, publishes official results, or activates the official engine.
+BL4 was conditionally owner-accepted and merged by PR #20 at c65fee2eb4ef92174f2d3d8158078834ab437b0e. No BL4 package deployed, accessed hosted databases, published official results, or activated the official engine.
 
 | Package | Scope | Required evidence before proceeding |
 |---|---|---|
@@ -30,4 +30,10 @@ BL4 is implemented on isolated branch `review/043bl4-multiplayer-live-race-inter
 
 ## Verification handover
 
-For each package, commit implementation and docs separately where review benefits. Update `TEST_REPORT.md`, `BLOCKERS.md`, this roadmap, and the package implementation review. Keep `MASTER_CHECKLIST.md` and acceptance counts unchanged unless a formally defined master-plan criterion is demonstrated and authorized. BL4 must remain unmerged until separate owner acceptance.
+For each package, commit implementation and docs separately where review benefits. Update `TEST_REPORT.md`, `BLOCKERS.md`, this roadmap, and the package implementation review. Keep `MASTER_CHECKLIST.md` and acceptance counts unchanged unless a formally defined master-plan criterion is demonstrated and authorized.
+
+## First local playable private test preparation (2026-12-13)
+
+BL4 was conditionally owner-accepted and merged by PR #20 at `c65fee2eb4ef92174f2d3d8158078834ab437b0e`. The following isolated review branch, `review/043bl5-bl6-playable-sandbox`, adds a standalone localhost UI backed by the accepted BK6/BL3/BL4 path and a transactional local SQLite adapter. It provides two synthetic local managers, roster preparation, a 4 km single-day race, five supported tactical intent controls, restart recovery, verified completion and a clearly synthetic result/credit display. Startup instructions are in `043BL5_BL6_PLAYABLE_SANDBOX_IMPLEMENTATION_REVIEW.md`.
+
+BL5 remains unaccepted because the exact original payout/financial policy has not been established. The synthetic credit policy is only a playtest aid. BL6 is not complete: no interactive multistage owner lifecycle, hosted authentication, cross-host durability or official result authority is claimed. Preserve checklist 49/60 and owner acceptance 338/338. See `BLOCKERS.md` and `TEST_REPORT.md`.

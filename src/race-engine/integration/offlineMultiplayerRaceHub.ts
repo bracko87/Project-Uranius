@@ -43,6 +43,9 @@ export type BL4HubConfig=Readonly<{
   roster:readonly Readonly<{riderId:string;teamId:string;displayName:string}>[]
   ownerByTeam:Readonly<Record<string,string>>
   eventCapacity?:number
+  /** Durable adapter may resume monotonic cursors after restoring a checkpoint. */
+  initialEventSequence?:number
+  initialCommandSequence?:number
 }>
 
 export class OfflineMultiplayerRaceHub {
@@ -70,6 +73,11 @@ export class OfflineMultiplayerRaceHub {
     fail(config.roster.every(r=>Object.hasOwn(config.ownerByTeam,r.teamId)),'every roster team needs an explicit owner')
     this.eventCapacity=config.eventCapacity??512
     fail(Number.isSafeInteger(this.eventCapacity)&&this.eventCapacity>=16&&this.eventCapacity<=10000,'event capacity is outside 16..10000')
+    fail(Number.isSafeInteger(config.initialEventSequence??1)&&(config.initialEventSequence??1)>=1&&
+      Number.isSafeInteger(config.initialCommandSequence??1)&&(config.initialCommandSequence??1)>=1,
+      'restored sequence cursors must be positive safe integers')
+    this.nextEvent=config.initialEventSequence??1
+    this.nextSequence=config.initialCommandSequence??1
     this.currentSnapshot=this.project(execution.readSnapshot())
   }
   private project(source:BL4Snapshot):BL4LiveSnapshot{

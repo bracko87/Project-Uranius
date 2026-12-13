@@ -3,6 +3,9 @@
 
 /node_modules
 /dist
+/.uranius-local/
+/.bl4-build/
+/.bk6-test-build/
 /.netlify
 /.env
 /.env.*
