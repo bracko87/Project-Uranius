@@ -36,7 +36,7 @@ export type BL4Snapshot = Readonly<{
 }>
 
 const authority = Object.freeze({ official: false as const, hosted: false as const, distributedDurability: false as const })
-const fail = (condition: unknown, message: string): asserts condition => {
+const fail: (condition: unknown, message: string) => asserts condition = (condition, message) => {
   if (!condition) throw new Error(`043BL.4A ${message}`)
 }
 const uuid = (value: unknown): value is string => typeof value === 'string' &&

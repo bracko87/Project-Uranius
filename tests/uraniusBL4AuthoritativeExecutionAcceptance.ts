@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { COMBINED_CROSSWIND_ECHELON_POLICY, COMBINED_FULL_SCALE_POLICY,
   auditCombinedFullScaleReceipt, runCombinedFullScalePhysicalStage, type CombinedFullScaleEvidence } from
   '../src/race-engine/simulation/combinedSurfacePhysicalStage'
-import { DEFAULT_CROSSWIND_REVIEW_POLICY } from '../scripts/uranius-crosswind-separation-review'
 import { DEFAULT_ECHELON_REVIEW_POLICY } from '../src/race-engine/simulation/echelonFormation'
 import { DEFAULT_CROSSWIND_REVIEW_POLICY } from '../scripts/uranius-crosswind-separation-review'
 import { deterministicHashValue } from '../src/race-engine/simulation/canonicalSerialization'
