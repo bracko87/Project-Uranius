@@ -1,5 +1,19 @@
 # Test report
 
+## 043BL4B multiplayer synchronization (2026-12-13)
+
+Focused offline acceptance `tests/uraniusBL4MultiplayerSyncAcceptance.ts` passed with two synthetic teams/managers observing one BL4A owner. Both snapshots matched. Unknown managers and cross-team rider commands were rejected; a duplicate identical command was idempotent and conflicting id reuse was rejected. Two simultaneous effort commands were ordered deterministically by server-derived manager/rider/command identity and applied by the same BK6 session. A same-rider/tick conflict was rejected by the BK6 session. Rehashed receipt/physics bypass was not introduced: final receipt passed the normal independent audit and mandatory deterministic replay.
+
+The event/replica controls covered contiguous sequence numbers, idempotent duplicate delivery, out-of-order gap requiring snapshot recovery, disconnect rejection, reconnect and missed-event replay, compact changed-group deltas, and exact convergence of both client replicas on the same authoritative snapshot. The final receipt included three applied commands with sequence `[1,2,3]`; the conflicting request did not enter physical receipt evidence. Native focused result: `PASS BL4B two managers converged; commands=3; events=20+3; reconnect, dedupe, reorder, auth, audit and replay verified`.
+
+BL4B is process-local with synthetic managers and an in-memory bounded event journal. It does not claim network transport, server authentication, durable event replay, persistence, distributed ordering, or cross-instance coordination. BL4C panel mounting and BL4D interruption/concurrency end-to-end testing remain pending. See `043BL4B_MULTIPLAYER_SYNC_IMPLEMENTATION_REVIEW.md`.
+
+## 043BL4A authoritative offline execution (2026-12-12)
+
+The isolated BL4 branch wraps the existing BK6 incremental session and BL3 checkpoints in a process-local authoritative owner. Focused test `uraniusBL4AuthoritativeExecutionAcceptance.ts` passed: scheduled-time gate; worker allow-list; duplicate run and competing claim prevention; optimistic state-version conflict rejection; checkpoint at tick 2; interruption at tick 3; lease-expiry takeover with a higher fencing epoch; stale worker rejection; canonical continuation from checkpoint; complete classification; standard independent receipt audit and mandatory deterministic replay. The final ordinary receipt exactly matched uninterrupted `runCombinedFullScalePhysicalStage` for identical frozen inputs. One synthetic rider finished in four ticks. Command race-identity mismatch was rejected.
+
+This verifies one in-process owner and explicit local checkpoint recovery only. Registry uniqueness, lease state, event loop serialization and checkpoint storage are not cross-process or durable guarantees. No production/hosted service was accessed. The focused result and exact CMD command are in `043BL4A_AUTHORITATIVE_RACE_EXECUTION_IMPLEMENTATION_REVIEW.md`. BL4B-D and the full BL4 regression/build/type-diagnostic matrix remain in progress.
+
 ## 043BL.3C.1 - Versioned tactical command evidence contract (2026-12-12)
 
 `tests/uraniusBK6TacticalCommandContractAcceptance.ts --offline-only` passed **4/4 groups**. The contract test covers version and transcript integrity; synthetic race/team/rider ownership; request revision, submission/application tick and deterministic ordering; typed pre/post physical state; and accepted/rejected/applied/expired outcome constraints. It rejects unauthorized or cross-race identities, invalid timing/order, unsupported request shapes, no-op effects, missing application state, rejected-command effects and changed transcript digests. This is contract validation only: it does not claim a command affects BK6 movement or energy.
@@ -2274,4 +2288,42 @@ npm.cmd run build
 git -c core.whitespace=cr-at-eol diff --check
 ```
 
-The exact full-project TypeScript command/comparison procedure is recorded above. The 37-suite matrix command uses the fixed list in `043BK4_COMBINED_INCIDENT_EQUIPMENT_IMPLEMENTATION_REVIEW.md`; the exact evidence logs are retained under the local `.bl3-build\matrix-37` scratch directory and are not source files.
+
+## 043BL.4C/D final offline verification (2026-12-13)
+
+BL3 final acceptance was verified on the existing merged base: PR #19, `f78f2546a88c91f29d21d22024b102d2ab1803cc`. The BL3 tactical support matrix in `043BL3_RESUMABLE_STATE_COMMANDS_IMPLEMENTATION_REVIEW.md` was reviewed. Five intents (`effort`, `attack`, `chase`, `follow`, `support`) are supported only in explicit synthetic BK6/BK3 sessions with a paid one-tick effort model, independently audited movement/workload and checkpoint-v2 recovery. `attack` is not a guaranteed breakaway; chase/follow do not force contact; support grants no free energy/shelter. Legacy `join_breakaway`, `protect`, `hold_position`, `leadout`, `sprint`, and live team-plan commands remain unsupported. Synthetic owner maps are not production authentication.
+
+BL4C provides `AuthoritativeLiveRacePanel.tsx`, a browser-safe ordered-delta replica, a local loopback-only HTTP owner over the canonical BL4A/BK6 session, and a synthetic two-manager browser preview. UI values come from the authoritative snapshot. It shows positions, group membership, speed, energy, progress, events, incidents, provisional finishers, command feedback and reconnect status. It reports fatigue and time-gap seconds as unavailable; distance gaps are derived from authoritative group positions. Only a manager's own synthetic team riders can request increased effort, and server-side hub/BK6 checks remain authoritative. The legacy/Supabase race-detail route is intentionally not wired to unauthenticated synthetic state.
+
+BL4D composes the owner, hub and browser replica. Acceptance covers simultaneous managers/commands, deterministic ordering, unauthorized riders, duplicate/conflicting requests, missed/duplicated/reordered events, disconnect/reconnect, bounded event-journal snapshot recovery, interruption/checkpoint restoration, stale worker fencing, command persistence, client convergence, and completed receipt verification. The interrupted/restored command-driven receipt exactly matched the uninterrupted run and passed independent BK6 audit plus mandatory replay.
+
+**Final test evidence:** BL4A, BL4B, BL4C SSR/UI, BL4C loopback HTTP, and BL4D all passed. The full fixed offline regression matrix passed **37/37**. BL3A incremental session, BL3B checkpoint, BL3C.1 contract, BL3C.2/.3 paid effort, BK6 focused controls, BL1 bridge, BL2 lifecycle, 043N readiness and historical receipt hash controls passed. Historical hashes were exact: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. `npm.cmd run build` exited 0; translations passed (8 languages, 2 strict namespaces, 8 Premium files). The existing stale Browserslist data warning is informational. `git diff --check` passed.
+
+TypeScript 5.9.3 exact-base comparison used base `f78f2546a88c91f29d21d22024b102d2ab1803cc`, Node `v24.23.0`, identical `tsconfig.json`, dependency junction and `--max-old-space-size=8192 --noEmit --incremental false --pretty false --noErrorTruncation`. Base and review each exited 2 with **2,485 diagnostics**; full normalized file/code/message multisets had **0 added and 0 removed**, and changed BL4 files had 0 diagnostics. This is diagnostic parity, not a clean full-project TypeScript build. Inherited diagnostics include unavailable `vitest` declarations.
+
+A previous headless Edge DOM render of the loopback preview passed and is recorded in the BL4C review. The final repeated headless Edge launch returned exit 21 without producing DOM; no claim is made that this repeated browser check passed. The current SSR/UI and real HTTP integration tests did pass. No full-distance race benchmark was repeated because BL4 changed orchestration/synchronization/UI only, not the BK6 physics or receipt path. No hosted database, deployment, production application, official results or financial effects were accessed or changed. Owner acceptance remains **338/338**; formal master checklist remains **49/60**.
+
+### Windows CMD: BL4 focused verification
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bl4-review
+if not exist .bl4-build mkdir .bl4-build
+call node_modules\.bin\esbuild.cmd tests\uraniusBL4AuthoritativeExecutionAcceptance.ts --bundle --platform=node --format=cjs --target=node24 --outfile=.bl4-build\bl4a.cjs
+node .bl4-build\bl4a.cjs
+call node_modules\.bin\esbuild.cmd tests\uraniusBL4MultiplayerSyncAcceptance.ts --bundle --platform=node --format=cjs --target=node24 --outfile=.bl4-build\bl4b.cjs
+node .bl4-build\bl4b.cjs
+call node_modules\.bin\esbuild.cmd tests\uraniusBL4LiveInterfaceAcceptance.tsx --bundle --platform=node --format=cjs --target=node24 --jsx=automatic --outfile=.bl4-build\bl4c-ui.cjs
+node .bl4-build\bl4c-ui.cjs
+call node_modules\.bin\esbuild.cmd tests\uraniusBL4LocalServerAcceptance.ts --bundle --platform=node --format=cjs --target=node24 --outfile=.bl4-build\bl4c-http.cjs
+node .bl4-build\bl4c-http.cjs
+call node_modules\.bin\esbuild.cmd tests\uraniusBL4MultiplayerRecoveryAcceptance.ts --bundle --platform=node --format=cjs --target=node24 --outfile=.bl4-build\bl4d.cjs
+node .bl4-build\bl4d.cjs
+npm.cmd run build
+git diff --check
+```
+
+The fixed 37-suite matrix is reproduced by the interactive CMD `for %F in (...)` list documented in the BK6 implementation review and above in this report. Exact-base TypeScript reproduction (run from each worktree with the same global TypeScript 5.9.3 path):
+
+```cmd
+node --max-old-space-size=8192 "%APPDATA%\npm\node_modules\typescript\bin\tsc" --noEmit --incremental false --pretty false --noErrorTruncation --project tsconfig.json
+```
