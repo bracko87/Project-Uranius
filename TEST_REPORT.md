@@ -18,7 +18,7 @@ This verifies one in-process owner and explicit local checkpoint recovery only. 
 
 `tests/uraniusBK6TacticalCommandContractAcceptance.ts --offline-only` passed **4/4 groups**. The contract test covers version and transcript integrity; synthetic race/team/rider ownership; request revision, submission/application tick and deterministic ordering; typed pre/post physical state; and accepted/rejected/applied/expired outcome constraints. It rejects unauthorized or cross-race identities, invalid timing/order, unsupported request shapes, no-op effects, missing application state, rejected-command effects and changed transcript digests. This is contract validation only: it does not claim a command affects BK6 movement or energy.
 
-## 043BL.3C.2�.3 � BK6 execution and checkpoint extension blocked
+## 043BL.3C.2-3 - BK6 execution and checkpoint extension blocked
 
 Source review found no accepted tactical effect model in the BK6 equations. The frozen policy explicitly prohibits chase speed bonuses. The existing U3.08/.09 effects and attack/chase helpers execute only through the legacy `SimulationState` engine; candidate formulas outside that path are labeled experimental POCs and have not been admitted to BK6. Therefore no BK6 command is submitted, accepted, executed or claimed, and no command-aware receipt/checkpoint schema was added. Extending the core now would alter physical/energy policy or reuse the prohibited legacy engine. The exact model/audit gate and proposed next dependencies are in `BLOCKERS.md` and the BL3 implementation review.
 
@@ -2388,7 +2388,7 @@ cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-bl5bl6-review
 call scripts\start-uranius-realistic-sandbox.cmd
 ```
 
-Open `http://127.0.0.1:4179/`. Sign in as `manager-a` or `manager-b`; on first initialization the terminal prints that account's random password once, which must be saved privately. Each manager selects 2..10 riders from their own synthetic ten-rider roster; both must lock before the shared race starts. Use the supported command menu and observe authoritative position/speed/energy/group/events. Quick mode advances manually; realistic mode defaults to server-side tick playback at 1000 ms, configurable in the launcher. Ctrl+C stops the foreground service. Restart using the same launch command to recover the existing local SQLite race/checkpoint. To erase/reset all local scenarios and rotate credentials, stop the server, run `call scriptseset-uranius-playable-sandbox.cmd`, and type `RESET LOCAL PLAYTEST DATA`; verify the printed backup path before restarting.
+Open `http://127.0.0.1:4179/`. Sign in as `manager-a` or `manager-b`; on first initialization the terminal prints that account's random password once, which must be saved privately. Each manager selects 2..10 riders from their own synthetic ten-rider roster; both must lock before the shared race starts. Use the supported command menu and observe authoritative position/speed/energy/group/events. Quick mode advances manually; realistic mode defaults to server-side tick playback at 1000 ms, configurable in the launcher. Ctrl+C stops the foreground service. Restart using the same launch command to recover the existing local SQLite race/checkpoint. To erase/reset all local scenarios and rotate credentials, stop the server, run `call scripts\reset-uranius-playable-sandbox.cmd`, and type `RESET LOCAL PLAYTEST DATA`; verify the printed backup path before restarting.
 
 ### Reproduce exact-base TypeScript diagnostic parity
 
