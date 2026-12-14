@@ -144,6 +144,7 @@ export default function AuthoritativeLiveRacePanel({
                 {group.gapDistanceKm === null ? 'unavailable' : `${(group.gapDistanceKm * 1000).toFixed(0)} m`}
               </dd></div>
             </dl>
+            <p className="mt-1 text-[11px] text-slate-500">Observed from recorded leader movement at this group's distance; unavailable until that path crossing is present.</p>
             <ul className="mt-3 divide-y divide-slate-200">
               {group.riders.map((rider) => {
                 const canControl = rider.teamId === controlledTeamId && (!!onRequestEffort || !!onRequestCommand)

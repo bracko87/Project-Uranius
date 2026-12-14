@@ -103,6 +103,12 @@ The added opt-in acceptance command runs the actual 20-rider roster through the 
 
 Memory values are maximum `process.memoryUsage()` samples taken at tick boundaries and heap samples in the same interval; they are not OS-polled peak RSS. The full-distance test compared batch sizes 1 and 16 and found exact receipt equality. It did not wait for two different wall-clock autoplay intervals over the complete multihour simulated stages; auto progression itself is covered by the focused HTTP test at 250 ms, and the UI/server cadence remains external to frozen physics inputs. Two-client synchronization measurements are local `hub.poll` processing and JSON event bytes, not browser/network throughput. The direct full-stage auditor invoked one deterministic replay per receipt.
 
+## 2026-12-14 observed time-gap projection
+
+BL4 now reports a group time gap only when canonical recorded physical slices show the leading rider path crossing the following group's current distance. The value is interpolated within that slice and subtracts the crossing timestamp from the current race second. There is no constant-speed extrapolation; no recorded crossing means `null`. Compact path evidence is kept behind the earliest active group and reconstructed from the validated BK6 checkpoint after restoration. The live test fixture produced 46 nonzero split samples in a 23-tick 4 km full race; a second implementation in the acceptance test recomputed every value from the final independently audited receipt. A mid-race interruption/restoration preserved exact group gap values and the race passed full audit/replay.
+
+The focused BL4 sync, recovery, authoritative session and BL1 integration suites passed; playable sandbox passed 12/12; `npm.cmd run build` and translation validation passed. A post-change replay of the three 20-rider full-distance scenarios produced 20/20 finishers and 2/3/3 splits, with zero contacts/incidents. Receipt sizes were unchanged. Synchronization: 150 km flat 4,935,770 event bytes, 0.067 ms poll p50, 48.9 ms total; 160 km mountain 5,801,502 bytes, 0.106 ms, 125.3 ms; 180 km mixed 6,163,932 bytes, 0.078 ms, 84.1 ms. Tick-sampled process RSS/heap were respectively 432.0/264.3, 889.5/694.6, and 981.8/761.7 MiB. These are local 20-rider measurements, not browser/network latency or full-size readiness. Legacy fatigue remains explicitly unavailable; observed split-time is separate and does not claim original fatigue semantics.
+
 ### Reproduction
 
 ```cmd

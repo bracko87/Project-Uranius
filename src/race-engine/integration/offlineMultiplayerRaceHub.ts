@@ -10,7 +10,7 @@ export type BL4Ack = Readonly<{ commandId: string; clientId: string; sequence: n
 export type BL4LiveSnapshot = Readonly<{
   version: typeof BL4B_SYNC_VERSION; raceId: string; stageId: string; runId: string; stateVersion: number
   status: string; raceSecond: number; completedTicks: number; progress: number; distanceKm: number
-  groups: readonly Readonly<{ groupId: string; distanceKm: number; speedKmh: number; gapDistanceKm: number|null; gapSeconds: null;
+  groups: readonly Readonly<{ groupId: string; distanceKm: number; speedKmh: number; gapDistanceKm: number|null; gapSeconds: number|null;
     riders: readonly Readonly<{ riderId: string; teamId: string; energy: number|null; fatigue: null }>[] }>[]
   provisionalFinishers: readonly Readonly<{ riderId: string; finishTimeSeconds: number; rank: number; terminalEnergy: number|null }>[]
   activeCommands: readonly BL4Ack[]; latestEvents: readonly Readonly<{ kind: string; raceSecond: number; kilometre: number|null }>[]
@@ -48,6 +48,31 @@ export type BL4HubConfig=Readonly<{
   initialCommandSequence?:number
 }>
 
+type GapMovement=Readonly<{riderIds:readonly string[];fromSecond:number;toSecond:number;fromKm:number;toKm:number}>
+
+/**
+ * Returns an observed split-time only when a validated physical path crossed
+ * the current following group's position. This interpolates the recorded
+ * piecewise trajectory; it never extrapolates current speed or invents a gap.
+ */
+export function deriveObservedTrajectoryGapSeconds(history:readonly GapMovement[],leaderRiderIds:readonly string[],
+  trailingPositionKm:number,currentSecond:number):number|null{
+ if(!Number.isFinite(trailingPositionKm)||!Number.isFinite(currentSecond)||!leaderRiderIds.length)return null
+ const leaders=new Set(leaderRiderIds),crossings:number[]=[]
+ for(const row of history){
+  if(!row||!Number.isFinite(row.fromSecond)||!Number.isFinite(row.toSecond)||row.toSecond<=row.fromSecond||
+    !Number.isFinite(row.fromKm)||!Number.isFinite(row.toKm)||row.toKm<=row.fromKm||row.toSecond>currentSecond||
+    !row.riderIds.some(id=>leaders.has(id)))continue
+  if(trailingPositionKm<row.fromKm||trailingPositionKm>row.toKm)continue
+  const fraction=(trailingPositionKm-row.fromKm)/(row.toKm-row.fromKm)
+  const crossing=row.fromSecond+fraction*(row.toSecond-row.fromSecond)
+  if(crossing<=currentSecond)crossings.push(crossing)
+ }
+ if(!crossings.length)return null
+ const gap=currentSecond-Math.min(...crossings)
+ return Number.isFinite(gap)&&gap>=0?gap:null
+}
+
 export class OfflineMultiplayerRaceHub {
   private readonly clients=new Map<string,BL4Client>()
   private readonly connected=new Set<string>()
@@ -60,6 +85,8 @@ export class OfflineMultiplayerRaceHub {
   private readonly rosterById=new Map<string,BL4HubConfig['roster'][number]>()
   private readonly teamByOwner=new Map<string,string[]>()
   private readonly eventCapacity:number
+  private readonly movementHistory:GapMovement[]=[]
+  private lastHistoryTick=-1
   constructor(private readonly execution:AuthoritativeOfflineRaceSession,private readonly config:BL4HubConfig){
     fail(Number.isFinite(config.distanceKm)&&config.distanceKm>0,'distance must be positive')
     fail(Array.isArray(config.roster)&&config.roster.length>0&&config.roster.every(r=>r.riderId&&r.teamId&&r.displayName)&&
@@ -78,12 +105,34 @@ export class OfflineMultiplayerRaceHub {
       'restored sequence cursors must be positive safe integers')
     this.nextEvent=config.initialEventSequence??1
     this.nextSequence=config.initialCommandSequence??1
+    const restored=execution.readCheckpoint()?.runtime?.ticks
+    if(Array.isArray(restored))for(const tick of restored)this.rememberTick(tick)
+    this.lastHistoryTick=execution.readSnapshot().simulationTick
     this.currentSnapshot=this.project(execution.readSnapshot())
   }
+  private rememberTick(tick:any):void{
+    for(const group of tick?.groups??[])for(const slice of group.slices??[]){
+      const fromSecond=slice.weather?.fromSecond,toSecond=slice.weather?.toSecond
+      if(!Number.isFinite(fromSecond)||!Number.isFinite(toSecond)||toSecond<=fromSecond||!Number.isFinite(slice.fromKm)||
+        !Number.isFinite(slice.toKm)||slice.toKm<=slice.fromKm||!Array.isArray(group.riderIds))continue
+      this.movementHistory.push(Object.freeze({riderIds:Object.freeze([...group.riderIds]),fromSecond,toSecond,fromKm:slice.fromKm,toKm:slice.toKm}))
+    }
+  }
+  private rememberMovement(source:BL4Snapshot):void{
+    const state=source.state,tick=state?.latestTick
+    if(!tick||source.simulationTick<=this.lastHistoryTick)return
+    this.lastHistoryTick=source.simulationTick
+    this.rememberTick(tick)
+    const active=state?.activeGroups??[]
+    if(active.length){const earliest=Math.min(...active.map(group=>group.positionKm));
+      for(let index=this.movementHistory.length-1;index>=0;index--)if(this.movementHistory[index].toKm<earliest)this.movementHistory.splice(index,1)
+    }else if(state?.complete)this.movementHistory.length=0
+  }
   private project(source:BL4Snapshot):BL4LiveSnapshot{
+    this.rememberMovement(source)
     const state=source.state
     const groups=(state?.activeGroups??[]).map(group=>({groupId:group.groupId,distanceKm:group.positionKm,speedKmh:0,
-      gapDistanceKm:null as number|null,gapSeconds:null as null,
+      gapDistanceKm:null as number|null,gapSeconds:null as number|null,
       riders:group.riderIds.map(riderId=>({riderId,teamId:this.rosterById.get(riderId)?.teamId??'',energy:group.energy[riderId]??null,fatigue:null as null}))}))
       .sort((a,b)=>b.distanceKm-a.distanceKm||a.groupId.localeCompare(b.groupId))
     for(let index=0;index<groups.length;index++){
@@ -96,6 +145,8 @@ export class OfflineMultiplayerRaceHub {
         const priorSpeed=priorGroup?.slices?.at(-1)?.movement?.averageSpeedKmh??0
         previous.speedKmh=priorSpeed
         current.gapDistanceKm=Math.max(0,previous.distanceKm-current.distanceKm)
+        current.gapSeconds=deriveObservedTrajectoryGapSeconds(this.movementHistory,previous.riders.map(rider=>rider.riderId),
+          current.distanceKm,source.currentSecond)
       }else{
         const tick=state?.latestTick,sourceGroup=tick?.groups?.find((g:any)=>g.groupId===current.groupId)
         current.speedKmh=sourceGroup?.slices?.at(-1)?.movement?.averageSpeedKmh??0
