@@ -216,7 +216,8 @@ export function createPlayableSandboxStore(path) {
           !['completed'].includes(source.status)) throw new Error('Tour preparation carryover is not an adjacent completed stage')
       const prior = clone(source.preparation_json), next = clone(target.preparation_json)
       const requiredTeamIds=targetSchedule.teamIds
-      if(!Array.isArray(requiredTeamIds)||requiredTeamIds.length!==2)throw new Error('Tour stage is missing its frozen team identities')
+      if(!Array.isArray(requiredTeamIds)||requiredTeamIds.length<2||requiredTeamIds.length>20||new Set(requiredTeamIds).size!==requiredTeamIds.length)
+        throw new Error('Tour stage is missing valid frozen team identities')
       // Only riders classified as finishers may start the next stage. Use persisted
       // stage results, not client selections or the prior roster, as the authority.
       const finishers = new Set(db.prepare("SELECT rider_id FROM stage_results WHERE race_id=? AND status='finished'").all(sourceRaceId).map(row=>row.rider_id))
@@ -232,7 +233,8 @@ export function createPlayableSandboxStore(path) {
           selected = eligible.slice(0, Math.min(5, eligible.length))
         next.selections[teamId] = selected
       }
-      const ready = requiredTeamIds.every(teamId=>Array.isArray(next.selections[teamId])&&next.selections[teamId].length>=2)
+      const ready = requiredTeamIds.length>=2&&requiredTeamIds.length<=20&&new Set(requiredTeamIds).size===requiredTeamIds.length&&
+        requiredTeamIds.every(teamId=>Array.isArray(next.selections[teamId])&&next.selections[teamId].length>=2)
       db.prepare('UPDATE campaign SET preparation_json=?,status=?,updated_at=? WHERE race_id=? AND status=\'scheduled\'')
         .run(json(next), ready ? 'prepared' : 'scheduled', Date.now(), targetRaceId)
       return campaign(targetRaceId)
@@ -250,7 +252,8 @@ export function createPlayableSandboxStore(path) {
       if (riderIds.some(id => !expected.includes(id))) throw new Error('Selection includes a rider outside your roster')
       all.selections ??= {}; all.selections[teamId] = [...riderIds].sort()
       const schedule=clone(row.schedule_json),requiredTeamIds=schedule.tourId?schedule.teamIds:Object.keys(all.teamRiders??{})
-      const ready = Array.isArray(requiredTeamIds)&&requiredTeamIds.length===2&&requiredTeamIds.every(id=>Array.isArray(all.selections[id])&&all.selections[id].length>=2)
+      const ready = Array.isArray(requiredTeamIds)&&requiredTeamIds.length>=2&&requiredTeamIds.length<=20&&
+        requiredTeamIds.every(id=>Array.isArray(all.selections[id])&&all.selections[id].length>=2)
       db.prepare('UPDATE campaign SET preparation_json=?,status=?,updated_at=? WHERE race_id=?')
         .run(json(all), ready ? 'prepared' : 'scheduled', Date.now(), row.race_id)
       return { prepared: ready, selections: all.selections[teamId] }
@@ -301,6 +304,12 @@ export function createPlayableSandboxStore(path) {
         .run(status, next, json(snapshot), cpJson, cpHash, receiptJson, receiptHash, now, current.race_id)
       if (checkpoint !== null) db.prepare('INSERT OR IGNORE INTO checkpoints(race_id,state_version,checkpoint_sha256,checkpoint_json,created_at) VALUES(?,?,?,?,?)')
         .run(current.race_id, next, cpHash, cpJson, now)
+      // Checkpoints are complete recovery points, not an unbounded history log.
+      // Keep the newest two per race in the same transaction as the campaign's
+      // latest checkpoint pointer. The campaign row remains the restore source;
+      // this bounded history preserves the last adjacent version for diagnosis.
+      if (checkpoint !== null) db.prepare(`DELETE FROM checkpoints WHERE race_id=? AND state_version NOT IN
+        (SELECT state_version FROM checkpoints WHERE race_id=? ORDER BY state_version DESC LIMIT 2)`).run(current.race_id,current.race_id)
       for (const event of events) {
         const payloadJson = json(event.payload)
         db.prepare('INSERT OR IGNORE INTO race_events(race_id,sequence,state_version,kind,payload_json,event_sha256) VALUES(?,?,?,?,?,?)')

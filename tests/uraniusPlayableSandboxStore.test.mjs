@@ -67,6 +67,25 @@ test('lease fencing, state CAS, checkpoint integrity and command idempotency sur
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
+test('checkpoint history keeps only the two latest committed recovery versions', () => {
+  const { dir, path } = fixture()
+  try {
+    const store=createPlayableSandboxStore(path)
+    store.createManager({managerId:id(1),username:'manager-a',password:'Local-Playtest-A-2026!',teamId:id(11),displayName:'Manager A'})
+    store.saveCampaign({raceId:id(21),stageId:id(22),runId:id(23),status:'prepared',schedule:{stage:1},preparation:{}})
+    const worker=store.claimWorker(id(21),'worker-1',1000,60_000)
+    for(let version=1;version<=5;version++)store.persistTransition({worker,expectedVersion:version-1,
+      snapshot:{raceId:id(21),stateVersion:version,status:'running'},checkpoint:{version,timeline:Array(version).fill(version)},
+      now:1000+version,status:'running'})
+    const retained=store.db.prepare('SELECT state_version,checkpoint_sha256 FROM checkpoints WHERE race_id=? ORDER BY state_version').all(id(21))
+    assert.deepEqual(retained.map(row=>row.state_version),[4,5])
+    const current=store.campaign(id(21))
+    assert.deepEqual(current.checkpoint,{version:5,timeline:[5,5,5,5,5]})
+    assert.equal(current.checkpointSha256,retained.at(-1).checkpoint_sha256)
+    store.close()
+  } finally { rmSync(dir,{recursive:true,force:true}) }
+})
+
 test('result finalization is receipt-bound, atomic, balanced and exactly once', () => {
   const { dir, path } = fixture()
   let store

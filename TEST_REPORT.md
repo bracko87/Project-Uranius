@@ -2480,3 +2480,32 @@ The realistic-sandbox launcher adds option **7** for the three-stage 4 km event 
 End-to-end acceptance passed for the AI tour using only `manager-a`: three independently audited/finalized stages completed, AI selection persisted between stages, AI applied commands were recorded on every stage, cumulative event GC completed, and a server restart during stage 2 restored its running checkpoint and one-team prepared state. Existing two-manager 3-stage test and one-day AI test still passed. Sandbox store/HTTP suite and DNF carryover control passed **13/13**.
 
 For owner testing choose menu option 7 and log in only as `manager-a`. First-run password is displayed in the local server terminal. Menu option 6 is unchanged for the two-human tour.
+## 2026-12-14 multi-team AI field scaling
+
+Extended the local synthetic roster to 20 teams/200 riders while keeping the legacy two-team race IDs and default 20-rider receipt inputs unchanged. The launcher now offers option 8 for a 4 km AI field-scale race and option 9 for a realistic mixed-distance AI field. The owner selects 20/50/100/150/200; the server freezes 2/5/10/15/20 teams with ten starters per team. AI teams are selected and prepared server-side. The human controls only Manager A's team; all AI team ownership remains server-side and human preparation/commands to those teams are denied. Campaigns pin team roster, human/AI ownership, field size and tour schedule to SQLite, and mismatched restarts fail closed.
+
+The field test exposed and fixed a two-team readiness assumption in the local store and duplicate per-owner notification generation when several AI teams map to the synthetic Manager B identity. AI race decisions now use a deterministic increased-effort command at the documented tick boundary. This command remains subject to BK6 energy, effort and independent receipt audit; AI no longer attempts attacks that the physical group-size rule would reject after a split. The authoritative session lease is renewed at each race tick alongside the fenced SQLite worker lease. The UI displays field size/team count and tells the human to enter all ten riders for a configured field.
+
+`tests/uraniusPlayableFieldScalingAcceptance.mjs` completed actual 4 km loopback races against AI at **20/50/100/150/200 riders**, 2/5/10/15/20 teams, with **23/23/23/22/22 ticks** and complete classification (all starters). Every standard BK6 receipt passed independent audit and mandatory deterministic replay, local finalization and at least one independently recorded applied AI effort command. A separate **50-rider three-stage AI tour** completed 3/3 stages, with stage-2 process restart/checkpoint recovery and **50 cumulative GC riders**. Stage carryover uses persisted classified finishers; all AI teams prepared automatically. This does not yet verify OTL or DNF condition carryover.
+
+| Field | End-to-end local completion | Receipt JSON bytes | Latest checkpoint JSON bytes | Sampled peak RSS / heap | State+tick HTTP JSON bytes / time | AI efforts applied |
+|---:|---:|---:|---:|---:|---:|---:|
+| 20 | 1,368.9 ms | 796,022 | 775,913 | 153.0 / 44.5 MiB | 137,792 / 1,149.2 ms | 3 |
+| 50 | 5,595.5 ms | 1,822,974 | 1,792,095 | 228.4 / 72.5 MiB | 235,632 / 5,318.0 ms | 12 |
+| 100 | 14,876.6 ms | 3,349,580 | 3,290,321 | 257.8 / 91.9 MiB | 394,474 / 14,344.8 ms | 18 |
+| 150 | 23,449.7 ms | 4,981,225 | 4,902,782 | 381.3 / 193.2 MiB | 531,578 / 22,859.9 ms | 29 |
+| 200 | 30,203.3 ms | 6,657,729 | 6,551,554 | 490.2 / 198.5 MiB | 686,332 / 29,621.2 ms | 41 |
+
+Timing is for each complete 4 km HTTP-driven race from server setup through audited receipt/finalization; it is not isolated BK6 generation vs audit/replay time. RSS/heap are sampled at tick boundaries, not OS-polled peak. HTTP bytes/time sum the test's state and tick responses, not an external browser network benchmark. The tests use manual tick advancement. A first 50-rider/100 km run was terminated before completion at tick 371 / state version 1,299 after its SQLite file reached 5,134,565,376 bytes; latest checkpoint JSON was 27,284,357 bytes and sampled RSS 951,152,640 bytes. Root causes were unbounded complete-checkpoint history and a nonrenewed in-memory session lease. The sandbox now keeps the latest two checkpoint history versions in the same transaction and renews the session lease at each accepted tick. A rerun passed the complete ordinary BK6 path: 50 riders / 100 km, **474 ticks**, **50/50 classified**, AI Effort applied, independent receipt audit and mandatory deterministic replay. Elapsed time was **832,307 ms**; complete receipt **31,875,704 bytes**; final checkpoint **31,938,757 bytes**; final SQLite+WAL+SHM footprint **235,772,536 bytes**; sampled peak process RSS/heap **1,177.3 / 932.6 MiB**; incremental event polling used **10,298,578 JSON bytes** over 19 polls with 3,139.5 ms accumulated request time. The successful run respected a 15-minute timeout and 1 GiB SQLite footprint cap. It was a manual progression test and does not establish 100/150/200-rider realistic-distance performance or automatic-playback throughput.
+
+Focused verification after the change: local bundle build passed; playable HTTP/store/results/config/reset **14/14**; existing tour + AI integration passed (3-stage two-manager, AI quick race, one-manager AI tour); new field suite passed all five sizes and the 50-rider three-stage restart scenario; realistic 50-rider/100 km race passed full audit/replay; `npm.cmd run build` and translation validation passed. Exact-base TypeScript 5.9.3 comparison against `c65fee2eb4ef92174f2d3d8158078834ab437b0e`, Node v24.23.0, same dependencies/configuration and 8 GiB heap: **2,485 base / 2,485 review**, normalized additions **0**, removals **0**, changed-file diagnostics **0**. Both tsc runs exit 2 due inherited diagnostics; this is parity, not a clean typecheck. The full 37-suite matrix and historical BK2/BK3/BK4 hash harness have not been rerun for this follow-up.
+
+Reproduce after building the local bundle:
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-bl5bl6-review
+node scripts\uranius-build-playable-sandbox.mjs
+node tests\uraniusPlayableFieldScalingAcceptance.mjs
+node tests\uraniusPlayableFieldScalingAcceptance.mjs --tour-only
+node tests\uraniusPlayableRealisticFieldAcceptance.mjs
+```

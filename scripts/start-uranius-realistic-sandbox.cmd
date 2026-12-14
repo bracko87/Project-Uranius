@@ -4,6 +4,7 @@ cd /d "%~dp0.."
 set URANIUS_PLAYABLE_SCENARIO=
 set URANIUS_PLAYABLE_DISTANCE_KM=
 set URANIUS_PLAYABLE_AUTOPLAY_MS=
+set URANIUS_PLAYABLE_FIELD_SIZE=
 
 echo Project Uranius local realistic road-race scenarios
 echo 1. Flat road race (100 km default)
@@ -13,8 +14,10 @@ echo 4. Quick 4 km fallback
 echo 5. Quick 4 km race versus deterministic local AI
 echo 6. Three-stage 4 km-per-stage playable tour
 echo 7. Three-stage 4 km-per-stage tour versus deterministic AI
+echo 8. Quick 4 km AI field-scale race (20/50/100/150/200 riders)
+echo 9. Realistic mixed-distance AI field-scale race
 echo Individual time trials are not yet admitted.
-set /p "URANIUS_SCENARIO_CHOICE=Choose 1-7:"
+set /p "URANIUS_SCENARIO_CHOICE=Choose 1-9:"
 
 if "%URANIUS_SCENARIO_CHOICE%"=="1" set URANIUS_PLAYABLE_SCENARIO=flat
 if "%URANIUS_SCENARIO_CHOICE%"=="2" set URANIUS_PLAYABLE_SCENARIO=mountain
@@ -23,13 +26,20 @@ if "%URANIUS_SCENARIO_CHOICE%"=="4" set URANIUS_PLAYABLE_SCENARIO=quick
 if "%URANIUS_SCENARIO_CHOICE%"=="5" set URANIUS_PLAYABLE_SCENARIO=quick-ai
 if "%URANIUS_SCENARIO_CHOICE%"=="6" set URANIUS_PLAYABLE_SCENARIO=tour3
 if "%URANIUS_SCENARIO_CHOICE%"=="7" set URANIUS_PLAYABLE_SCENARIO=tour3
+if "%URANIUS_SCENARIO_CHOICE%"=="8" set URANIUS_PLAYABLE_SCENARIO=quick-ai
+if "%URANIUS_SCENARIO_CHOICE%"=="9" set URANIUS_PLAYABLE_SCENARIO=mixed
 set URANIUS_PLAYABLE_OPPONENT_MODE=managers
 if "%URANIUS_SCENARIO_CHOICE%"=="5" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
 if "%URANIUS_SCENARIO_CHOICE%"=="7" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
+if "%URANIUS_SCENARIO_CHOICE%"=="8" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
+if "%URANIUS_SCENARIO_CHOICE%"=="9" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
 if not defined URANIUS_PLAYABLE_SCENARIO (
   echo Invalid choice. No server started.
   exit /b 2
 )
+
+if "%URANIUS_SCENARIO_CHOICE%"=="8" set /p "URANIUS_PLAYABLE_FIELD_SIZE=Field size (20, 50, 100, 150, 200):"
+if "%URANIUS_SCENARIO_CHOICE%"=="9" set /p "URANIUS_PLAYABLE_FIELD_SIZE=Field size (20, 50, 100, 150, 200):"
 
 if "%URANIUS_PLAYABLE_SCENARIO%"=="flat" (
   set /p "URANIUS_PLAYABLE_DISTANCE_KM=Distance in km, 100-250, blank for scenario default:"

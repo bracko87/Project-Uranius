@@ -13,6 +13,7 @@ const fail: (ok: unknown, message: string) => asserts ok = (ok, message) => { if
 const provenance = 'synthetic_review_fixture' as const
 
 export const PLAYABLE_TEAMS = Object.freeze([id(9101), id(9102)])
+export const PLAYABLE_TEAM_POOL = Object.freeze(Array.from({ length: 20 }, (_, index) => id(9101 + index)))
 export const PLAYABLE_MANAGERS = Object.freeze([id(9001), id(9002)])
 export const PLAYABLE_SCENARIOS = Object.freeze({
   quick: Object.freeze({ name: 'Quick mixed single-day playtest', distanceKm: 4, minimumDistanceKm: 4, maximumDistanceKm: 4 }),
@@ -69,8 +70,12 @@ function courseForScenario(scenario: PlayableScenario, distanceKm: number) {
     corners: [{ fromKm: distanceKm * .45, toKm: distanceKm * .455, radius: 16 }], wetFromSecond: 3600,
   }
 }
-export function playableRoster() {
-  return PLAYABLE_TEAMS.flatMap((teamId, teamIndex) => Array.from({ length: 10 }, (_, index) => {
+export function playableRoster(teamIds: readonly string[] = PLAYABLE_TEAM_POOL) {
+  fail(Array.isArray(teamIds) && teamIds.length > 0 && teamIds.every(teamId => PLAYABLE_TEAM_POOL.includes(teamId)) &&
+    new Set(teamIds).size === teamIds.length, 'synthetic roster team selection is invalid')
+  return teamIds.flatMap(teamId => {
+    const teamIndex = PLAYABLE_TEAM_POOL.indexOf(teamId)
+    return Array.from({ length: 10 }, (_, index) => {
     const number = 9200 + teamIndex * 10 + index
     const strength = 62 + ((index * 7 + teamIndex * 3) % 31)
     return { riderId: id(number), teamId, riderName: `Playtest rider ${teamIndex * 10 + index + 1}`,
@@ -78,17 +83,22 @@ export function playableRoster() {
       attributes: { flat: strength, sprint: 58 + index * 3, climbing: 60 + ((index * 11) % 34), stamina: 68 + index * 2,
         resistance: 70 + index, recovery: 60 + ((index * 5) % 35), acceleration: 60 + ((index * 4) % 34),
         teamwork: 65 + index, timeTrial: 62 + index * 2, raceIq: 65 + ((index * 3) % 30) } }
-  }))
+  })
+  })
 }
 
 export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId: string; runId: string; ownerByTeam: Record<string,string>;
-  selections: Record<string,readonly string[]>; scheduleDate: string; scenario?: string; distanceKm?: number }>): CombinedFullScaleEvidence {
+  selections: Record<string,readonly string[]>; scheduleDate: string; scenario?: string; distanceKm?: number; teamIds?: readonly string[] }>): CombinedFullScaleEvidence {
+  const teamsInRace = input.teamIds ?? PLAYABLE_TEAMS
+  fail(Array.isArray(teamsInRace) && teamsInRace.length >= 2 && teamsInRace.length <= PLAYABLE_TEAM_POOL.length &&
+    teamsInRace.every(teamId => PLAYABLE_TEAM_POOL.includes(teamId)) && new Set(teamsInRace).size === teamsInRace.length,
+    'race team identities are invalid')
   const all = playableRoster(), riderById = new Map(all.map(r => [r.riderId, r]))
-  const selectedIds = PLAYABLE_TEAMS.flatMap(teamId => input.selections[teamId] ?? [])
-  fail(selectedIds.length >= 4 && selectedIds.length <= 20 && new Set(selectedIds).size === selectedIds.length &&
+  const selectedIds = teamsInRace.flatMap(teamId => input.selections[teamId] ?? [])
+  fail(selectedIds.length >= teamsInRace.length * 2 && selectedIds.length <= teamsInRace.length * 10 && new Set(selectedIds).size === selectedIds.length &&
     selectedIds.every(riderId => riderById.has(riderId)), 'every team must select 2..10 unique synthetic riders')
   const selected = selectedIds.map(riderId => riderById.get(riderId)!)
-  const teams = PLAYABLE_TEAMS.map((teamId, index) => {
+  const teams = teamsInRace.map((teamId, index) => {
     const members = selected.filter(rider => rider.teamId === teamId)
     fail(members.length >= 2 && members.length <= 10, 'each team must enter 2..10 riders')
     return { teamId, teamName: `Sandbox team ${index + 1}`, captainRiderId: members.find(r => r.role === 'captain')?.riderId ?? members[0].riderId,
@@ -119,7 +129,7 @@ export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId:
   stage.riders = selected.map(rider => ({ ...rider, condition: readiness.receipt.rows.find((row: any) => row.riderId === rider.riderId)!.condition }))
   validateStageInput(stage)
   const owners = input.ownerByTeam
-  fail(PLAYABLE_TEAMS.every(teamId => typeof owners[teamId] === 'string'), 'server-owned synthetic owner map is incomplete')
+  fail(teamsInRace.every(teamId => typeof owners[teamId] === 'string'), 'server-owned synthetic owner map is incomplete')
   return {
     provenance, mode: COMBINED_FULL_SCALE_POLICY.id, physicalMode: 'bk3', topologyPolicy: COMBINED_FULL_SCALE_POLICY,
     stage,
@@ -160,7 +170,7 @@ export function openPlayableRuntime(args: Readonly<{ evidence: CombinedFullScale
   const owner: AuthoritativeOfflineRaceSession = createAuthoritativeOfflineRaceSession({ evidence: args.evidence, runId: args.runId,
     scheduledStartMs: args.scheduledStartMs, leaseDurationMs: 120_000, workerIds: [args.workerId], now: () => Date.now(),
     ...(args.restore ? { restoreCheckpoint: args.restore } : {}) })
-  const lease = owner.claim(args.workerId, owner.readSnapshot().stateVersion)
+  let lease = owner.claim(args.workerId, owner.readSnapshot().stateVersion)
   const owners = args.evidence.tacticalAuthority!.ownerByTeam
   const hub = new OfflineMultiplayerRaceHub(owner, { distanceKm: args.evidence.stage.distanceKm,
     roster: args.evidence.stage.riders.map(rider => ({ riderId: rider.riderId, teamId: rider.teamId, displayName: rider.riderName })),
@@ -173,5 +183,8 @@ export function openPlayableRuntime(args: Readonly<{ evidence: CombinedFullScale
     const ack = hub.submitCommand(clientId, { commandId: row.commandId, riderId: row.riderId, kind: row.kind, payload: row.payload })
     fail(ack.status === 'queued' || ack.status === 'applied', 'persisted pending command failed deterministic restoration')
   }
-  return Object.freeze({ owner, lease, hub, clientByManager })
+  return Object.freeze({ owner, get lease() { return lease }, renew(expectedStateVersion: number) {
+    lease = owner.renew(lease, expectedStateVersion)
+    return lease
+  }, hub, clientByManager })
 }

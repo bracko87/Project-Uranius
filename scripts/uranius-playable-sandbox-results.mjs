@@ -99,7 +99,7 @@ export function buildPlayableSandboxResults({ evidence, receipt, managerByTeam, 
       participantId: row.riderId ?? `team:${row.teamId}`, teamId: row.teamId,
       seconds: row.totalTimeSeconds ?? null, points: row.points ?? null })
   }
-  const notifications = Object.values(managerByTeam).map(managerId => ({ managerId, kind: 'sandbox_race_complete',
+  const notifications = [...new Set(Object.values(managerByTeam))].map(managerId => ({ managerId, kind: 'sandbox_race_complete',
     payload: { raceId, stageId, receiptHash: receipt.hash ?? null } }))
   return Object.freeze({ version: PLAYABLE_RESULTS_POLICY.version, provenance: PLAYABLE_RESULTS_POLICY.provenance,
     raceId, stageId, openingDate, authority: Object.freeze({ official: false, production: false, hosted: false }),
