@@ -1660,17 +1660,17 @@ Prepared and validated—but **did not execute**—the deterministic full Grand 
 cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
 call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusCombinedMultistageAccountingAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\multistage-c3a.mjs
 call ..\node_modules\.bin\esbuild.cmd .\tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes-c3a.mjs
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1 -MonitorSelfTest
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1 -Baseline
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scriptsun-uranius-bk6-c2-stress.ps1 -MonitorSelfTest
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scriptsun-uranius-bk6-c2-stress.ps1 -Baseline
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scriptsun-uranius-bk6-c2-stress.ps1
 node .bk6-test-build\multistage-c3a.mjs --offline-only --bk6-only
 node .bk6-test-build\multistage-c3a.mjs --offline-only --three-stage-only
 node .bk6-test-build\multistage-c3a.mjs --offline-only --otl-floor-only
 node .bk6-test-build\legacy-hashes-c3a.mjs
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1 -PrepareGrandTour
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scriptsun-uranius-bk6-c2-stress.ps1 -PrepareGrandTour
 ```
 
-After the owner elects to perform the separately authorized full Grand Tour benchmark, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1 -GrandTour`. **That command was not run for this assignment.**
+After the owner elects to perform the separately authorized full Grand Tour benchmark, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scriptsun-uranius-bk6-c2-stress.ps1 -GrandTour`. **That command was not run for this assignment.**
 
 ## BK6-C.3A targeted storage and completion-reporting correction (2026-12-09)
 
@@ -1696,7 +1696,7 @@ git diff --check
 git show --check --oneline HEAD
 ```
 
-The future full Grand Tour command remains `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1 -GrandTour`; it is opt-in and was not run.
+The future full Grand Tour command remains `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scriptsun-uranius-bk6-c2-stress.ps1 -GrandTour`; it is opt-in and was not run.
 
 ## BK6-C.1 independent accounting audit hardening (2026-12-09)
 
@@ -1798,7 +1798,7 @@ call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedMultistageAccountingA
 node .bk6-test-build\multistage-c2-stress.mjs --offline-only --bk6-only
 node .bk6-test-build\multistage-c2-stress.mjs --offline-only --audit-only
 node .bk6-test-build\multistage-c2-stress.mjs --offline-only --otl-floor-only
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\run-uranius-bk6-c2-stress.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scriptsun-uranius-bk6-c2-stress.ps1
 call ..\node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes-c2.mjs
 node .bk6-test-build\legacy-hashes-c2.mjs
 git diff --check
@@ -1931,8 +1931,8 @@ The serialization file is intentionally CRLF. Git's default whitespace checker h
 
 ```cmd
 cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-043bk4-review\.uranius-043bk6-review
-call ..\node_modules\.bin\esbuild.cmd tests\uraniusReceiptStructuralEqualityAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\receipt-equality.mjs
-node .bk6-test-build\receipt-equality.mjs
+call ..\node_modules\.bin\esbuild.cmd tests\uraniusReceiptStructuralEqualityAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-buildeceipt-equality.mjs
+node .bk6-test-buildeceipt-equality.mjs
 call ..\node_modules\.bin\esbuild.cmd tests\uraniusCombinedFullScalePhysicsAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\bk6-focused.mjs
 node .bk6-test-build\bk6-focused.mjs --offline-only --profile-10km
 call ..\node_modules\.bin\esbuild.cmd tests\uraniusCanonicalHashFastPathAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\canonical-hash.mjs
@@ -2355,7 +2355,7 @@ call scripts\start-uranius-playable-sandbox.cmd
 Open `http://127.0.0.1:4179/`; use `manager-a` or `manager-b` with the first-run password printed in the startup terminal. Save it privately. Select and lock 2–10 riders; both teams must lock before starting. Advance ticks, try the five command controls, complete the race and inspect results/credits. Stop the foreground server with Ctrl+C. For the existing multistage offline accounting scenario:
 
 ```cmd
-call scripts\run-uranius-multistage-test.cmd
+call scriptsun-uranius-multistage-test.cmd
 ```
 
 ## 2026-12-13 playable sandbox acceleration follow-up
@@ -2388,7 +2388,7 @@ cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-bl5bl6-review
 call scripts\start-uranius-realistic-sandbox.cmd
 ```
 
-Open `http://127.0.0.1:4179/`. Sign in as `manager-a` or `manager-b`; on first initialization the terminal prints that account's random password once, which must be saved privately. Each manager selects 2..10 riders from their own synthetic ten-rider roster; both must lock before the shared race starts. Use the supported command menu and observe authoritative position/speed/energy/group/events. Quick mode advances manually; realistic mode defaults to server-side tick playback at 1000 ms, configurable in the launcher. Ctrl+C stops the foreground service. Restart using the same launch command to recover the existing local SQLite race/checkpoint. To erase/reset all local scenarios and rotate credentials, stop the server, run `call scripts\reset-uranius-playable-sandbox.cmd`, and type `RESET LOCAL PLAYTEST DATA`; verify the printed backup path before restarting.
+Open `http://127.0.0.1:4179/`. Sign in as `manager-a` or `manager-b`; on first initialization the terminal prints that account's random password once, which must be saved privately. Each manager selects 2..10 riders from their own synthetic ten-rider roster; both must lock before the shared race starts. Use the supported command menu and observe authoritative position/speed/energy/group/events. Quick mode advances manually; realistic mode defaults to server-side tick playback at 1000 ms, configurable in the launcher. Ctrl+C stops the foreground service. Restart using the same launch command to recover the existing local SQLite race/checkpoint. To erase/reset all local scenarios and rotate credentials, stop the server, run `call scriptseset-uranius-playable-sandbox.cmd`, and type `RESET LOCAL PLAYTEST DATA`; verify the printed backup path before restarting.
 
 ### Reproduce exact-base TypeScript diagnostic parity
 
@@ -2408,3 +2408,35 @@ node scripts\compare-uranius-diagnostics.mjs .uranius-local\typescript-base-diag
 Final verification refresh after hardening the scenario allow-list and waiting for any automatic tick before graceful close: local runtime/UI build and sandbox tests **12/12 pass**; BL4A/B/C UI/C HTTP/D focused acceptance **5/5 pass**; historical BK2/BK3/BK4 hashes **3/3 exact** (`72635c295073dc23`, `759b80c5036471bb`, `a2766d3c06125cd1`); `npm.cmd run build` exited **0** with translation checks passing. Exact-base TypeScript 5.9.3 comparison at base `c65fee2eb4ef92174f2d3d8158078834ab437b0e`, Node v24.23.0, same config/dependencies and 8 GiB limit: **2,485 base / 2,485 review**, normalized additions **0**, removals **0**, changed-file diagnostics **0**. Both tsc invocations exit 2 due inherited diagnostics; this is parity, not a clean typecheck. The first review pass identified two TS2339 errors in the new UI state contract; those were corrected before the final comparison. The complete 37-suite matrix was not repeated for this partial follow-up, and BL5/BL6 mandatory final acceptance has not passed. Natural/long full-distance benchmarks and the Grand Tour were not run.
 
 Final regression update: after the playable scenario/runtime changes, the complete inherited 37-suite offline physical matrix was rerun and passed **37/37**. This supersedes the earlier sentence above stating that the matrix was not repeated. The new realistic scenarios remain first-tick-only evidence; the update does not establish full-distance completion or acceptance.
+
+## 2026-12-14 - full-distance private playable races
+
+An explicit opt-in test used the real 20-rider playable roster and the canonical BK6/BK3 engine for all requested routes. Each direct full receipt passed `auditCombinedFullScaleReceipt`, which includes deterministic replay. A second incremental path applied an actual one-tick effort command, advanced with the authoritative BL4 owner/hub, interrupted at at least 50% progress, restored from the versioned checkpoint and finished with exact receipt equality against the uninterrupted direct receipt. A batch-16 execution also produced the same receipt as batch-1. All 20 riders were classified on each stage and two manager clients polled the ordered event stream.
+
+| Scenario | Distance | Ticks / splits / contacts / incidents | Classification | Receipt bytes | Direct generation | Independent audit + replay | Checkpoint bytes / restore | Two-client event bytes / poll p50 | Sampled peak RSS / heap |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| Flat | 150 km | 716 / 2 / 0 / 0 | 20/20 | 20,160,887 | 1,474.7 ms | 3,971.5 ms | 9,742,097 / 849.4 ms | 4,899,522 / 0.092 ms | 409.2 / 264.4 MiB |
+| Mountain | 160 km | 817 / 3 / 0 / 0 | 20/20 | 24,263,347 | 1,671.1 ms | 3,979.1 ms | 12,066,128 / 1,127.1 ms | 5,742,586 / 0.099 ms | 863.2 / 683.3 MiB |
+| Mixed | 180 km | 875 / 3 / 0 / 0 | 20/20 | 25,799,421 | 1,945.2 ms | 4,150.4 ms | 12,303,991 / 1,078.8 ms | 6,106,996 / 0.080 ms | 1,004.0 / 717.1 MiB |
+
+Memory figures are maxima sampled at tick boundaries and are not OS-polled peak RSS. Synchronization figures are local hub poll CPU and serialized event bytes, not browser/network throughput. No race produced a contact or incident in these scenarios. The test did not wait for multihour full-distance autoplay at two wall-clock cadences; it proved batch-1/batch-16 physical receipt invariance. The existing HTTP autoplay test observes server-driven progression at 250 ms, and playback scheduling remains outside frozen physics evidence.
+
+Reproduce from Windows CMD:
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-bl5bl6-review
+node_modules\@esbuild\win32-x64\esbuild.exe .\tests\uraniusPlayableFullDistanceAcceptance.ts --bundle --platform=node --format=esm --outfile=.uranius-local\uraniusPlayableFullDistanceAcceptance.mjs
+node --max-old-space-size=4096 .uranius-local\uraniusPlayableFullDistanceAcceptance.mjs --full-distance-opt-in
+```
+
+This continuation leaves earlier quick-race and source-policy observations intact. The original financial snapshot is still unavailable, ITT and interactive tours remain unsupported, fatigue and actual seconds gaps remain unavailable, and no BL5/BL6 acceptance or checklist PASS is claimed.
+
+## 2026-12-14 follow-up verification and original-policy source review
+
+The focused local sandbox suite passed **12/12**. Production build and translation validation passed when run with access to the isolated worktree's local dependency junction. Historical receipt hashes passed **3/3**: BK2 `72635c295073dc23`, BK3 `759b80c5036471bb`, BK4 `a2766d3c06125cd1`. The previously run full-distance opt-in completed for all three profiles, and the complete 37-suite offline physical matrix passed earlier in this continuation. No physics/runtime source changed after those runs; this follow-up added the full-distance acceptance source and documentation. `git diff --check` passes after normalizing only appended line endings.
+
+The original-finance review was refined after locating ordinary award adapter-plan and wrapper definitions in the baseline SQL archive. It now distinguishes those guarded orchestration bodies from missing canonical award/payment dependencies and missing authoritative private configuration/input rows. The archived source does not contain a definition of `generate_race_prize_awards_v1`; repository search found references and ACL statements only. No ordinary payout values or taxes were inferred from youth-specific migrations. See `database/reconstruction/worker/043BL5_ORIGINAL_FINANCIAL_POLICY_EVIDENCE_GAP.md`.
+
+Exact-base TypeScript 5.9.3 diagnostic comparison was rerun after adding the full-distance test source. On base `c65fee2eb4ef92174f2d3d8158078834ab437b0e` and review, under Node `v24.23.0`, identical dependencies/configuration and `--max-old-space-size=8192 --noEmit --incremental false --pretty false --noErrorTruncation`, each side produced **2,485 diagnostics** and exited **2**. Full normalized diagnostic multiset comparison: **0 added, 0 removed**, changed-file diagnostics **0**. This confirms parity only; full-project TypeScript remains non-clean.
+
+The sandbox remains single-day only. Interactive multistage UI, ITT, verified fatigue/time-gap reporting and original-rule financial settlement remain outstanding. Formal checklist stays **49/60** and owner acceptance stays **338/338**; no BL5/BL6 PASS is claimed.

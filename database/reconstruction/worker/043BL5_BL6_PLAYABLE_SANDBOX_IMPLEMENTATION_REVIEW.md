@@ -16,7 +16,7 @@ Read-only inspection of the committed 032/037/038 reviews and archived SQL confi
 
 - Supported from the local scenario launcher: quick, flat, mountain, and mixed mass-start road races. The test packet includes dynamic weather, course geometry and surface schedules where relevant. Only their first physical tick was exercised in this continuation; complete long-distance generation, independent audit/replay, performance, and award reconciliation remain unverified.
 - Individual time trial is rejected at admission because BK6's current path does not model staggered starts. It is not approximated by a mass-start road race.
-- Interactive multistage UI/session progression is not implemented. The verified three-stage accounting test remains available separately through `scripts\run-uranius-multistage-test.cmd`; it does not represent a playable manager-facing tour.
+- Interactive multistage UI/session progression is not implemented. The verified three-stage accounting test remains available separately through `scriptsun-uranius-multistage-test.cmd`; it does not represent a playable manager-facing tour.
 - Live position, speed, distance, energy, groups, events and commands remain from authoritative BL4/BK6 state. Fatigue and time-gap seconds remain explicitly unavailable. Five supported commands remain unchanged.
 - Full BL5/BL6 acceptance and conditional acceptance/merge have not occurred. Owner acceptance remains 338/338 and formal project progress remains 49/60.
 
@@ -71,7 +71,7 @@ Three-stage offline test scenario:
 
 ```cmd
 cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-bl5bl6-review
-call scripts\run-uranius-multistage-test.cmd
+call scriptsun-uranius-multistage-test.cmd
 ```
 
 For a double-clickable quick/manual launcher use `START_URANIUS_PLAYABLE_SANDBOX.cmd` in the worktree root. For flat/mountain/mixed profiles use `call scripts\start-uranius-realistic-sandbox.cmd`; it prompts for profile, distance, and automatic playback interval. To reset and rotate both locally printed passwords, stop the server with Ctrl+C, then run `call scripts\reset-uranius-playable-sandbox.cmd` and type `RESET LOCAL PLAYTEST DATA`. It leaves an integrity-checked backup under `.uranius-local\backups`. Restart with the desired launcher. If passwords are lost, the reset/recreate procedure is the current recovery method.
@@ -89,4 +89,24 @@ Use `quick`, `flat`, `mountain`, or `mixed`; set autoplay to `0` for manual tick
 
 ## Release status
 
-This branch makes the first genuinely interactive, private, local race test possible. It does not complete BL5 financial-rule reconstruction or the complete BL6 product lifecycle. Current preview is one short single-day race; it has no hosted identity, no interactive multistage lifecycle, no durable multi-process worker, and no verified time-gap/fatigue display. Conditional BL5/BL6 owner acceptance and merge remain separate review gates. No push, pull request, merge or deployment was performed.
+This branch makes the first genuinely interactive, private, local race test possible. It does not complete BL5 financial-rule reconstruction or the complete BL6 product lifecycle. The 4 km quick race and the documented 20-rider full-distance profiles are single-day scenarios; there is no hosted identity, interactive multistage lifecycle, durable multi-process worker, or verified time-gap/fatigue display. Conditional BL5/BL6 owner acceptance and merge remain separate review gates. No push, pull request, merge or deployment was performed.
+
+## 2026-12-14 full-distance playable verification
+
+The added opt-in acceptance command runs the actual 20-rider roster through the ordinary BK6/BK3 engine for the three requested full distances. For each profile it generates a direct receipt, independently audits it (including mandatory deterministic replay), checks a batch-16 incremental receipt against that exact output, then runs the BL4 owner/hub path with a real effort command, polls two manager event streams, interrupts at at least 50% progress, restores the versioned checkpoint and completes. The restored owner receipt is structurally identical to the direct audited receipt; classification contains all 20 riders, and the command has an applied physical effect. All fixtures completed without a contact or incident, so those lifecycle events are not demonstrated here.
+
+| Scenario | Distance | Ticks / splits / contacts / incidents | Classification | Receipt bytes | Direct generation | Independent audit + replay | Checkpoint bytes / restore | Two-client event bytes / poll p50 | Sampled peak RSS / heap |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| Flat | 150 km | 716 / 2 / 0 / 0 | 20/20 | 20,160,887 | 1,474.7 ms | 3,971.5 ms | 9,742,097 / 849.4 ms | 4,899,522 / 0.092 ms | 409.2 / 264.4 MiB |
+| Mountain | 160 km | 817 / 3 / 0 / 0 | 20/20 | 24,263,347 | 1,671.1 ms | 3,979.1 ms | 12,066,128 / 1,127.1 ms | 5,742,586 / 0.099 ms | 863.2 / 683.3 MiB |
+| Mixed | 180 km | 875 / 3 / 0 / 0 | 20/20 | 25,799,421 | 1,945.2 ms | 4,150.4 ms | 12,303,991 / 1,078.8 ms | 6,106,996 / 0.080 ms | 1,004.0 / 717.1 MiB |
+
+Memory values are maximum `process.memoryUsage()` samples taken at tick boundaries and heap samples in the same interval; they are not OS-polled peak RSS. The full-distance test compared batch sizes 1 and 16 and found exact receipt equality. It did not wait for two different wall-clock autoplay intervals over the complete multihour simulated stages; auto progression itself is covered by the focused HTTP test at 250 ms, and the UI/server cadence remains external to frozen physics inputs. Two-client synchronization measurements are local `hub.poll` processing and JSON event bytes, not browser/network throughput. The direct full-stage auditor invoked one deterministic replay per receipt.
+
+### Reproduction
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-bl5bl6-review
+node_modules\@esbuild\win32-x64\esbuild.exe .\tests\uraniusPlayableFullDistanceAcceptance.ts --bundle --platform=node --format=esm --outfile=.uranius-local\uraniusPlayableFullDistanceAcceptance.mjs
+node --max-old-space-size=4096 .uranius-local\uraniusPlayableFullDistanceAcceptance.mjs --full-distance-opt-in
+```
