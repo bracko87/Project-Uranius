@@ -413,6 +413,12 @@ export type CombinedFullScaleCheckpoint=Readonly<{
  checkpointVersion:'043BL3B_bk6_tick_checkpoint_v1'|'043BL3C_bk6_tactical_checkpoint_v2';raceId:string;stageId:string;evidenceSha256:string
  completedTicks:number;nextTickSecond:number;runtime:Readonly<any>;checkpointSha256:string
 }>
+/** Local-store checkpoint envelope. Finalized tick evidence is held in the
+ * transactionally appended race tick journal and expanded before restore. */
+export type CombinedFullScaleArchivedCheckpoint=Readonly<{
+ storageVersion:'043BL6_tick_archive_checkpoint_v1';checkpoint:Readonly<Omit<CombinedFullScaleCheckpoint,'checkpointSha256'|'runtime'> & {runtime:Readonly<any>}>;
+ tickCount:number;storageSha256:string
+}>
 export type CombinedFullScaleTacticalCheckpoint=Readonly<Omit<CombinedFullScaleCheckpoint,'checkpointVersion'|'runtime'> & {
  checkpointVersion:'043BL3C_bk6_tactical_checkpoint_v2';runtime:Readonly<any>
 }>
@@ -423,6 +429,7 @@ export interface CombinedFullScalePhysicsSession{
  getCurrentState():CombinedFullScaleSessionState
  isComplete():boolean
  createCheckpoint():CombinedFullScaleCheckpoint
+ createArchivedCheckpoint():CombinedFullScaleArchivedCheckpoint
  submitTacticalCommand(command:BK6TacticalCommandSubmission):Readonly<{accepted:boolean;reason:string|null;revision:number}>
  getTacticalCommandHistory():readonly BK6TacticalCommandRecord[]
  getTacticalCommandDecisions():readonly BK6TacticalCommandDecision[]
@@ -1651,20 +1658,26 @@ function createCombinedFullScalePhysicsSessionInternal(input:CombinedFullScaleEv
   finalReceipt={...value,evidence:e,hash:deterministicHashValue(value)}
   return structuredClone(finalReceipt)
  }
-   const createCheckpoint=():CombinedFullScaleCheckpoint=>{
+   const checkpointValue=(includeHistory:boolean):CombinedFullScaleCheckpoint=>{
    bk2Fail(core===null,'a completed race does not need a resumable checkpoint')
-   const snap=currentCapture?currentCapture(true):captured??openingState
+   const snap=currentCapture?currentCapture(includeHistory):captured??openingState
    const incident=snap.incident?{...snap.incident,teams:[...snap.incident.teams.entries()]}:null
     const hasTacticalHistory=!!tacticalRuntime&&(tacticalRuntime.submissions.length>0||tacticalRuntime.records.length>0||tacticalRuntime.decisions.length>0)
     const commandState=hasTacticalHistory?{submissions:tacticalRuntime!.submissions,pending:tacticalRuntime!.pending,records:tacticalRuntime!.records,
      decisions:tacticalRuntime!.decisions,appliedIds:[...tacticalRuntime!.appliedIds],sequenceIds:[...tacticalRuntime!.sequenceIds],riderTickKeys:[...tacticalRuntime!.riderTickKeys]}:undefined
     const runtimeState=checkpointJsonValue({groups:snap.groups,crosswindCooldown:snap.crosswindCooldown,finishedAt:snap.finishedAt,terminalEnergy:snap.terminalEnergy,
-     usedIds:snap.usedIds,ticks:snap.ticks??[],guard:snap.guard??completedTicks,incident,randomState:{algorithm:'none' as const,version:1 as const},
+     usedIds:snap.usedIds,ticks:includeHistory?(snap.ticks??[]):[],guard:snap.guard??completedTicks,incident,randomState:{algorithm:'none' as const,version:1 as const},
      ...(commandState?{tacticalCommands:commandState}:{})})
     const body={checkpointVersion:(hasTacticalHistory?'043BL3C_bk6_tactical_checkpoint_v2':'043BL3B_bk6_tick_checkpoint_v1') as CombinedFullScaleCheckpoint['checkpointVersion'],
      raceId:e.stage.raceId,stageId:e.stage.stageId,
-    evidenceSha256:deterministicHashValue(e),completedTicks:runtimeState.ticks.length,nextTickSecond:snap.second,runtime:runtimeState}
+    evidenceSha256:deterministicHashValue(e),completedTicks:completedTicks,nextTickSecond:snap.second,runtime:runtimeState}
    return structuredClone({...body,checkpointSha256:deterministicHashValue(body)})
+  }
+  const createCheckpoint=():CombinedFullScaleCheckpoint=>checkpointValue(true)
+  const createArchivedCheckpoint=():CombinedFullScaleArchivedCheckpoint=>{
+   const checkpoint=checkpointValue(false),{checkpointSha256:_compactDigest,...body}=checkpoint
+   const archive={storageVersion:'043BL6_tick_archive_checkpoint_v1' as const,checkpoint:body,tickCount:completedTicks}
+   return structuredClone({...archive,storageSha256:deterministicHashValue(archive)})
   }
  return {
   advanceTicks(maxTicks=1){bk2Fail(Number.isSafeInteger(maxTicks)&&maxTicks>0&&maxTicks<=100000,'BK6 tick batch must be a positive bounded integer')
@@ -1690,7 +1703,7 @@ function createCombinedFullScalePhysicsSessionInternal(input:CombinedFullScaleEv
    getTacticalCommandHistory(){return structuredClone(tacticalRuntime?.records??[])},
    getTacticalCommandDecisions(){return structuredClone(tacticalRuntime?.decisions??[])},
   isComplete(){return core!==null},
-   createCheckpoint,
+   createCheckpoint,createArchivedCheckpoint,
   finalize,
  }
 }
@@ -1873,6 +1886,24 @@ function validateCombinedFullScaleCheckpoint(e:CombinedFullScaleEvidence,checkpo
 export function restoreCombinedFullScalePhysicsSession(evidence:CombinedFullScaleEvidence,checkpoint:CombinedFullScaleCheckpoint):CombinedFullScalePhysicsSession{
  const frozen=structuredClone(evidence),resume=validateCombinedFullScaleCheckpoint(frozen,checkpoint)
  return createCombinedFullScalePhysicsSessionInternal(frozen,resume)
+}
+/** Rebuilds the ordinary, fully validated BK6 checkpoint from its compact local
+ * state envelope and contiguous, separately hash-checked finalized tick rows. */
+export function expandCombinedFullScaleArchivedCheckpoint(archive:CombinedFullScaleArchivedCheckpoint,
+ ticks:readonly unknown[]):CombinedFullScaleCheckpoint{
+ function failArchive(condition:unknown,message:string):asserts condition{if(!condition)throw new Error(`BK6 tick archive ${message}`)}
+ failArchive(archive!==null&&typeof archive==='object','is missing or malformed')
+ const {storageSha256,...archiveBody}=archive as any
+ failArchive(archive?.storageVersion==='043BL6_tick_archive_checkpoint_v1'&&Number.isSafeInteger(archive.tickCount)&&archive.tickCount>=0&&
+  Array.isArray(ticks)&&ticks.length===archive.tickCount,'is missing, malformed or unsupported')
+ failArchive(storageSha256===deterministicHashValue(archiveBody),'storage digest mismatch')
+ const compact=archive.checkpoint as any
+ failArchive(compact&&compact.completedTicks===archive.tickCount&&compact.runtime?.ticks?.length===0&&
+  Number.isFinite(compact.nextTickSecond),'state counters do not match the journal')
+ const body={...compact,runtime:{...compact.runtime,ticks:structuredClone(ticks)}}
+ const checkpoint={...body,checkpointSha256:deterministicHashValue(body)} as CombinedFullScaleCheckpoint
+ failArchive(checkpoint.runtime.ticks.length===checkpoint.completedTicks,'expanded tick count is inconsistent')
+ return structuredClone(checkpoint)
 }
 /** Full-scale compatibility entry point drains the incremental session through
  * the same tick path used by offline resume and tactical-command packages. */

@@ -146,11 +146,13 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
         preparation:{teamRiders:Object.fromEntries(activeTeamIds.map(teamId=>[teamId,roster.filter(r=>r.teamId===teamId).map(r=>r.riderId)])),
           selections:Object.fromEntries(aiTeamIds.map(teamId=>[teamId,roster.filter(r=>r.teamId===teamId).slice(0,fieldSize===undefined?5:10).map(r=>r.riderId)]))}})
     }
-    const rows=store.campaignsForTour(baseRaceId)
+    const rows=store.tourCampaignsForSummary(baseRaceId)
     if(rows.length!==3||rows.some((row,index)=>row.schedule.stageNumber!==index+1||row.schedule.opponentMode!==opponentMode||row.schedule.fieldSize!==fieldSize)||
       rows.reduce((sum,row)=>sum+row.schedule.distanceKm,0)!==(realistic?400:12))
       throw new Error('Stored short-tour schedule is incomplete, reordered, or uses another opponent mode')
-    campaign=rows.find(row=>row.status!=='completed')??rows.at(-1)
+    const activeCampaignSummary=rows.find(row=>row.status!=='completed')??rows.at(-1)
+    campaign=activeCampaignSummary?store.campaign(activeCampaignSummary.raceId):null
+    if(!campaign)throw new Error('Stored tour stage could not be loaded from its validated summary')
     if(campaign.schedule.sportingPolicy&&JSON.stringify(campaign.schedule.sportingPolicy)!==JSON.stringify(tourSportingPolicy))
       throw new Error('Stored tour sporting policy differs from this launch; use its original policy or the safe local reset')
     raceId=campaign.raceId;stageId=campaign.stageId
@@ -172,9 +174,12 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     throw new Error('Saved race opponent mode/field size differs; choose its original launch option or use the safe local reset')
 
   let runtime = null, storeWorker = null, runtimeEventCursor = 0
+  const executionMetrics = { ticks: 0, physicalTickMs: 0, checkpointGenerationMs: 0, snapshotProjectionMs: 0,
+    transitionPersistenceMs: 0, maximumCheckpointBytes: 0, maximumPhysicalTickMs: 0, maximumTickApiMs: 0 }
   if (campaign.status==='running' || campaign.status==='interrupted') {
-    if (!campaign.evidence || !campaign.checkpoint || playableStoreDigest(campaign.evidence)!==campaign.evidenceSha256 ||
-        playableStoreDigest(campaign.checkpoint)!==campaign.checkpointSha256) throw new Error('Persisted race evidence/checkpoint integrity is invalid; refusing recovery')
+    const evidenceIntegrityValid=!!campaign.evidence&&playableStoreDigest(campaign.evidence)===campaign.evidenceSha256
+    const checkpointIntegrityValid=!!campaign.checkpoint&&playableStoreDigest(campaign.checkpoint)===campaign.checkpointSha256
+    if(!evidenceIntegrityValid||!checkpointIntegrityValid)throw new Error(`Persisted race recovery integrity failed (evidencePresent=${!!campaign.evidence},evidence=${evidenceIntegrityValid},checkpointPresent=${!!campaign.checkpoint},checkpoint=${checkpointIntegrityValid}); refusing recovery`)
     storeWorker=store.claimWorker(raceId,randomUUID(),now(),workerLeaseMs)
     runtime = await openRuntime(campaign,storeWorker)
     const current=runtime.owner.readSnapshot(),cp=runtime.owner.readCheckpoint()
@@ -212,7 +217,9 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   }
   async function openRuntime(row,worker) {
     const module=await runtimeModule(), cursors=store.commandSequenceState(row.raceId)
-    const checkpoint= row.checkpoint
+    let checkpoint=row.checkpoint
+    if(checkpoint?.storageVersion==='043BL6_tick_archive_checkpoint_v1')
+      checkpoint=module.expandPlayableArchivedCheckpoint(checkpoint,store.tickEvidence(row.raceId,checkpoint.tickCount))
     return module.openPlayableRuntime({ evidence:row.evidence,runId:row.runId,scheduledStartMs:row.schedule.scheduledStartMs,
       workerId:worker.workerId,restore:checkpoint?{checkpoint,stateVersion:row.stateVersion,fencingToken:worker.epoch}:undefined,
       initialEventSequence:cursors.event,initialCommandSequence:cursors.command,pending:store.pendingCommands(row.raceId) })
@@ -227,7 +234,7 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     const plan=buildPlayableSandboxResults({ evidence:row.evidence,receipt,managerByTeam:managerByTeam(),openingDate:row.schedule.date,sportingProjection })
     let tourConditionCarryover=null
     if(row.schedule.tourId&&row.schedule.stageNumber<row.schedule.totalStages){
-      const rows=store.campaignsForTour(row.schedule.tourId),next=rows.find(candidate=>candidate.schedule.stageNumber===row.schedule.stageNumber+1)
+    const rows=store.tourCampaignsForSummary(row.schedule.tourId),next=rows.find(candidate=>candidate.schedule.stageNumber===row.schedule.stageNumber+1)
       if(!next)throw new Error('Next scheduled tour stage is missing; condition continuity is refused')
       tourConditionCarryover=buildPlayableTourConditionCarryover({tourId:row.schedule.tourId,
         sourceSchedule:{...row.schedule,raceId:row.raceId,stageId:row.stageId},
@@ -242,8 +249,9 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     return store.resultSummary(row.raceId)
   }
   if(campaign.schedule.tourId&&campaign.schedule.stageNumber>1&&campaign.status==='scheduled'){
-    const rows=store.campaignsForTour(campaign.schedule.tourId),prior=rows.find(row=>row.schedule.stageNumber===campaign.schedule.stageNumber-1)
-    if(prior?.status==='completed'){
+    const rows=store.tourCampaignsForSummary(campaign.schedule.tourId),priorSummary=rows.find(row=>row.schedule.stageNumber===campaign.schedule.stageNumber-1)
+    if(priorSummary?.status==='completed'){
+      const prior=store.campaign(priorSummary.raceId)
       await ensureFinalized(prior)
       store.copyTourPreparation(prior.raceId,campaign.raceId)
       campaign=store.campaign(raceId)
@@ -251,7 +259,7 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   }
   function tourSummary(row){
     if(!row.schedule.tourId)return null
-    const rows=store.campaignsForTour(row.schedule.tourId),completed=rows.filter(stage=>stage.status==='completed').map(stage=>({
+    const rows=store.tourCampaignsForSummary(row.schedule.tourId),completed=rows.filter(stage=>stage.status==='completed').map(stage=>({
       stageNumber:stage.schedule.stageNumber,stageId:stage.stageId,name:stage.schedule.name,date:stage.schedule.date,distanceKm:stage.schedule.distanceKm,
       result:store.resultSummary(stage.raceId),conditionCarryover:stage.preparation.conditionCarryover?{
         version:stage.preparation.conditionCarryover.version,sourceStageNumber:stage.preparation.conditionCarryover.sourceStageNumber,
@@ -313,7 +321,8 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   }
 
   async function executeTick(expectedVersion) {
-    campaign=store.campaign(raceId)
+    const tickApiStarted=performance.now()
+    campaign=store.campaignControl(raceId)
     if (!runtime||!storeWorker||campaign.status!=='running'||runtime.owner.readSnapshot().status!=='running')
       return { status:409, body:{error:'race_not_running'} }
     const opening=runtime.owner.readSnapshot()
@@ -322,11 +331,24 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     store.assertWorker(storeWorker,now(),workerLeaseMs)
     runtime.renew(opening.stateVersion)
     submitDeterministicAiCommand(opening)
+    const physicalStarted=performance.now()
     const result=runtime.hub.executeTick(runtime.lease,opening.stateVersion)
-    const checkpoint=result.status==='running'?runtime.owner.checkpoint(runtime.lease,runtime.owner.readSnapshot().stateVersion):null
+    const physicalDuration=performance.now()-physicalStarted
+    executionMetrics.physicalTickMs+=physicalDuration
+    executionMetrics.maximumPhysicalTickMs=Math.max(executionMetrics.maximumPhysicalTickMs,physicalDuration)
+    executionMetrics.ticks+=1
+    const checkpointStarted=performance.now()
+    const completedTick=runtime.owner.readSnapshot().simulationTick
+    const checkpoint=result.status==='running'?(completedTick%32===0
+      ?runtime.owner.checkpoint(runtime.lease,runtime.owner.readSnapshot().stateVersion)
+      :runtime.owner.checkpointForPersistence(runtime.lease,runtime.owner.readSnapshot().stateVersion)):null
+    executionMetrics.checkpointGenerationMs+=performance.now()-checkpointStarted
+    if(checkpoint)executionMetrics.maximumCheckpointBytes=Math.max(executionMetrics.maximumCheckpointBytes,Buffer.byteLength(JSON.stringify(checkpoint)))
+    const snapshotStarted=performance.now()
     const finalSnapshot=runtime.owner.readSnapshot(),receipt=runtime.owner.readVerifiedReceipt()
+    executionMetrics.snapshotProjectionMs+=performance.now()-snapshotStarted
     const newEvents=runtime.hub.readEventsAfter(runtimeEventCursor),commandUpdates=[]
-    for (const row of store.commandHistory(raceId)) {
+    for (const row of store.commandsAtTick(raceId,opening.simulationTick)) {
       const ack=runtime.hub.readAcknowledgement(row.commandId)
       if (!ack) continue
       const status=ack.status==='applied'?'applied':ack.status==='rejected'?'rejected':'queued'
@@ -335,29 +357,35 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     }
     const nextStatus=result.status==='completed'?'completed':'running'
     try {
+      const persistStarted=performance.now()
       store.persistTransition({worker:storeWorker,expectedVersion:campaign.stateVersion,snapshot:finalSnapshot,checkpoint,receipt,
         events:newEvents,commandUpdates,status:nextStatus,now:now(),workerLeaseMs})
+      executionMetrics.transitionPersistenceMs+=performance.now()-persistStarted
     } catch (error) {
       // Discard any undurable in-memory advancement and reopen the last committed checkpoint.
+      campaign=store.campaign(raceId)
       runtime=await openRuntime(campaign,storeWorker)
       runtimeEventCursor=store.commandSequenceState(raceId).event-1
       throw error
     }
     runtimeEventCursor=newEvents.at(-1)?.sequence??runtimeEventCursor
-    campaign=store.campaign(raceId)
+    campaign=store.campaignControl(raceId)
     let finalResults=null,nextStage=null,tourComplete=false,completedReceiptSha256=null,completedStageNumber=null
     if (nextStatus==='completed') {
       const completedRaceId=raceId
+      campaign=store.campaign(completedRaceId)
       completedStageNumber=campaign.schedule.stageNumber??1
       finalResults=await ensureFinalized(campaign)
-      completedReceiptSha256=store.campaign(completedRaceId).receiptSha256
+      completedReceiptSha256=campaign.receiptSha256
       if(campaign.schedule.tourId){
-        const rows=store.campaignsForTour(campaign.schedule.tourId),next=rows.find(row=>row.schedule.stageNumber===campaign.schedule.stageNumber+1)
-        if(next){store.copyTourPreparation(completedRaceId,next.raceId);raceId=next.raceId;stageId=next.stageId;campaign=store.campaign(raceId)
+        const rows=store.tourCampaignsForSummary(campaign.schedule.tourId),next=rows.find(row=>row.schedule.stageNumber===campaign.schedule.stageNumber+1)
+        if(next){store.copyTourPreparation(completedRaceId,next.raceId);raceId=next.raceId;stageId=next.stageId;campaign=store.campaignControl(raceId)
           runtime=null;storeWorker=null;runtimeEventCursor=0;nextStage={raceId,stageId,name:campaign.schedule.name,date:campaign.schedule.date,stageNumber:campaign.schedule.stageNumber}}
         else tourComplete=true
       }
     }
+    const tickApiDuration=performance.now()-tickApiStarted
+    executionMetrics.maximumTickApiMs=Math.max(executionMetrics.maximumTickApiMs,tickApiDuration)
     return { status:200, body:{completed:nextStatus==='completed',status:nextStatus,stateVersion:campaign.stateVersion,
       completedTicks:finalSnapshot.simulationTick,receiptSha256:nextStatus==='completed'?completedReceiptSha256:campaign.receiptSha256,
       finalResults:!!finalResults,stageCompleted:nextStatus==='completed',completedStageNumber,nextStage,tourComplete} }
@@ -402,7 +430,7 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
       const manager=store.sessionManager(parseCookie(request.headers.cookie),now())
       if (!manager) return json(response,401,{error:'local_login_required'})
       if (method==='GET' && (url.pathname==='/api/state' || url.pathname==='/api/me')) {
-        campaign=store.campaign(raceId)
+        campaign=store.campaignControl(raceId)
         const prepared=campaign.preparation.selections??{},result=campaign.status==='completed'?store.resultSummary(raceId):null
         const tour=tourSummary(campaign)
         const latest=runtime?.hub.readSnapshot() ?? campaign.snapshot
@@ -410,7 +438,7 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
         const managerTeam=manager.teamId
         const scheduledHumanTeams=humanTeamsFor()
         const eligibleRiders=new Set(campaign.schedule.tourId?(campaign.preparation.teamRiders?.[managerTeam]??[]):roster.filter(r=>r.teamId===managerTeam).map(r=>r.riderId))
-        const acknowledgements=store.commandHistory(raceId).filter(row=>row.managerId===manager.managerId).map(row=>row.acknowledgement)
+        const acknowledgements=store.commandsForManager(raceId,manager.managerId).map(row=>row.acknowledgement)
         const responseBody={ identity:{managerId:manager.managerId,username:manager.username,displayName:manager.displayName,teamId:manager.teamId,
           teamName:`Sandbox team ${playableTeamPool.indexOf(manager.teamId)+1}`,credits:store.managerBalance(manager.teamId)?.credits??0,
           rankingPoints:store.managerBalance(manager.teamId)?.rankingPoints??0,
@@ -428,12 +456,12 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
       if (method==='GET' && url.pathname==='/api/poll') {
         const cursorText=url.searchParams.get('afterSequence'),after=Number(cursorText)
         if (cursorText===null||!Number.isSafeInteger(after)||after<0) return json(response,400,{error:'invalid_event_cursor'})
-        campaign=store.campaign(raceId)
-        const all=store.readEvents(raceId,0),latestSequence=all.at(-1)?.sequence??0,firstSequence=all[0]?.sequence??1
+        campaign=store.campaignControl(raceId)
+        const bounds=store.eventBounds(raceId),latestSequence=bounds.latest,firstSequence=bounds.first
         const requiresSnapshot=after>latestSequence||after<firstSequence-1
         const events=requiresSnapshot?[]:store.readEvents(raceId,after).map(({sha256:_sha256,...event})=>event)
         return json(response,200,{events,requiresSnapshot,snapshot:requiresSnapshot?(runtime?.hub.readSnapshot()??campaign.snapshot):null,
-          cursor:requiresSnapshot?latestSequence:(events.at(-1)?.sequence??after),acknowledgements:store.commandHistory(raceId).filter(row=>row.managerId===manager.managerId).map(row=>row.acknowledgement)})
+          cursor:requiresSnapshot?latestSequence:(events.at(-1)?.sequence??after),acknowledgements:store.commandsForManager(raceId,manager.managerId).map(row=>row.acknowledgement)})
       }
       if (method==='POST' && url.pathname==='/api/prepare') {
         if(!humanTeamsFor().includes(manager.teamId))return json(response,403,{error:'team_is_controlled_by_local_ai'})
@@ -456,8 +484,9 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
         const module=await runtimeModule()
         let conditionByRider
         if(campaign.schedule.tourId&&campaign.schedule.stageNumber>1){
-          const rows=store.campaignsForTour(campaign.schedule.tourId),prior=rows.find(row=>row.schedule.stageNumber===campaign.schedule.stageNumber-1)
-          if(!prior||prior.status!=='completed')return json(response,409,{error:'prior_tour_stage_not_completed'})
+          const rows=store.tourCampaignsForSummary(campaign.schedule.tourId),priorSummary=rows.find(row=>row.schedule.stageNumber===campaign.schedule.stageNumber-1)
+          if(!priorSummary||priorSummary.status!=='completed')return json(response,409,{error:'prior_tour_stage_not_completed'})
+          const prior=store.campaign(priorSummary.raceId)
           await ensureFinalized(prior)
           const priorResult=store.resultSummary(prior.raceId)
           const carried=verifyPlayableTourConditionCarryover({carryover:campaign.preparation.conditionCarryover,tourId:campaign.schedule.tourId,
@@ -560,6 +589,7 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   }
   return Object.freeze({server,store,address:`http://127.0.0.1:${actualPort}`,credentials:Object.freeze(initialCredentials),
     scenario:Object.freeze({name:scenarioName,distanceKm,playbackIntervalMs}),
+    diagnostics:()=>({execution:{...executionMetrics},persistence:store.persistenceDiagnostics()}),
     readCampaign:()=>store.campaign(raceId),readRuntime:()=>runtime,
     close})
 }

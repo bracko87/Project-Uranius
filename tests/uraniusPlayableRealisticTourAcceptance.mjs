@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir, rm, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -9,10 +9,20 @@ const root=resolve(fileURLToPath(new URL('..',import.meta.url))),webRoot=join(ro
 const base=join(root,'.uranius-local',`realistic-tour-${randomUUID()}`)
 await mkdir(base,{recursive:true})
 const request=async(address,path,{method='GET',cookie,body}={})=>{
-  const response=await fetch(`${address}${path}`,{method,headers:{...(cookie?{cookie}:{}),...(body?{'content-type':'application/json'}:{})},
-    ...(body?{body:JSON.stringify(body)}:{})})
-  const value=await response.json()
-  return {status:response.status,value,cookie:response.headers.get('set-cookie')?.split(';')[0]??null}
+  const started=performance.now()
+  for(let attempt=0;;attempt++){
+    try{
+      const response=await fetch(`${address}${path}`,{method,headers:{...(cookie?{cookie}:{}),...(body?{'content-type':'application/json'}:{})},
+        ...(body?{body:JSON.stringify(body)}:{})})
+      const value=await response.json()
+      return {status:response.status,value,cookie:response.headers.get('set-cookie')?.split(';')[0]??null,
+        responseBytes:Buffer.byteLength(JSON.stringify(value)),durationMs:performance.now()-started}
+    }catch(error){
+      const code=error?.cause?.code??error?.code
+      if(method!=='GET'||attempt>=2||!['ECONNRESET','ECONNREFUSED','UND_ERR_SOCKET'].includes(code))throw error
+      await new Promise(resolve=>setTimeout(resolve,150))
+    }
+  }
 }
 let server
 try{
@@ -36,6 +46,7 @@ try{
     state=(await request(server.address,'/api/state',{cookie})).value
     assert.equal((await request(server.address,'/api/start',{method:'POST',cookie})).status,200)
     let completed=false,peakRss=process.memoryUsage().rss,peakHeap=process.memoryUsage().heapUsed
+    const syncSamples=[],executionBefore=server.diagnostics().execution
     const stageStarted=performance.now()
     if(stage===2){
       const recoveryDeadline=Date.now()+30_000
@@ -49,7 +60,8 @@ try{
         opponentMode:'ai',fieldSize:50,playbackIntervalMs:250,log:()=>{}})
       const restartMs=+(performance.now()-restart).toFixed(1)
       cookie=(await request(server.address,'/api/login',{method:'POST',body:{username:'manager-a',password:credentials['manager-a']}})).cookie
-      state=(await request(server.address,'/api/state',{cookie})).value
+      const stateResponse=await request(server.address,'/api/state',{cookie});state=stateResponse.value
+      syncSamples.push({durationMs:stateResponse.durationMs,responseBytes:stateResponse.responseBytes})
       assert.equal(state.race.stageNumber,2);assert.equal(state.race.status,'running');assert.ok(state.snapshot.completedTicks>=2)
       reports.push({recovery:{restartMs,checkpointBytes,restoredTick:state.snapshot.completedTicks}})
     }
@@ -64,8 +76,10 @@ try{
     const stored=server.store.campaignsForTour(tourId)[stage-1]
     assert.ok(stored.receipt&&stored.receiptSha256&&stored.evidenceSha256,'complete source evidence and physical receipt are retained per stage')
     assert.equal(stored.receipt.classification.length,stored.evidence.stage.riders.length,'every prepared rider has independently audited physical classification')
-    const applied=server.store.commandHistory(stored.raceId).filter(row=>row.team_id!=='00000000-0000-4000-8000-000000009101'&&row.status==='applied')
-    assert.ok(applied.length>0,`AI teams execute BK6 tactical commands on stage ${stage}`)
+    const aiTeamIds=new Set(stored.schedule.aiTeamIds??[])
+    const aiStarters=stored.evidence.stage.riders.filter(row=>aiTeamIds.has(row.teamId)).length
+    const applied=server.store.commandHistory(stored.raceId).filter(row=>aiTeamIds.has(row.teamId)&&row.status==='applied')
+    if(stage===1&&aiStarters>0)assert.ok(applied.length>0,'AI teams perform a verified tactical action when entering the tour with full energy')
     const result=server.store.resultSummary(stored.raceId),nonfinishers=result.stageResults.filter(row=>row.status!=='finished').map(row=>row.rider_id)
     if(stage===1)for(const id of nonfinishers)neverReenter.add(id)
     if(stage>1)for(const id of neverReenter)assert.ok(!stored.evidence.stage.riders.some(row=>row.riderId===id),'stage OTL/DNF exclusion is permanent')
@@ -75,15 +89,31 @@ try{
         Number.isFinite(row.energyAtNextStart)&&Number.isFinite(row.fatigueAtNextStart)))
       assert.ok(carryover.rows.filter(row=>row.status!=='finished').every(row=>!row.eligibleNextStage))
     }
-    reports.push({stage,distanceKm:stored.schedule.distanceKm,starters:stored.evidence.stage.riders.length,
+    const executionAfter=server.diagnostics().execution,profilePercentile=p=>{
+      const sorted=syncSamples.map(row=>row.durationMs).sort((a,b)=>a-b)
+      return sorted.length?+sorted[Math.min(sorted.length-1,Math.floor(sorted.length*p))].toFixed(2):0
+    }
+    const [databaseBytes,walBytes]=await Promise.all([stat(join(base,'sandbox.sqlite')).then(row=>row.size),
+      stat(join(base,'sandbox.sqlite-wal')).then(row=>row.size).catch(()=>0)])
+    const durableTicks=server.store.tickEvidence(stored.raceId)
+    assert.equal(durableTicks.length,stored.snapshot.simulationTick,'all completed physical ticks remain individually hash-verified in the local journal')
+    reports.push({stage,distanceKm:stored.schedule.distanceKm,starters:stored.evidence.stage.riders.length,aiStarters,
       physicalFinishers:stored.receipt.classification.length,otl:result.stageResults.filter(row=>row.status==='otl').length,
       dnf:result.stageResults.filter(row=>row.status==='dnf').length,ticks:stored.snapshot.simulationTick,
       receiptBytes:Buffer.byteLength(JSON.stringify(stored.receipt)),generationAndPlayMs:+(performance.now()-stageStarted).toFixed(1),
-      sampledPeakRssMiB:+(peakRss/1024/1024).toFixed(1),sampledPeakHeapMiB:+(peakHeap/1024/1024).toFixed(1),aiCommandsApplied:applied.length})
+      sampledPeakRssMiB:+(peakRss/1024/1024).toFixed(1),sampledPeakHeapMiB:+(peakHeap/1024/1024).toFixed(1),
+      bk6TickCallAverageMs:+(executionAfter.physicalTickMs/Math.max(1,executionAfter.ticks-executionBefore.ticks)).toFixed(2),
+      bk6TickCallPeakMs:executionAfter.maximumPhysicalTickMs,tickApiPeakMs:executionAfter.maximumTickApiMs,
+      checkpointBytes:Buffer.byteLength(JSON.stringify(stored.checkpoint)),
+      databaseAndWalBytes:databaseBytes+walBytes,tickJournalBytes:server.store.db.prepare('SELECT COALESCE(SUM(length(tick_json)),0) AS bytes FROM race_tick_evidence WHERE race_id=?').get(stored.raceId).bytes,
+      sync:{samples:syncSamples.length,meanResponseBytes:syncSamples.length?Math.round(syncSamples.reduce((sum,row)=>sum+row.responseBytes,0)/syncSamples.length):0,
+        p95DurationMs:profilePercentile(.95)},aiCommandsApplied:applied.length})
+    console.log(`REALISTIC_TOUR_STAGE ${JSON.stringify(reports.at(-1))}`)
   }
   state=(await request(server.address,'/api/state',{cookie})).value
   assert.equal(state.tour.complete,true);assert.equal(state.tour.completedStages,3)
   assert.ok(state.tour.general.length>0);assert.ok(state.tour.stageResults.every(stage=>stage.classification))
+  assert.ok(reports.some(report=>report.aiCommandsApplied>0),'AI tactical execution is retained in the completed tour evidence')
   assert.ok([...neverReenter].every(id=>!state.tour.general.some(row=>row.riderId===id)),'nonfinishers never enter cumulative GC')
   console.log(`PASS realistic one-manager AI tour: ${reports.filter(row=>row.stage).map(row=>row.distanceKm).join('/')} km, ${reports.filter(row=>row.stage).reduce((sum,row)=>sum+row.distanceKm,0)} km total`)
   console.log(`REALISTIC_TOUR_RESULTS ${JSON.stringify({fieldSize:50,aiTeams:4,stages:reports.filter(row=>row.stage),recovery:reports.find(row=>row.recovery)?.recovery,

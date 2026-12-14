@@ -3,8 +3,8 @@ import { mkdirSync } from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-export const PLAYABLE_STORE_VERSION = 'uranius_local_playable_v2'
-const PREVIOUS_PLAYABLE_STORE_VERSION = 'uranius_local_playable_v1'
+export const PLAYABLE_STORE_VERSION = 'uranius_local_playable_v3'
+const PREVIOUS_PLAYABLE_STORE_VERSIONS = ['uranius_local_playable_v1','uranius_local_playable_v2']
 export const LOCAL_PROJECT_ID = 'uranius-local-sandbox'
 const digest = value => createHash('sha256').update(value, 'utf8').digest('hex')
 const json = value => JSON.stringify(value)
@@ -24,6 +24,10 @@ export function createPlayableSandboxStore(path) {
   const databasePath = safeLocalPath(path)
   mkdirSync(dirname(databasePath), { recursive: true })
   const db = new DatabaseSync(databasePath)
+  const persistenceMetrics = { transitions: 0, snapshotSerializationMs: 0, snapshotBytes: 0, checkpointSerializationMs: 0,
+    checkpointHashMs: 0, checkpointBytes: 0, receiptSerializationMs: 0, receiptBytes: 0, eventSerializationMs: 0,
+    eventBytes: 0, sqliteTransactionMs: 0, campaignReads: 0, campaignReadMs: 0, campaignJsonBytesCloned: 0,
+    tourReads: 0, tourReadMs: 0, tourJsonBytesCloned: 0 }
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;')
   db.exec(`
     CREATE TABLE IF NOT EXISTS project_identity (
@@ -63,6 +67,12 @@ export function createPlayableSandboxStore(path) {
       checkpoint_sha256 TEXT NOT NULL, checkpoint_json TEXT NOT NULL, created_at INTEGER NOT NULL,
       PRIMARY KEY(race_id,state_version)
     );
+    CREATE TABLE IF NOT EXISTS race_tick_evidence (
+      race_id TEXT NOT NULL REFERENCES campaign(race_id), simulation_tick INTEGER NOT NULL,
+      tick_sha256 TEXT NOT NULL, tick_json TEXT NOT NULL, created_at INTEGER NOT NULL,
+      PRIMARY KEY(race_id,simulation_tick)
+    );
+    CREATE INDEX IF NOT EXISTS commands_race_tick_idx ON commands(race_id,submitted_tick);
     CREATE TABLE IF NOT EXISTS result_finalizations (
       race_id TEXT PRIMARY KEY REFERENCES campaign(race_id), receipt_sha256 TEXT NOT NULL,
       result_json TEXT NOT NULL, policy_version TEXT NOT NULL, finalized_at INTEGER NOT NULL
@@ -103,16 +113,15 @@ export function createPlayableSandboxStore(path) {
   `)
   const prior = db.prepare('SELECT project_id,schema_version FROM project_identity WHERE singleton=1').get()
   if (!prior) db.prepare('INSERT INTO project_identity(singleton,project_id,schema_version) VALUES(1,?,?)').run(LOCAL_PROJECT_ID, PLAYABLE_STORE_VERSION)
-  else if (prior.project_id !== LOCAL_PROJECT_ID || ![PLAYABLE_STORE_VERSION, PREVIOUS_PLAYABLE_STORE_VERSION].includes(prior.schema_version)) {
+  else if (prior.project_id !== LOCAL_PROJECT_ID || ![PLAYABLE_STORE_VERSION,...PREVIOUS_PLAYABLE_STORE_VERSIONS].includes(prior.schema_version)) {
     db.close(); throw new Error('Local database project identity or schema version mismatch; refusing to continue')
   }
-  else if (prior.schema_version === PREVIOUS_PLAYABLE_STORE_VERSION) {
+  else if (prior.schema_version !== PLAYABLE_STORE_VERSION) {
     // Additive JSON-contract migration only. Campaign, receipt, command and
     // checkpoint rows are retained byte-for-byte; no historical data is reset.
     db.prepare('UPDATE project_identity SET schema_version=? WHERE singleton=1 AND project_id=? AND schema_version=?')
-      .run(PLAYABLE_STORE_VERSION, LOCAL_PROJECT_ID, PREVIOUS_PLAYABLE_STORE_VERSION)
+      .run(PLAYABLE_STORE_VERSION, LOCAL_PROJECT_ID, prior.schema_version)
   }
-
   function transaction(fn) {
     db.exec('BEGIN IMMEDIATE')
     try { const result = fn(); db.exec('COMMIT'); return result }
@@ -194,14 +203,39 @@ export function createPlayableSandboxStore(path) {
     })
   }
   function campaign(raceId = null) {
+    const started = performance.now()
     const row = raceId ? db.prepare('SELECT * FROM campaign WHERE race_id=?').get(raceId)
       : db.prepare('SELECT * FROM campaign ORDER BY updated_at DESC LIMIT 1').get()
     if (!row) return null
-    return { raceId: row.race_id, stageId: row.stage_id, runId: row.run_id, status: row.status, schedule: clone(row.schedule_json),
+    persistenceMetrics.campaignReads += 1
+    for (const key of ['schedule_json','preparation_json','evidence_json','snapshot_json','checkpoint_json','receipt_json','classification_json','finalization_json'])
+      persistenceMetrics.campaignJsonBytesCloned += typeof row[key] === 'string' ? Buffer.byteLength(row[key], 'utf8') : 0
+    const value = { raceId: row.race_id, stageId: row.stage_id, runId: row.run_id, status: row.status, schedule: clone(row.schedule_json),
       preparation: clone(row.preparation_json), evidence: clone(row.evidence_json), evidenceSha256: row.evidence_sha256,
       stateVersion: row.state_version, snapshot: clone(row.snapshot_json), checkpoint: clone(row.checkpoint_json), checkpointSha256: row.checkpoint_sha256,
       receipt: clone(row.receipt_json), receiptSha256: row.receipt_sha256, classification: clone(row.classification_json),
       finalization: clone(row.finalization_json), workerId: row.worker_id, workerEpoch: row.worker_epoch, workerLeaseUntil: row.worker_lease_until }
+    persistenceMetrics.campaignReadMs += performance.now() - started
+    return value
+  }
+  function campaignControl(raceId) {
+    const row = db.prepare('SELECT race_id,stage_id,run_id,status,schedule_json,preparation_json,state_version,snapshot_json,worker_id,worker_epoch,worker_lease_until FROM campaign WHERE race_id=?').get(raceId)
+    if (!row) return null
+    return { raceId:row.race_id,stageId:row.stage_id,runId:row.run_id,status:row.status,schedule:clone(row.schedule_json),
+      preparation:clone(row.preparation_json),stateVersion:row.state_version,snapshot:clone(row.snapshot_json),workerId:row.worker_id,workerEpoch:row.worker_epoch,workerLeaseUntil:row.worker_lease_until }
+  }
+  function tourCampaignsForSummary(tourId) {
+    const started=performance.now()
+    const rows=db.prepare('SELECT race_id,stage_id,run_id,status,schedule_json,preparation_json FROM campaign WHERE json_extract(schedule_json,\'$.tourId\')=? ORDER BY CAST(json_extract(schedule_json,\'$.stageNumber\') AS INTEGER)').all(tourId)
+    persistenceMetrics.tourReads+=1
+    for(const row of rows)persistenceMetrics.tourJsonBytesCloned+=Buffer.byteLength(row.schedule_json,'utf8')+Buffer.byteLength(row.preparation_json,'utf8')
+    const value=rows.map(row=>({raceId:row.race_id,stageId:row.stage_id,runId:row.run_id,status:row.status,schedule:clone(row.schedule_json),preparation:clone(row.preparation_json)}))
+    persistenceMetrics.tourReadMs+=performance.now()-started
+    return value
+  }
+  function eventBounds(raceId) {
+    const row=db.prepare('SELECT MIN(sequence) AS first_sequence,MAX(sequence) AS latest_sequence FROM race_events WHERE race_id=?').get(raceId)
+    return {first:row.first_sequence??1,latest:row.latest_sequence??0}
   }
   function campaignsForTour(tourId) {
     if (!uuid(tourId)) throw new Error('Invalid local tour identity')
@@ -307,29 +341,78 @@ export function createPlayableSandboxStore(path) {
   }
   function persistTransition({ worker, expectedVersion, snapshot, checkpoint = null, receipt = null, events = [], commandUpdates = [], status,
     now = Date.now(), workerLeaseMs = 60_000 }) {
-    return transaction(() => {
+    const transactionStarted = performance.now()
+    const result = transaction(() => {
       assertWorker(worker, now, workerLeaseMs)
-      const current = db.prepare('SELECT state_version,race_id FROM campaign WHERE race_id=?').get(worker.raceId)
+      const current = db.prepare('SELECT state_version,race_id,checkpoint_json,checkpoint_sha256 FROM campaign WHERE race_id=?').get(worker.raceId)
       if (!current || current.state_version !== expectedVersion) throw new Error(`Stale state version; stored=${current?.state_version}`)
       const next = snapshot.stateVersion
       if (!Number.isSafeInteger(next) || next <= expectedVersion || snapshot.raceId !== current.race_id) throw new Error('Non-monotonic or foreign authoritative transition')
+      const snapshotStarted = performance.now(), snapshotJson = json(snapshot)
+      persistenceMetrics.snapshotSerializationMs += performance.now() - snapshotStarted
+      persistenceMetrics.snapshotBytes += Buffer.byteLength(snapshotJson, 'utf8')
       let cpJson = null, cpHash = null
-      if (checkpoint !== null) { cpJson = json(checkpoint); cpHash = digest(cpJson) }
+      if (checkpoint !== null) {
+        const checkpointStarted = performance.now()
+        cpJson = json(checkpoint)
+        persistenceMetrics.checkpointSerializationMs += performance.now() - checkpointStarted
+        persistenceMetrics.checkpointBytes += Buffer.byteLength(cpJson, 'utf8')
+        const hashStarted = performance.now()
+        cpHash = digest(cpJson)
+        persistenceMetrics.checkpointHashMs += performance.now() - hashStarted
+      }
       let receiptJson = null, receiptHash = null
-      if (receipt !== null) { receiptJson = json(receipt); receiptHash = digest(receiptJson) }
+      if (receipt !== null) {
+        const receiptStarted = performance.now()
+        receiptJson = json(receipt)
+        persistenceMetrics.receiptSerializationMs += performance.now() - receiptStarted
+        persistenceMetrics.receiptBytes += Buffer.byteLength(receiptJson, 'utf8')
+        receiptHash = digest(receiptJson)
+      }
       db.prepare(`UPDATE campaign SET status=?,state_version=?,snapshot_json=?,checkpoint_json=COALESCE(?,checkpoint_json),
         checkpoint_sha256=COALESCE(?,checkpoint_sha256),receipt_json=COALESCE(?,receipt_json),receipt_sha256=COALESCE(?,receipt_sha256),updated_at=? WHERE race_id=?`)
-        .run(status, next, json(snapshot), cpJson, cpHash, receiptJson, receiptHash, now, current.race_id)
+        .run(status, next, snapshotJson, cpJson, cpHash, receiptJson, receiptHash, now, current.race_id)
+      const persistTickEvidence=(tickIndex,tick)=>{
+        const tickJson=json(tick),tickHash=digest(tickJson)
+        const priorTick=db.prepare('SELECT tick_sha256 FROM race_tick_evidence WHERE race_id=? AND simulation_tick=?').get(current.race_id,tickIndex)
+        if(priorTick&&priorTick.tick_sha256!==tickHash)throw new Error('Persisted BK6 tick evidence conflicts with its already committed identity')
+        db.prepare('INSERT OR IGNORE INTO race_tick_evidence(race_id,simulation_tick,tick_sha256,tick_json,created_at) VALUES(?,?,?,?,?)')
+          .run(current.race_id,tickIndex,tickHash,tickJson,now)
+      }
+      if(checkpoint?.storageVersion==='043BL6_tick_archive_checkpoint_v1'&&snapshot.simulationTick>0){
+        const count=db.prepare('SELECT COUNT(*) AS count FROM race_tick_evidence WHERE race_id=?').get(current.race_id).count
+        if(count<snapshot.simulationTick-1&&current.checkpoint_json){
+          if(digest(current.checkpoint_json)!==current.checkpoint_sha256)throw new Error('Prior BK6 checkpoint digest failed before tick-journal migration')
+          const previous=JSON.parse(current.checkpoint_json)
+          if(!previous.storageVersion&&Array.isArray(previous.runtime?.ticks))
+            previous.runtime.ticks.forEach((tick,index)=>persistTickEvidence(index+1,tick))
+        }
+        if(!snapshot.state?.latestTick)throw new Error('Committed BK6 tick is missing its finalized movement evidence')
+        persistTickEvidence(snapshot.simulationTick,snapshot.state?.latestTick)
+        const total=db.prepare('SELECT COUNT(*) AS count FROM race_tick_evidence WHERE race_id=?').get(current.race_id).count
+        if(total!==snapshot.simulationTick)throw new Error('BK6 tick journal is not contiguous through the committed state')
+      }else if(snapshot.simulationTick>0&&snapshot.state?.latestTick){
+        persistTickEvidence(snapshot.simulationTick,snapshot.state.latestTick)
+      }
       if (checkpoint !== null) db.prepare('INSERT OR IGNORE INTO checkpoints(race_id,state_version,checkpoint_sha256,checkpoint_json,created_at) VALUES(?,?,?,?,?)')
         .run(current.race_id, next, cpHash, cpJson, now)
       // Checkpoints are complete recovery points, not an unbounded history log.
       // Keep the newest two per race in the same transaction as the campaign's
       // latest checkpoint pointer. The campaign row remains the restore source;
       // this bounded history preserves the last adjacent version for diagnosis.
-      if (checkpoint !== null) db.prepare(`DELETE FROM checkpoints WHERE race_id=? AND state_version NOT IN
+      if (checkpoint !== null && checkpoint.storageVersion==='043BL6_tick_archive_checkpoint_v1') {
+        const previousFull=db.prepare("SELECT state_version FROM checkpoints WHERE race_id=? AND json_extract(checkpoint_json,'$.storageVersion') IS NULL ORDER BY state_version DESC LIMIT 1")
+          .get(current.race_id)
+        if(previousFull)db.prepare('DELETE FROM checkpoints WHERE race_id=? AND state_version NOT IN (?,?)')
+          .run(current.race_id,next,previousFull.state_version)
+        else db.prepare('DELETE FROM checkpoints WHERE race_id=? AND state_version<>?').run(current.race_id,next)
+      } else if (checkpoint !== null) db.prepare(`DELETE FROM checkpoints WHERE race_id=? AND state_version NOT IN
         (SELECT state_version FROM checkpoints WHERE race_id=? ORDER BY state_version DESC LIMIT 2)`).run(current.race_id,current.race_id)
       for (const event of events) {
+        const eventStarted = performance.now()
         const payloadJson = json(event.payload)
+        persistenceMetrics.eventSerializationMs += performance.now() - eventStarted
+        persistenceMetrics.eventBytes += Buffer.byteLength(payloadJson, 'utf8')
         db.prepare('INSERT OR IGNORE INTO race_events(race_id,sequence,state_version,kind,payload_json,event_sha256) VALUES(?,?,?,?,?,?)')
           .run(current.race_id, event.sequence, event.stateVersion, event.kind, payloadJson, digest(payloadJson))
       }
@@ -337,6 +420,9 @@ export function createPlayableSandboxStore(path) {
         .run(update.status, json(update.acknowledgement), update.appliedTick, update.commandId, current.race_id)
       return next
     })
+    persistenceMetrics.transitions += 1
+    persistenceMetrics.sqliteTransactionMs += performance.now() - transactionStarted
+    return result
   }
   function insertCommand({ commandId, raceId, managerId, teamId, riderId, kind, payload, tick, acknowledgement }) {
     const payloadJson = json(payload), request = json({ commandId, raceId, managerId, teamId, riderId, kind, payload })
@@ -363,10 +449,28 @@ export function createPlayableSandboxStore(path) {
         kind: row.kind, payload: clone(row.payload_json), status: row.status, acknowledgement: clone(row.acknowledgement_json),
         submittedTick: row.submitted_tick, appliedTick: row.applied_tick }))
   }
+  function commandsAtTick(raceId,tick) {
+    return db.prepare('SELECT command_id,manager_id,team_id,rider_id,kind,payload_json,status,acknowledgement_json,submitted_tick,applied_tick FROM commands WHERE race_id=? AND submitted_tick=? ORDER BY rowid')
+      .all(raceId,tick).map(row=>({commandId:row.command_id,managerId:row.manager_id,teamId:row.team_id,riderId:row.rider_id,kind:row.kind,
+        payload:clone(row.payload_json),status:row.status,acknowledgement:clone(row.acknowledgement_json),submittedTick:row.submitted_tick,appliedTick:row.applied_tick}))
+  }
+  function commandsForManager(raceId,managerId) {
+    return db.prepare('SELECT command_id,manager_id,team_id,rider_id,kind,payload_json,status,acknowledgement_json,submitted_tick,applied_tick FROM commands WHERE race_id=? AND manager_id=? ORDER BY submitted_tick,rowid')
+      .all(raceId,managerId).map(row=>({commandId:row.command_id,managerId:row.manager_id,teamId:row.team_id,riderId:row.rider_id,kind:row.kind,
+        payload:clone(row.payload_json),status:row.status,acknowledgement:clone(row.acknowledgement_json),submittedTick:row.submitted_tick,appliedTick:row.applied_tick}))
+  }
   function readEvents(raceId, afterSequence) {
     return db.prepare('SELECT sequence,state_version,kind,payload_json,event_sha256 FROM race_events WHERE race_id=? AND sequence>? ORDER BY sequence')
       .all(raceId, afterSequence).map(row => ({ eventId: `${raceId}:${row.sequence}`, sequence: row.sequence,
         stateVersion: row.state_version, kind: row.kind, payload: clone(row.payload_json), sha256: row.event_sha256 }))
+  }
+  function tickEvidence(raceId, throughTick = Number.MAX_SAFE_INTEGER) {
+    const rows=db.prepare('SELECT simulation_tick,tick_sha256,tick_json FROM race_tick_evidence WHERE race_id=? AND simulation_tick<=? ORDER BY simulation_tick')
+      .all(raceId,throughTick)
+    return rows.map((row,index)=>{
+      if(row.simulation_tick!==index+1||digest(row.tick_json)!==row.tick_sha256)throw new Error('Persisted BK6 tick journal has a gap or digest mismatch')
+      return clone(row.tick_json)
+    })
   }
   function recordEvents(raceId, events) {
     if (!Array.isArray(events)) throw new Error('Race events must be an array')
@@ -476,7 +580,8 @@ export function createPlayableSandboxStore(path) {
   return Object.freeze({ db, path: databasePath, close: () => db.close(), transaction,
     createManager, createManagers, managerByUsername, managerById, managers, managerBalance, verifyPassword, createSession, sessionManager, deleteSession,
     saveCampaign, freezeCampaignEvidence, campaign, campaignsForTour, copyTourPreparation, updatePreparation, claimWorker, assertWorker, releaseWorker, persistTransition,
-    insertCommand, pendingCommands, commandHistory, readEvents, recordEvents, commandSequenceState, updateCommandAck, finalizeRace, resultSummary })
+    campaignControl, tourCampaignsForSummary, eventBounds, insertCommand, pendingCommands, commandsAtTick, commandsForManager, commandHistory, readEvents, tickEvidence, recordEvents, commandSequenceState, updateCommandAck, finalizeRace, resultSummary,
+    persistenceDiagnostics: () => ({ ...persistenceMetrics }) })
 }
 
 export const playableStoreDigest = value => digest(json(value))

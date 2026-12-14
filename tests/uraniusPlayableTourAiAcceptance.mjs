@@ -217,5 +217,5 @@ try{
  assert.ok([...permanentlyOtl].every(id=>!otlTourState.tour.general.some(row=>row.riderId===id)),'OTL riders are excluded from cumulative GC')
  console.log(`PASS actual sporting OTL tour: ${permanentlyOtl.size} first-stage OTL riders remain excluded through three AI stages`)
 }finally{
- await tourServer?.close();await aiServer?.close();await aiTourServer?.close();await otlTourServer?.close();await rm(base,{recursive:true,force:true})
+ await tourServer?.close();await aiServer?.close();await aiTourServer?.close();await otlTourServer?.close();await rm(base,{recursive:true,force:true,maxRetries:8,retryDelay:150})
 }

@@ -87,7 +87,7 @@ test('checkpoint history keeps only the two latest committed recovery versions',
   } finally { rmSync(dir,{recursive:true,force:true}) }
 })
 
-test('playable store v1 to v2 condition-contract migration preserves existing race state', () => {
+test('playable store v1 to v3 persistence-contract migration preserves existing race state', () => {
   const { dir, path } = fixture()
   let store
   try {
@@ -96,7 +96,7 @@ test('playable store v1 to v2 condition-contract migration preserves existing ra
     store.saveCampaign({raceId:id(21),stageId:id(22),runId:id(23),status:'prepared',schedule:{stage:1},preparation:{selections:{keep:[id(31)]}}})
     store.db.prepare("UPDATE project_identity SET schema_version='uranius_local_playable_v1' WHERE singleton=1").run()
     store.close();store=createPlayableSandboxStore(path)
-    assert.equal(store.db.prepare('SELECT schema_version FROM project_identity WHERE singleton=1').get().schema_version,'uranius_local_playable_v2')
+    assert.equal(store.db.prepare('SELECT schema_version FROM project_identity WHERE singleton=1').get().schema_version,'uranius_local_playable_v3')
     assert.deepEqual(store.campaign(id(21)).preparation,{selections:{keep:[id(31)]}})
     assert.equal(store.managers().length,1)
   } finally { store?.close();rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:100}) }

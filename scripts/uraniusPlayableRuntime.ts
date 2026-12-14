@@ -1,8 +1,8 @@
 import { bindBK6TourStageReadiness } from './uranius-frozen-readiness-review.mjs'
 import { carryoverDigest } from './uranius-multistage-carryover-review.mjs'
 import { validateStageInput } from '../src/race-engine/validation/validateStageInput'
-import { COMBINED_FULL_SCALE_POLICY, COMBINED_CROSSWIND_ECHELON_POLICY,
-  type CombinedFullScaleEvidence, type CombinedFullScaleCheckpoint } from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
+import { COMBINED_FULL_SCALE_POLICY, COMBINED_CROSSWIND_ECHELON_POLICY, expandCombinedFullScaleArchivedCheckpoint,
+  type CombinedFullScaleEvidence, type CombinedFullScaleCheckpoint, type CombinedFullScaleArchivedCheckpoint } from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import { BK6_DEFAULT_EFFORT_MODEL } from '../src/race-engine/simulation/bk6TacticalCommandContract'
 import { DEFAULT_ECHELON_REVIEW_POLICY } from '../src/race-engine/simulation/echelonFormation'
 import { createAuthoritativeOfflineRaceSession, type AuthoritativeOfflineRaceSession } from '../src/race-engine/integration/authoritativeOfflineRaceSession'
@@ -209,4 +209,10 @@ export function openPlayableRuntime(args: Readonly<{ evidence: CombinedFullScale
     lease = owner.renew(lease, expectedStateVersion)
     return lease
   }, hub, clientByManager })
+}
+
+/** Local SQLite recovery expands its compact checkpoint only after the store
+ * verifies every contiguous finalized tick row. */
+export function expandPlayableArchivedCheckpoint(archive: CombinedFullScaleArchivedCheckpoint, ticks: readonly unknown[]) {
+  return expandCombinedFullScaleArchivedCheckpoint(archive, ticks)
 }

@@ -15,6 +15,7 @@ import {
   type CombinedFullScaleReceipt,
   type CombinedFullScaleSessionState,
   type CombinedFullScaleCheckpoint,
+  type CombinedFullScaleArchivedCheckpoint,
 } from '../simulation/combinedSurfacePhysicalStage'
 import type { BK6TacticalCommandSubmission } from '../simulation/bk6TacticalCommandContract'
 import { deterministicHashValue } from '../simulation/canonicalSerialization'
@@ -76,6 +77,7 @@ export interface AuthoritativeOfflineRaceSession {
     accepted: boolean; reason: string | null; revision: number
   }>
   checkpoint(lease: BL4ALease, expectedStateVersion: number): CombinedFullScaleCheckpoint
+  checkpointForPersistence(lease: BL4ALease, expectedStateVersion: number): CombinedFullScaleArchivedCheckpoint
   interrupt(lease: BL4ALease, expectedStateVersion: number): BL4Snapshot
   readCheckpoint(): CombinedFullScaleCheckpoint | null
   readTacticalHistory(): Readonly<{ records: readonly unknown[]; decisions: readonly unknown[] }>
@@ -171,10 +173,16 @@ export function createAuthoritativeOfflineRaceSession(config: BL4AConfig): Autho
       fail(now() >= config.scheduledStartMs, 'race is not yet due under the explicit local schedule')
       fail(status !== 'completed', 'completed race cannot be claimed')
       if (activeLease && now() < activeLease.expiresAtMs) fail(false, 'another worker owns the live execution lease')
-      if (status === 'interrupted' || activeLease !== null) {
+      if (status === 'interrupted') {
         fail(savedCheckpoint !== null, 'expired worker has no checkpoint; recovery is refused')
         session = restoreCombinedFullScalePhysicsSession(evidence, savedCheckpoint)
         status = 'running'
+        stateVersion += 1
+      } else if (activeLease !== null) {
+        // A fenced worker replacement inside this process retains the live
+        // deterministic session. Its last committed tick is already durable;
+        // process restart restoration uses the archived SQLite checkpoint.
+        fail(session !== null, 'expired worker has no live session to resume')
         stateVersion += 1
       } else {
         session = createCombinedFullScalePhysicsSession(evidence)
@@ -219,6 +227,12 @@ export function createAuthoritativeOfflineRaceSession(config: BL4AConfig): Autho
       savedCheckpoint = freezeTree(session.createCheckpoint())
       stateVersion += 1
       return clone(savedCheckpoint)
+    },
+    checkpointForPersistence(lease: BL4ALease, expectedStateVersion: number): CombinedFullScaleArchivedCheckpoint {
+      assertLease(lease); assertVersion(expectedStateVersion)
+      fail(status === 'running' && session !== null && !session.isComplete(), 'persisted checkpoint requires an incomplete running race')
+      stateVersion += 1
+      return clone(session.createArchivedCheckpoint())
     },
     interrupt(lease: BL4ALease, expectedStateVersion: number): BL4Snapshot {
       assertLease(lease); assertVersion(expectedStateVersion)

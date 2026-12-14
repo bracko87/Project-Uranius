@@ -2606,3 +2606,71 @@ Final focused verification on `review/043bl5-bl6-playable-sandbox` at base `c65f
 The 400 km realistic three-stage option (100 km flat, 160 km mountain, 140 km mixed) remains **incomplete**: a 50-rider automatic-playback attempt stopped in stage 1 at tick 325 after approximately ten minutes because local per-tick persistence throughput did not meet the run budget. No full-distance three-stage result is claimed. Previously verified 50-rider/100 km single-day completion remains the only realistic-distance interactive field evidence. Equipment/resource continuity, ITT and original-rule financial settlement remain outstanding.
 
 Reproduce the focused tests and regression/build checks from this worktree using the commands in the preceding section. The 37-suite matrix command is recorded in `database/reconstruction/worker/043BK3_COMBINED_CROSSWIND_ECHELON_IMPLEMENTATION_REVIEW.md`; the realistic 400 km scenario remains opt-in and should not be inferred from quick-race acceptance.
+
+## 2026-12-14 persistence optimization and realistic 400 km playable tour
+
+This section supersedes the earlier incomplete-400-km status above. The existing 50-rider interactive tour was completed through the actual SQLite-backed localhost server, with automatic progression across **100 km flat / 160 km mountain / 140 km mixed weather and cobbles** (400 km total). It was not a direct-engine-only fixture. Stage 2 was restarted after two durable ticks and recovered from the compact archived checkpoint plus verified per-tick journal. All three ordinary BK6 receipts completed independent auditing and mandatory replay; stages, sporting OTL, stage classifications and final GC were finalized. The run stayed within a **20-minute per-stage test deadline** and below **4 GiB sampled RSS**.
+
+### Measured persistence profile, before and after
+
+The profile fixture was a complete 50-rider, 4 km server-driven AI race (23 ticks), run before and after the store/session changes on Node 24.23.0. It records tick endpoint latency and each persistence component. The earlier baseline repeatedly read and cloned the full campaign, including accumulated receipt/checkpoint JSON; it also returned full event history during polling and rebuilt full serialized checkpoints on each tick. The revised path narrows control/summary reads, reads tick-local command/event ranges, persists compact checkpoint state plus one SHA-256-verified finalized tick record per tick in the same SQLite transaction, and writes full checkpoint history periodically. Recovery expands the journal into the standard BK6 checkpoint shape and invokes the ordinary restore/audit path; no evidence or physical verification is skipped.
+
+| Measurement | Before | Optimized run | Change / meaning |
+|---|---:|---:|---|
+| Tick HTTP latency mean | 516.41 ms | 46.02–46.30 ms | about 11.2× lower across two optimized 23-tick profiles |
+| Tick HTTP p50 / p95 | 295.45 / 807.58 ms | 20.56 / 38.61 ms | same fixture/profile; asynchronous local loopback |
+| Server BK6 `executeTick` aggregate | 4,208 ms | 714.76–723.86 ms | BK6/hub call time; terminal tick may include completion verification |
+| Checkpoint generation aggregate | 3,664 ms | 80.38–80.62 ms | compact archive checkpoints between periodic full snapshots |
+| Snapshot projection aggregate | 159 ms | 24.21–24.78 ms | narrowed state projection/read path |
+| SQLite transition transaction aggregate | 2,030 ms | 77.83–87.57 ms | about 23–26× lower; journal/checkpoint/events/command writes remain atomic |
+| Largest checkpoint JSON observed | 1,792,095 B | 43,780 B | 40.9× smaller compact checkpoint in this profile |
+| Serialized checkpoint bytes processed | 21,070,000 B | 680,375 B | historical tick evidence is not copied into every checkpoint |
+| Persisted tick journal | not separate | 1,751,335 B | all 23 ticks retained and digest-checked |
+| Database file at profile end | 8,100,000 B | 2,957,312 B | receipt and bounded checkpoint-history rows retained |
+| Process RSS / heap sample | 243.4 / 37.0 MiB | 142.3–144.1 / 35.1–35.7 MiB | sampled at completion; not OS-polled peak |
+
+The principal bottleneck was repeated full-tour/campaign JSON hydration and full-state checkpoint reconstruction, followed by SQLite transition overhead. The optimization did not remove the complete physical receipt, finalized chronological tick evidence, command journal, hash checks, checkpoint validation, independent audit, or deterministic replay. Abrupt process-loss recovery with a pending command and short-tour restart recovery passed. Current schema migration is additive to v3 and preserves earlier race rows. The optimized short profile output uses the `PERSISTENCE_PROFILE_OPTIMIZED` label.
+
+### 400 km AI tour result
+
+| Stage | Distance | Starters / AI starters | Physical finishers | Sporting OTL / DNF | Ticks | Receipt JSON bytes | Elapsed stage test wall | Sampled peak RSS / heap | Final checkpoint JSON | AI commands applied |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 flat | 100 km | 50 / 40 | 50 | 4 / 0 | 474 | 31,875,704 | 179,382.5 ms | 764.7 / 249.3 MiB | 728,231 B | 225 |
+| 2 mountain | 160 km | 46 / 37 | 46 | 2 / 0 | 804 | 49,623,246 | 416,000.1 ms | 1,447.9 / 752.7 MiB | 635,797 B | 185 |
+| 3 mixed | 140 km | 44 / 36 | 44 | 0 / 0 | 649 | 35,928,962 | 213,130.4 ms | 1,568.8 / 816.2 MiB | 10,030 B | 0 |
+
+The three stages totaled **1,927 ticks**, **117,427,912 receipt bytes**, and about **808,513 ms** reported stage test wall time. The measured maximum sampled process RSS was **1,568.8 MiB** and heap **816.2 MiB**. Stage 2 restart took **487.9 ms** and resumed at tick 2 from an **11,641-byte** persisted checkpoint. Final tour general classification contained **44 riders**; six actual OTL eliminations from stages 1 and 2 were permanently excluded from later starts and GC. `generationAndPlay` includes server scheduling, polling, restart and wait time; it is not raw engine generation time. `bk6TickCallAverageMs`/`PeakMs` measure the call into the authoritative hub, not movement-only CPU; completion may execute mandatory independent audit/replay in the final call. The event-poll sync sample was 38,443 bytes / 12.94 ms on stage 2; browser/network throughput was not benchmarked. All stages retained a complete independently audited receipt and the mandatory deterministic replay.
+
+AI tactical activity was observed in stages 1 and 2 (225 and 185 applied commands). The stage-3 deterministic AI policy produced no applied command; the implementation does not force actions when its conditions are not met. Human-issued commands remain covered by the short interactive acceptance tests; this long stress run used automatic AI play. The race contains actual OTL, not DNF/abandonment. A separate results fixture verifies DNF exclusion; abandonment is still not implemented as a distinct playable outcome.
+
+### Final verification for this implementation pass
+
+- Offline physical regression matrix: **37/37 passed**.
+- Playable sandbox HTTP/store/results/config/reset suites: **16/16 passed**.
+- Persistence profile: 50 riders, 4 km, 23 ticks; optimized run above passed with 23/23 durable tick records.
+- Three-stage AI tour and 20/50/100/150/200-rider short AI field acceptance passed. The separate 50-rider / 100 km audited race had previously passed after the same persistence changes; this run does not claim full-distance 100/150/200-rider completion.
+- Production build exited **0** and translation validation passed (8 languages, 2 strict namespaces, 8 Premium source files). Local runtime/UI build passed. Existing outdated Browserslist data warning is informational.
+- Historical BK2/BK3/BK4 hashes exact: `72635c295073dc23`, `759b80c5036471bb`, `a2766d3c06125cd1` (**3/3**).
+- Exact-base TypeScript 5.9.3/Node 24.23.0 comparison: base `c65fee2eb4ef92174f2d3d8158078834ab437b0e`, base/review **2,485 / 2,485**, added/removed normalized diagnostics **0 / 0**, changed-file diagnostics **0**. Both tsc runs exit 2 due inherited project diagnostics; this is parity, not a clean typecheck.
+- `git diff --check` and committed-tree check are recorded at commit time. Formal checklist remains **49/60** and owner acceptance remains **338/338**; neither count changes from these test reruns.
+
+### Remaining gameplay limits
+
+This is not final BL5/BL6 acceptance. Realistic-distance interactive 100/150/200-rider races, equipment durability and resource inventory continuity in the playable tour store, actual abandonment separate from DNF/OTL, individual time trials, original financial policy, and full-size realistic field stress remain open. The 400 km scenario is a 50-rider one-human/AI race and does not prove a 100-rider full-distance event. Awards remain explicitly synthetic. No external service, hosted database, deployment, production application, merge, or official result system was used.
+
+### Reproduction (Windows CMD)
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-bl5bl6-review
+node scripts\uranius-build-playable-sandbox.mjs
+node --test tests\uraniusPlayableSandboxConfig.test.mjs tests\uraniusPlayableSandboxHttp.test.mjs tests\uraniusPlayableSandboxReset.test.mjs tests\uraniusPlayableSandboxResults.test.mjs tests\uraniusPlayableSandboxStore.test.mjs
+node tests\uraniusPlayablePersistenceProfile.mjs
+node tests\uraniusPlayableTourAiAcceptance.mjs
+node tests\uraniusPlayableFieldScalingAcceptance.mjs
+node tests\uraniusPlayableRealisticTourAcceptance.mjs
+npm.cmd run build
+call node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.bk6-test-build\legacy-hashes.mjs
+node .bk6-test-build\legacy-hashes.mjs
+node .uranius-local\compare-ts-for-review.mjs
+git diff --check
+```
