@@ -196,18 +196,59 @@ export function createPlayableSandboxStore(path) {
       receipt: clone(row.receipt_json), receiptSha256: row.receipt_sha256, classification: clone(row.classification_json),
       finalization: clone(row.finalization_json), workerId: row.worker_id, workerEpoch: row.worker_epoch, workerLeaseUntil: row.worker_lease_until }
   }
+  function campaignsForTour(tourId) {
+    if (!uuid(tourId)) throw new Error('Invalid local tour identity')
+    return db.prepare('SELECT * FROM campaign ORDER BY updated_at,race_id').all().map(row => ({
+      raceId: row.race_id, stageId: row.stage_id, runId: row.run_id, status: row.status, schedule: clone(row.schedule_json),
+      preparation: clone(row.preparation_json), evidence: clone(row.evidence_json), evidenceSha256: row.evidence_sha256,
+      stateVersion: row.state_version, snapshot: clone(row.snapshot_json), checkpoint: clone(row.checkpoint_json), checkpointSha256: row.checkpoint_sha256,
+      receipt: clone(row.receipt_json), receiptSha256: row.receipt_sha256, classification: clone(row.classification_json),
+      finalization: clone(row.finalization_json), workerId: row.worker_id, workerEpoch: row.worker_epoch, workerLeaseUntil: row.worker_lease_until,
+    })).filter(row => row.schedule?.tourId === tourId).sort((a,b) => a.schedule.stageNumber - b.schedule.stageNumber)
+  }
+  function copyTourPreparation(sourceRaceId, targetRaceId) {
+    return transaction(() => {
+      const source = db.prepare('SELECT schedule_json,preparation_json,status FROM campaign WHERE race_id=?').get(sourceRaceId)
+      const target = db.prepare('SELECT schedule_json,preparation_json,status FROM campaign WHERE race_id=?').get(targetRaceId)
+      const sourceSchedule=source?clone(source.schedule_json):null,targetSchedule=target?clone(target.schedule_json):null
+      if (!source || !target || sourceSchedule.tourId !== targetSchedule.tourId ||
+          targetSchedule.stageNumber !== sourceSchedule.stageNumber + 1 || target.status !== 'scheduled' ||
+          !['completed'].includes(source.status)) throw new Error('Tour preparation carryover is not an adjacent completed stage')
+      const prior = clone(source.preparation_json), next = clone(target.preparation_json)
+      const requiredTeamIds=targetSchedule.teamIds
+      if(!Array.isArray(requiredTeamIds)||requiredTeamIds.length!==2)throw new Error('Tour stage is missing its frozen team identities')
+      // Only riders classified as finishers may start the next stage. Use persisted
+      // stage results, not client selections or the prior roster, as the authority.
+      const finishers = new Set(db.prepare("SELECT rider_id FROM stage_results WHERE race_id=? AND status='finished'").all(sourceRaceId).map(row=>row.rider_id))
+      next.teamRiders ??= {}
+      next.selections = {}
+      for (const teamId of requiredTeamIds) {
+        const priorRoster = prior.teamRiders?.[teamId] ?? []
+        const eligible = priorRoster.filter(riderId => finishers.has(riderId))
+        next.teamRiders[teamId] = eligible
+        const priorSelection = prior.selections?.[teamId] ?? []
+        const selected = priorSelection.filter(riderId => eligible.includes(riderId))
+        next.selections[teamId] = selected
+      }
+      const ready = requiredTeamIds.every(teamId=>Array.isArray(next.selections[teamId])&&next.selections[teamId].length>=2)
+      db.prepare('UPDATE campaign SET preparation_json=?,status=?,updated_at=? WHERE race_id=? AND status=\'scheduled\'')
+        .run(json(next), ready ? 'prepared' : 'scheduled', Date.now(), targetRaceId)
+      return campaign(targetRaceId)
+    })
+  }
   function updatePreparation(managerId, teamId, riderIds, raceId = null) {
     if (!Array.isArray(riderIds) || riderIds.length < 2 || riderIds.length > 10 || new Set(riderIds).size !== riderIds.length || riderIds.some(x => !uuid(x))) throw new Error('Choose 2 to 10 distinct riders from your team')
     return transaction(() => {
       const owner = db.prepare('SELECT manager_id FROM managers WHERE manager_id=? AND team_id=?').get(managerId, teamId)
       if (!owner) throw new Error('Manager does not own this team')
-      const row = raceId ? db.prepare('SELECT race_id,preparation_json,status FROM campaign WHERE race_id=?').get(raceId)
-        : db.prepare('SELECT race_id,preparation_json,status FROM campaign ORDER BY updated_at DESC LIMIT 1').get()
+      const row = raceId ? db.prepare('SELECT race_id,preparation_json,schedule_json,status FROM campaign WHERE race_id=?').get(raceId)
+        : db.prepare('SELECT race_id,preparation_json,schedule_json,status FROM campaign ORDER BY updated_at DESC LIMIT 1').get()
       if (!row || !['scheduled','prepared'].includes(row.status)) throw new Error('Race is no longer accepting preparation')
       const all = clone(row.preparation_json), expected = all.teamRiders?.[teamId] ?? []
       if (riderIds.some(id => !expected.includes(id))) throw new Error('Selection includes a rider outside your roster')
       all.selections ??= {}; all.selections[teamId] = [...riderIds].sort()
-      const ready = Object.keys(all.selections).length === 2
+      const schedule=clone(row.schedule_json),requiredTeamIds=schedule.tourId?schedule.teamIds:Object.keys(all.teamRiders??{})
+      const ready = Array.isArray(requiredTeamIds)&&requiredTeamIds.length===2&&requiredTeamIds.every(id=>Array.isArray(all.selections[id])&&all.selections[id].length>=2)
       db.prepare('UPDATE campaign SET preparation_json=?,status=?,updated_at=? WHERE race_id=?')
         .run(json(all), ready ? 'prepared' : 'scheduled', Date.now(), row.race_id)
       return { prepared: ready, selections: all.selections[teamId] }
@@ -380,7 +421,7 @@ export function createPlayableSandboxStore(path) {
 
   return Object.freeze({ db, path: databasePath, close: () => db.close(), transaction,
     createManager, createManagers, managerByUsername, managerById, managers, managerBalance, verifyPassword, createSession, sessionManager, deleteSession,
-    saveCampaign, freezeCampaignEvidence, campaign, updatePreparation, claimWorker, assertWorker, releaseWorker, persistTransition,
+    saveCampaign, freezeCampaignEvidence, campaign, campaignsForTour, copyTourPreparation, updatePreparation, claimWorker, assertWorker, releaseWorker, persistTransition,
     insertCommand, pendingCommands, commandHistory, readEvents, recordEvents, commandSequenceState, updateCommandAck, finalizeRace, resultSummary })
 }
 

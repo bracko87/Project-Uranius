@@ -17,11 +17,12 @@ const accountTeamIds = Object.freeze(['00000000-0000-4000-8000-000000009101','00
 const managerIds = Object.freeze(['00000000-0000-4000-8000-000000009001','00000000-0000-4000-8000-000000009002'])
 const scenarioOptions = Object.freeze({
   quick: { index: 0, name: 'Quick mixed single-day playtest', distanceKm: 4 },
+  'quick-ai': { index: 6, name: 'Quick race versus local AI', distanceKm: 4 },
   flat: { index: 1, name: 'Flat road race', distanceKm: 100 },
   mountain: { index: 2, name: 'Mountain road race', distanceKm: 160 },
   mixed: { index: 3, name: 'Mixed-terrain road race', distanceKm: 140 },
+  tour3: { index: 4, name: 'Three-stage quick tour', distanceKm: 4 },
 })
-const requiredTeams = 2
 const fail = (condition, message) => { if (!condition) throw new Error(message) }
 
 function parseCookie(header = '') {
@@ -54,23 +55,26 @@ function assertEnvironment() {
 
 export async function startPlayableSandboxServer({ port=4179, databasePath=join(root,'.uranius-local','sandbox.sqlite'), webRoot=join(root,'.uranius-local','web'),
   log=console.log, now=()=>Date.now(), workerLeaseMs=120_000, scenarioName=process.env.URANIUS_PLAYABLE_SCENARIO??'quick',
-  requestedDistance=process.env.URANIUS_PLAYABLE_DISTANCE_KM, playbackIntervalMs=0 }={}) {
+  requestedDistance=process.env.URANIUS_PLAYABLE_DISTANCE_KM, playbackIntervalMs=0,
+  opponentMode=process.env.URANIUS_PLAYABLE_OPPONENT_MODE??(scenarioName==='quick-ai'?'ai':'managers') }={}) {
   assertEnvironment()
   if(!Number.isSafeInteger(workerLeaseMs)||workerLeaseMs<100||workerLeaseMs>300_000) throw new Error('Local worker lease must be bounded between 100 ms and five minutes')
   const scenarioPolicy=typeof scenarioName==='string'&&Object.hasOwn(scenarioOptions,scenarioName)?scenarioOptions[scenarioName]:null
   if(!scenarioPolicy) {
     if(scenarioName==='itt') throw new Error('Individual time trials are not admitted: the current BK6 race path has no staggered-start time-trial contract.')
-    if(scenarioName==='multistage') throw new Error('Interactive multistage races are not admitted yet; use the verified offline three-stage accounting command.')
-    throw new Error('URANIUS_PLAYABLE_SCENARIO must be quick, flat, mountain, or mixed')
+    if(scenarioName==='multistage') throw new Error('Use tour3 for the supported three-stage 4 km local playtest.')
+    throw new Error('URANIUS_PLAYABLE_SCENARIO must be quick, quick-ai, flat, mountain, mixed, or tour3')
   }
+  if(!['managers','ai'].includes(opponentMode))throw new Error('URANIUS_PLAYABLE_OPPONENT_MODE must be managers or ai')
+  if(scenarioName==='quick-ai'&&opponentMode!=='ai')throw new Error('quick-ai scenario requires the deterministic synthetic AI opponent')
+  const requiredTeams=opponentMode==='ai'?1:2
   const distanceKm=requestedDistance===undefined||requestedDistance===''?scenarioPolicy.distanceKm:Number(requestedDistance)
-  const minDistance=scenarioName==='quick'?4:100
-  if(!Number.isFinite(distanceKm)||distanceKm<minDistance||distanceKm>250||(scenarioName==='quick'&&distanceKm!==4))
-    throw new Error(`${scenarioName} race distance must be ${minDistance}..250 km${scenarioName==='quick'?' (fixed at 4 km)':''}`)
+  const minDistance=['quick','quick-ai','tour3'].includes(scenarioName)?4:100
+  if(!Number.isFinite(distanceKm)||distanceKm<minDistance||distanceKm>250||(['quick','quick-ai','tour3'].includes(scenarioName)&&distanceKm!==4))
+    throw new Error(`${scenarioName} race distance must be ${minDistance}..250 km${['quick','quick-ai','tour3'].includes(scenarioName)?' (fixed at 4 km)':''}`)
   if(!Number.isSafeInteger(playbackIntervalMs)||playbackIntervalMs<0||(playbackIntervalMs!==0&&(playbackIntervalMs<250||playbackIntervalMs>10_000)))
     throw new Error('URANIUS_PLAYABLE_AUTOPLAY_MS must be 0 (manual) or 250..10000 milliseconds')
-  const raceId=`00000000-0000-4000-8000-${String(9300+scenarioPolicy.index*10).padStart(12,'0')}`
-  const stageId=`00000000-0000-4000-8000-${String(9301+scenarioPolicy.index*10).padStart(12,'0')}`
+  const baseRaceId=`00000000-0000-4000-8000-${String(9300+scenarioPolicy.index*10).padStart(12,'0')}`
   const localRoot=resolve(root,'.uranius-local')
   const resolvedDatabase=resolve(databasePath)
   if (!resolvedDatabase.startsWith(`${localRoot}${process.platform==='win32'?'\\':'/'}`) || !resolvedDatabase.endsWith(`${process.platform==='win32'?'\\':'/'}sandbox.sqlite`))
@@ -96,15 +100,40 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   }
   fail(managerRows.length===2 && managerRows.every((manager,index)=>manager.managerId===managerIds[index]&&manager.teamId===accountTeamIds[index]),
     'local sandbox database contains unexpected manager identities or team mappings')
-  let campaign = store.campaign(raceId)
+  let raceId=baseRaceId,stageId=`00000000-0000-4000-8000-${String(9301+scenarioPolicy.index*10).padStart(12,'0')}`
+  let campaign
+  if(scenarioName==='tour3'){
+    const stages=Array.from({length:3},(_,index)=>({stageNumber:index+1,raceId:`00000000-0000-4000-8000-${String(9341+index).padStart(12,'0')}`,
+      stageId:`00000000-0000-4000-8000-${String(9351+index).padStart(12,'0')}`,date:`2026-12-${String(14+index).padStart(2,'0')}`,scenario:'quick',distanceKm:4,
+      name:['Opening hills','Wet cobbles','Final circuits'][index]}))
+    for(const entry of stages){
+      if(store.campaign(entry.raceId))continue
+      const roster=await loadRoster()
+      store.saveCampaign({raceId:entry.raceId,stageId:entry.stageId,runId:randomUUID(),status:'scheduled',now:now(),
+        schedule:{name:`Tour stage ${entry.stageNumber}: ${entry.name}`,kind:'multistage',tourId:baseRaceId,stageNumber:entry.stageNumber,totalStages:3,opponentMode,
+          tourStageSchedule:stages.map(({stageNumber,name,date,distanceKm})=>({stageNumber,name,date,distanceKm})),scenario:entry.scenario,date:entry.date,
+          scheduledStartMs:now(),distanceKm:entry.distanceKm,synthetic:true,stageId:entry.stageId,teamIds:accountTeamIds,requiredTeams},
+        preparation:{teamRiders:Object.fromEntries(accountTeamIds.map(teamId=>[teamId,roster.filter(r=>r.teamId===teamId).map(r=>r.riderId)])),
+          selections:opponentMode==='ai'?{[accountTeamIds[1]]:roster.filter(r=>r.teamId===accountTeamIds[1]).slice(0,5).map(r=>r.riderId)}:{}}})
+    }
+    const rows=store.campaignsForTour(baseRaceId)
+    if(rows.length!==3||rows.some((row,index)=>row.schedule.stageNumber!==index+1||row.schedule.opponentMode!==opponentMode))
+      throw new Error('Stored short-tour schedule is incomplete, reordered, or uses another opponent mode')
+    campaign=rows.find(row=>row.status!=='completed')??rows.at(-1)
+    raceId=campaign.raceId;stageId=campaign.stageId
+  }else{
+    campaign=store.campaign(raceId)
+  }
   if (!campaign) {
     const roster = await loadRoster()
     store.saveCampaign({ raceId,stageId,runId:randomUUID(),status:'scheduled',now:now(),
       schedule:{ name:scenarioName==='quick'?'Single-day hills and wet-cobbles playtest':`${scenarioPolicy.name} · synthetic`,
-        kind:'one_day',scenario:scenarioName,date:'2026-12-13',scheduledStartMs:now(),distanceKm,
-        synthetic:true,stageId,teamIds:accountTeamIds }, preparation:{ teamRiders:Object.fromEntries(accountTeamIds.map(teamId=>[teamId,roster.filter(r=>r.teamId===teamId).map(r=>r.riderId)])), selections:{} } })
+        kind:'one_day',scenario:scenarioName==='quick-ai'?'quick':scenarioName,date:'2026-12-13',scheduledStartMs:now(),distanceKm,opponentMode,
+        synthetic:true,stageId,teamIds:accountTeamIds }, preparation:{ teamRiders:Object.fromEntries(accountTeamIds.map(teamId=>[teamId,roster.filter(r=>r.teamId===teamId).map(r=>r.riderId)])),
+          selections:opponentMode==='ai'?{[accountTeamIds[1]]:roster.filter(r=>r.teamId===accountTeamIds[1]).slice(0,5).map(r=>r.riderId)}:{}} })
     campaign=store.campaign(raceId)
   }
+  if((campaign.schedule.opponentMode??'managers')!==opponentMode)throw new Error('Saved race opponent mode differs; choose its original launch option or use the safe local reset')
 
   let runtime = null, storeWorker = null, runtimeEventCursor = 0
   if (campaign.status==='running' || campaign.status==='interrupted') {
@@ -152,6 +181,55 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     log(`Sandbox classification and credit ledger finalized (${finalized.status}).`)
     return store.resultSummary(row.raceId)
   }
+  function tourSummary(row){
+    if(!row.schedule.tourId)return null
+    const rows=store.campaignsForTour(row.schedule.tourId),completed=rows.filter(stage=>stage.status==='completed').map(stage=>({
+      stageNumber:stage.schedule.stageNumber,stageId:stage.stageId,name:stage.schedule.name,date:stage.schedule.date,distanceKm:stage.schedule.distanceKm,
+      result:store.resultSummary(stage.raceId)}))
+    const byRider=new Map(),pointsByRider=new Map(),mountainByRider=new Map(),teamTimes=new Map()
+    for(const stage of completed)for(const finish of stage.result?.result?.classification?.general??[]){
+      const current=byRider.get(finish.riderId)??{riderId:finish.riderId,teamId:finish.teamId,totalTimeSeconds:0,stagesFinished:0,points:0}
+      current.totalTimeSeconds+=finish.totalTimeSeconds;current.stagesFinished++;current.points+=finish.points??0;byRider.set(finish.riderId,current)
+    }
+    for(const stage of completed){
+      for(const row of stage.result?.result?.classification?.points??[])pointsByRider.set(row.riderId,(pointsByRider.get(row.riderId)??0)+row.points)
+      for(const row of stage.result?.result?.classification?.mountain??[])mountainByRider.set(row.riderId,(mountainByRider.get(row.riderId)??0)+row.points)
+      for(const row of stage.result?.result?.classification?.team??[])teamTimes.set(row.teamId,(teamTimes.get(row.teamId)??0)+row.totalTimeSeconds)
+    }
+    const general=[...byRider.values()].filter(r=>r.stagesFinished===completed.length&&completed.length>0)
+      .sort((a,b)=>a.totalTimeSeconds-b.totalTimeSeconds||a.riderId.localeCompare(b.riderId))
+      .map((r,index,all)=>({...r,rank:index+1,gapSeconds:r.totalTimeSeconds-all[0].totalTimeSeconds}))
+    const rankedPoints=totals=>[...totals].filter(([,points])=>points>0).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]))
+      .map(([riderId,points],index)=>({riderId,points,rank:index+1}))
+    const team=[...teamTimes].filter(([teamId])=>completed.length>0&&completed.every(stage=>(stage.result?.result?.classification?.team??[]).some(row=>row.teamId===teamId)))
+      .sort((a,b)=>a[1]-b[1]||a[0].localeCompare(b[0])).map(([teamId,totalTimeSeconds],index,all)=>({teamId,totalTimeSeconds,rank:index+1,gapSeconds:totalTimeSeconds-all[0][1]}))
+    return {tourId:row.schedule.tourId,totalStages:row.schedule.totalStages,completedStages:completed.length,
+      stageSchedule:row.schedule.tourStageSchedule??rows.map(x=>({stageNumber:x.schedule.stageNumber,name:x.schedule.name,date:x.schedule.date,distanceKm:x.schedule.distanceKm})),
+      stageResults:completed.map(({result,...stage})=>({...stage,classification:result?.result?.classification??null,
+        nonFinishers:(result?.stageResults??[]).filter(row=>row.status!=='finished').map(row=>({riderId:row.rider_id,status:row.status}))})),general,
+      points:rankedPoints(pointsByRider),mountain:rankedPoints(mountainByRider),team,
+      complete:completed.length===row.schedule.totalStages}
+  }
+  function submitDeterministicAiCommand(opening){
+    if(campaign.schedule.opponentMode!=='ai'||opening.simulationTick%8!==5)return null
+    const aiTeam=accountTeamIds[1],manager=store.managers().find(row=>row.teamId===aiTeam),clientId=runtime?.clientByManager.get(manager?.managerId)
+    if(!manager||!clientId)return null
+    const selected=new Set(campaign.preparation.selections?.[aiTeam]??[])
+    const rider=runtime.hub.readSnapshot().groups.flatMap(group=>group.riders)
+      .filter(row=>row.teamId===aiTeam&&selected.has(row.riderId)&&row.energy!==null&&row.energy>35)
+      .sort((a,b)=>a.riderId.localeCompare(b.riderId))[0]
+    if(!rider)return null
+    const commandId=`ai-attack-${raceId}-${opening.simulationTick}-${rider.riderId}`
+    const queuedAck={commandId,clientId,sequence:null,status:'queued',reason:null,applicationTick:opening.simulationTick}
+    const prior=store.insertCommand({commandId,raceId,managerId:manager.managerId,teamId:aiTeam,riderId:rider.riderId,kind:'attack',payload:{},
+      tick:opening.simulationTick,acknowledgement:queuedAck})
+    if(prior.duplicate)return prior.acknowledgement
+    const acknowledgement=runtime.hub.submitCommand(clientId,{commandId,riderId:rider.riderId,kind:'attack',payload:{}})
+    store.updateCommandAck(commandId,acknowledgement,acknowledgement.status==='rejected'?'rejected':'queued',null)
+    const events=runtime.hub.readEventsAfter(runtimeEventCursor)
+    store.recordEvents(raceId,events);runtimeEventCursor=events.at(-1)?.sequence??runtimeEventCursor
+    return acknowledgement
+  }
 
   async function executeTick(expectedVersion) {
     campaign=store.campaign(raceId)
@@ -161,6 +239,7 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     if (expectedVersion!==campaign.stateVersion||expectedVersion!==opening.stateVersion)
       return { status:409, body:{error:'stale_tick_request',currentStateVersion:campaign.stateVersion} }
     store.assertWorker(storeWorker,now(),workerLeaseMs)
+    submitDeterministicAiCommand(opening)
     const result=runtime.hub.executeTick(runtime.lease,opening.stateVersion)
     const checkpoint=result.status==='running'?runtime.owner.checkpoint(runtime.lease,runtime.owner.readSnapshot().stateVersion):null
     const finalSnapshot=runtime.owner.readSnapshot(),receipt=runtime.owner.readVerifiedReceipt()
@@ -184,10 +263,22 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     }
     runtimeEventCursor=newEvents.at(-1)?.sequence??runtimeEventCursor
     campaign=store.campaign(raceId)
-    let finalResults=null
-    if (nextStatus==='completed') finalResults=await ensureFinalized(campaign)
+    let finalResults=null,nextStage=null,tourComplete=false,completedReceiptSha256=null,completedStageNumber=null
+    if (nextStatus==='completed') {
+      const completedRaceId=raceId
+      completedStageNumber=campaign.schedule.stageNumber??1
+      finalResults=await ensureFinalized(campaign)
+      completedReceiptSha256=store.campaign(completedRaceId).receiptSha256
+      if(campaign.schedule.tourId){
+        const rows=store.campaignsForTour(campaign.schedule.tourId),next=rows.find(row=>row.schedule.stageNumber===campaign.schedule.stageNumber+1)
+        if(next){store.copyTourPreparation(completedRaceId,next.raceId);raceId=next.raceId;stageId=next.stageId;campaign=store.campaign(raceId)
+          runtime=null;storeWorker=null;runtimeEventCursor=0;nextStage={raceId,stageId,name:campaign.schedule.name,date:campaign.schedule.date,stageNumber:campaign.schedule.stageNumber}}
+        else tourComplete=true
+      }
+    }
     return { status:200, body:{completed:nextStatus==='completed',status:nextStatus,stateVersion:campaign.stateVersion,
-      completedTicks:finalSnapshot.simulationTick,receiptSha256:campaign.receiptSha256,finalResults:!!finalResults} }
+      completedTicks:finalSnapshot.simulationTick,receiptSha256:nextStatus==='completed'?completedReceiptSha256:campaign.receiptSha256,
+      finalResults:!!finalResults,stageCompleted:nextStatus==='completed',completedStageNumber,nextStage,tourComplete} }
   }
 
   const roster=await loadRoster()
@@ -231,18 +322,23 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
       if (method==='GET' && (url.pathname==='/api/state' || url.pathname==='/api/me')) {
         campaign=store.campaign(raceId)
         const prepared=campaign.preparation.selections??{},result=campaign.status==='completed'?store.resultSummary(raceId):null
+        const tour=tourSummary(campaign)
         const latest=runtime?.hub.readSnapshot() ?? campaign.snapshot
         const cursorState=store.commandSequenceState(raceId)
         const managerTeam=manager.teamId
+        const eligibleRiders=new Set(campaign.schedule.tourId?(campaign.preparation.teamRiders?.[managerTeam]??[]):roster.filter(r=>r.teamId===managerTeam).map(r=>r.riderId))
         const acknowledgements=store.commandHistory(raceId).filter(row=>row.managerId===manager.managerId).map(row=>row.acknowledgement)
         const responseBody={ identity:{managerId:manager.managerId,username:manager.username,displayName:manager.displayName,teamId:manager.teamId,
           teamName:`Sandbox team ${accountTeamIds.indexOf(manager.teamId)+1}`,credits:store.managerBalance(manager.teamId)?.credits??0,
           rankingPoints:store.managerBalance(manager.teamId)?.rankingPoints??0,
-          squad:roster.filter(r=>r.teamId===managerTeam).map(r=>({riderId:r.riderId,riderName:r.riderName,role:r.role})) },
+          squad:roster.filter(r=>r.teamId===managerTeam&&eligibleRiders.has(r.riderId)).map(r=>({riderId:r.riderId,riderName:r.riderName,role:r.role})) },
           race:{raceId,name:campaign.schedule.name,scenario:campaign.schedule.scenario??'quick',status:campaign.status,
-            preparedTeams:Object.keys(prepared).length,requiredTeams,distanceKm:campaign.schedule.distanceKm,
-            playbackIntervalMs:playbackIntervalMs===0?null:playbackIntervalMs},
-          selectedRiders:prepared[managerTeam]??[],snapshot:latest,cursor:cursorState.event-1,acknowledgements,finalResults:result }
+            preparedTeams:opponentMode==='ai'?(campaign.status==='prepared'||campaign.status==='running'||campaign.status==='completed'?1:0):Object.keys(prepared).length,
+            requiredTeams,distanceKm:campaign.schedule.distanceKm,opponentMode,
+            playbackIntervalMs:playbackIntervalMs===0?null:playbackIntervalMs,kind:campaign.schedule.kind??'one_day',
+            stageNumber:campaign.schedule.stageNumber??1,totalStages:campaign.schedule.totalStages??1,
+            continuationBlocked:!!campaign.schedule.tourId&&(campaign.schedule.teamIds??[]).some(teamId=>(campaign.preparation.teamRiders?.[teamId]??[]).length<2)},
+          selectedRiders:prepared[managerTeam]??[],snapshot:latest,cursor:cursorState.event-1,acknowledgements,finalResults:result,tour }
         return json(response,200,responseBody)
       }
       if (method==='GET' && url.pathname==='/api/poll') {
@@ -256,15 +352,17 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
           cursor:requiresSnapshot?latestSequence:(events.at(-1)?.sequence??after),acknowledgements:store.commandHistory(raceId).filter(row=>row.managerId===manager.managerId).map(row=>row.acknowledgement)})
       }
       if (method==='POST' && url.pathname==='/api/prepare') {
+        if(opponentMode==='ai'&&manager.teamId===accountTeamIds[1])return json(response,403,{error:'team_is_controlled_by_local_ai'})
         const body=await bodyJson(request)
         if (!exact(body,['riderIds'])) return json(response,400,{error:'invalid_preparation_request'})
         const result=store.updatePreparation(manager.managerId,manager.teamId,body.riderIds,raceId)
         campaign=store.campaign(raceId)
-        return json(response,200,{prepared:result.prepared,message:result.prepared?'Both managers have locked their selections. The race can start.':'Your team selection is locked. Waiting for the other manager.'})
+        return json(response,200,{prepared:result.prepared,message:result.prepared?(opponentMode==='ai'?'Your selection is locked. The synthetic AI team is ready. The race can start.':'Both managers have locked their selections. The race can start.'):'Your team selection is locked. Waiting for the other manager.'})
       }
       if (method==='POST' && url.pathname==='/api/start') {
         campaign=store.campaign(raceId)
-        if (campaign.status!=='prepared'||Object.keys(campaign.preparation.selections??{}).length!==requiredTeams) return json(response,409,{error:'both_team_selections_required'})
+        if (campaign.status!=='prepared'||!accountTeamIds.every(teamId=>Array.isArray(campaign.preparation.selections?.[teamId])&&campaign.preparation.selections[teamId].length>=2))
+          return json(response,409,{error:'all_human_and_ai_team_selections_required'})
         const module=await runtimeModule()
         const evidence=module.buildPlayableEvidence({raceId,stageId,runId:campaign.runId,ownerByTeam:managerByTeam(),
           selections:campaign.preparation.selections,scheduleDate:campaign.schedule.date,
@@ -283,6 +381,7 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
         return json(response,200,{started:true,raceId,stageId,runId:campaign.runId,stateVersion:campaign.stateVersion})
       }
       if (method==='POST' && url.pathname==='/api/command') {
+        if(opponentMode==='ai'&&manager.teamId===accountTeamIds[1])return json(response,403,{accepted:false,error:'team_is_controlled_by_local_ai'})
         const body=await bodyJson(request)
         if (!exact(body,['commandId','kind','payload','riderId']) || typeof body.commandId!=='string' || body.commandId.length<1 || body.commandId.length>128 ||
           !uuid(body.riderId) || !['effort','attack','chase','follow','support'].includes(body.kind) || !body.payload || typeof body.payload!=='object' || Array.isArray(body.payload)) {

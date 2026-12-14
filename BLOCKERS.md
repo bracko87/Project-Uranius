@@ -473,3 +473,9 @@ Still open for owner review: natural mass-start same-tick disjoint contacts and 
 ## BL3C tactical model authorization update (2026-12-12)
 
 Owner authorization now permits new bounded synthetic BK6 tactical models. The prior BL3C.2 blocker is superseded as an authorization barrier. Implementation remains gated on a complete audited model. The first proposed model is the one-tick `effort` command documented in `database/reconstruction/worker/043BL3C_TACTICAL_PHYSICAL_MODEL_SPECIFICATION.md`; attack/chase/follow/support remain unsupported until their own models and audits pass. No tactical command is yet claimed as accepted by BK6. Owner acceptance remains 338/338; checklist remains 49/60.
+
+## Interactive tour/AI prototype boundary (2026-12-14)
+
+The new local `tour3` prototype is playable through three separate, independently audited 4 km stage receipts with local persistence, stage selection/carryover, tactical commands and cumulative classifications. `quick-ai` lets one human manager race a deterministic synthetic opponent. Focused integration and local app bundle checks pass; no overall BL5/BL6 acceptance is claimed.
+
+Remaining gameplay blockers: no persistent fatigue or overnight recovery between stages; no sporting OTL calculation or abandonment lifecycle (a non-finisher is recorded as DNF and excluded from subsequent rider selection); no actual non-finisher was produced in the latest short acceptance. The tour fails closed if a team has fewer than two selected finishers. Multi-stage equipment/resource continuity and original-rule financial settlement are not implemented. Rewards remain explicitly synthetic. 50/100/150/200-rider complete sandbox races and genuine ITT remain unimplemented. Full 37-suite regression, final production build/translation run and exact-base TypeScript parity are pending for this change. Formal progress stays 49/60 and owner acceptance stays 338/338.

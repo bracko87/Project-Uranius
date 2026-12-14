@@ -95,3 +95,44 @@ test('result finalization is receipt-bound, atomic, balanced and exactly once', 
     assert.deepEqual(store.resultSummary(id(21)), before)
   } finally { store?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 }) }
 })
+
+test('tour carryover admits only prior-stage finishers and preserves the minimum team field', () => {
+  const { dir, path } = fixture()
+  let store
+  try {
+    store = createPlayableSandboxStore(path)
+    const teamA=id(11),teamB=id(12),tourId=id(40),race1=id(41),race2=id(42),stage1=id(43),stage2=id(44)
+    store.createManagers([
+      { managerId:id(1),username:'manager-a',password:'Local-Playtest-A-2026!',teamId:teamA,displayName:'Manager A' },
+      { managerId:id(2),username:'manager-b',password:'Local-Playtest-B-2026!',teamId:teamB,displayName:'Manager B' },
+    ])
+    const ridersA=[id(51),id(52),id(53)],ridersB=[id(61),id(62),id(63)]
+    const preparation={teamRiders:{[teamA]:ridersA,[teamB]:ridersB},selections:{[teamA]:ridersA,[teamB]:ridersB}}
+    store.saveCampaign({raceId:race1,stageId:stage1,runId:id(45),status:'scheduled',schedule:{tourId,stageNumber:1,teamIds:[teamA,teamB]},preparation})
+    store.saveCampaign({raceId:race2,stageId:stage2,runId:id(46),status:'scheduled',schedule:{tourId,stageNumber:2,teamIds:[teamA,teamB]},preparation})
+    store.db.prepare("UPDATE campaign SET status='completed' WHERE race_id=?").run(race1)
+    let rank=0
+    for(const [teamId,riders] of [[teamA,ridersA],[teamB,ridersB]])for(const [index,riderId] of riders.entries()){
+      const status=index<2?'finished':'dnf',stageRank=status==='finished'?++rank:null
+      store.db.prepare('INSERT INTO stage_results(race_id,stage_id,rider_id,team_id,status,rank,elapsed_seconds,penalty_seconds) VALUES(?,?,?,?,?,?,?,0)')
+        .run(race1,stage1,riderId,teamId,status,stageRank,status==='finished'?100+rank:null)
+    }
+    const advanced=store.copyTourPreparation(race1,race2)
+    assert.deepEqual(advanced.preparation.teamRiders[teamA],ridersA.slice(0,2))
+    assert.deepEqual(advanced.preparation.selections[teamB],ridersB.slice(0,2))
+    assert.equal(advanced.status,'prepared')
+    const race3=id(47),stage3=id(48)
+    store.saveCampaign({raceId:race3,stageId:stage3,runId:id(49),status:'scheduled',schedule:{tourId,stageNumber:3,teamIds:[teamA,teamB]},preparation:advanced.preparation})
+    store.db.prepare("UPDATE campaign SET status='completed' WHERE race_id=?").run(race2)
+    let remainingRank=0
+    for(const [teamId,riders] of [[teamA,ridersA.slice(0,2)],[teamB,ridersB.slice(0,2)]])for(const [index,riderId] of riders.entries()){
+      const status=index===0?'finished':'dnf',stageRank=status==='finished'?++remainingRank:null
+      store.db.prepare('INSERT INTO stage_results(race_id,stage_id,rider_id,team_id,status,rank,elapsed_seconds,penalty_seconds) VALUES(?,?,?,?,?,?,?,0)')
+        .run(race2,stage2,riderId,teamId,status,stageRank,status==='finished'?200+remainingRank:null)
+    }
+    const blocked=store.copyTourPreparation(race2,race3)
+    assert.equal(blocked.status,'scheduled','a team below the supported two-rider minimum cannot start')
+    assert.equal(blocked.preparation.teamRiders[teamA].length,1,'nonfinishers stay excluded even when continuation is blocked')
+    assert.throws(()=>store.updatePreparation(id(1),teamA,blocked.preparation.teamRiders[teamA],race3),/Choose 2 to 10/)
+  } finally { store?.close(); rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:100}) }
+})
