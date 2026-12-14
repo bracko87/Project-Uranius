@@ -15,8 +15,12 @@ const digest = value => createHash('sha256').update(value, 'utf8').digest('hex')
 const cookieName = 'uranius_local_session'
 const accountTeamIds = Object.freeze(['00000000-0000-4000-8000-000000009101','00000000-0000-4000-8000-000000009102'])
 const managerIds = Object.freeze(['00000000-0000-4000-8000-000000009001','00000000-0000-4000-8000-000000009002'])
-const raceId = '00000000-0000-4000-8000-000000009300'
-const stageId = '00000000-0000-4000-8000-000000009301'
+const scenarioOptions = Object.freeze({
+  quick: { index: 0, name: 'Quick mixed single-day playtest', distanceKm: 4 },
+  flat: { index: 1, name: 'Flat road race', distanceKm: 100 },
+  mountain: { index: 2, name: 'Mountain road race', distanceKm: 160 },
+  mixed: { index: 3, name: 'Mixed-terrain road race', distanceKm: 140 },
+})
 const requiredTeams = 2
 const fail = (condition, message) => { if (!condition) throw new Error(message) }
 
@@ -49,9 +53,24 @@ function assertEnvironment() {
 }
 
 export async function startPlayableSandboxServer({ port=4179, databasePath=join(root,'.uranius-local','sandbox.sqlite'), webRoot=join(root,'.uranius-local','web'),
-  log=console.log, now=()=>Date.now(), workerLeaseMs=120_000 }={}) {
+  log=console.log, now=()=>Date.now(), workerLeaseMs=120_000, scenarioName=process.env.URANIUS_PLAYABLE_SCENARIO??'quick',
+  requestedDistance=process.env.URANIUS_PLAYABLE_DISTANCE_KM, playbackIntervalMs=0 }={}) {
   assertEnvironment()
   if(!Number.isSafeInteger(workerLeaseMs)||workerLeaseMs<100||workerLeaseMs>300_000) throw new Error('Local worker lease must be bounded between 100 ms and five minutes')
+  const scenarioPolicy=typeof scenarioName==='string'&&Object.hasOwn(scenarioOptions,scenarioName)?scenarioOptions[scenarioName]:null
+  if(!scenarioPolicy) {
+    if(scenarioName==='itt') throw new Error('Individual time trials are not admitted: the current BK6 race path has no staggered-start time-trial contract.')
+    if(scenarioName==='multistage') throw new Error('Interactive multistage races are not admitted yet; use the verified offline three-stage accounting command.')
+    throw new Error('URANIUS_PLAYABLE_SCENARIO must be quick, flat, mountain, or mixed')
+  }
+  const distanceKm=requestedDistance===undefined||requestedDistance===''?scenarioPolicy.distanceKm:Number(requestedDistance)
+  const minDistance=scenarioName==='quick'?4:100
+  if(!Number.isFinite(distanceKm)||distanceKm<minDistance||distanceKm>250||(scenarioName==='quick'&&distanceKm!==4))
+    throw new Error(`${scenarioName} race distance must be ${minDistance}..250 km${scenarioName==='quick'?' (fixed at 4 km)':''}`)
+  if(!Number.isSafeInteger(playbackIntervalMs)||playbackIntervalMs<0||(playbackIntervalMs!==0&&(playbackIntervalMs<250||playbackIntervalMs>10_000)))
+    throw new Error('URANIUS_PLAYABLE_AUTOPLAY_MS must be 0 (manual) or 250..10000 milliseconds')
+  const raceId=`00000000-0000-4000-8000-${String(9300+scenarioPolicy.index*10).padStart(12,'0')}`
+  const stageId=`00000000-0000-4000-8000-${String(9301+scenarioPolicy.index*10).padStart(12,'0')}`
   const localRoot=resolve(root,'.uranius-local')
   const resolvedDatabase=resolve(databasePath)
   if (!resolvedDatabase.startsWith(`${localRoot}${process.platform==='win32'?'\\':'/'}`) || !resolvedDatabase.endsWith(`${process.platform==='win32'?'\\':'/'}sandbox.sqlite`))
@@ -81,7 +100,8 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   if (!campaign) {
     const roster = await loadRoster()
     store.saveCampaign({ raceId,stageId,runId:randomUUID(),status:'scheduled',now:now(),
-      schedule:{ name:'Single-day hills and wet-cobbles playtest',kind:'one_day',date:'2026-12-13',scheduledStartMs:now(),distanceKm:4,
+      schedule:{ name:scenarioName==='quick'?'Single-day hills and wet-cobbles playtest':`${scenarioPolicy.name} · synthetic`,
+        kind:'one_day',scenario:scenarioName,date:'2026-12-13',scheduledStartMs:now(),distanceKm,
         synthetic:true,stageId,teamIds:accountTeamIds }, preparation:{ teamRiders:Object.fromEntries(accountTeamIds.map(teamId=>[teamId,roster.filter(r=>r.teamId===teamId).map(r=>r.riderId)])), selections:{} } })
     campaign=store.campaign(raceId)
   }
@@ -133,6 +153,43 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     return store.resultSummary(row.raceId)
   }
 
+  async function executeTick(expectedVersion) {
+    campaign=store.campaign(raceId)
+    if (!runtime||!storeWorker||campaign.status!=='running'||runtime.owner.readSnapshot().status!=='running')
+      return { status:409, body:{error:'race_not_running'} }
+    const opening=runtime.owner.readSnapshot()
+    if (expectedVersion!==campaign.stateVersion||expectedVersion!==opening.stateVersion)
+      return { status:409, body:{error:'stale_tick_request',currentStateVersion:campaign.stateVersion} }
+    store.assertWorker(storeWorker,now(),workerLeaseMs)
+    const result=runtime.hub.executeTick(runtime.lease,opening.stateVersion)
+    const checkpoint=result.status==='running'?runtime.owner.checkpoint(runtime.lease,runtime.owner.readSnapshot().stateVersion):null
+    const finalSnapshot=runtime.owner.readSnapshot(),receipt=runtime.owner.readVerifiedReceipt()
+    const newEvents=runtime.hub.readEventsAfter(runtimeEventCursor),commandUpdates=[]
+    for (const row of store.commandHistory(raceId)) {
+      const ack=runtime.hub.readAcknowledgement(row.commandId)
+      if (!ack) continue
+      const status=ack.status==='applied'?'applied':ack.status==='rejected'?'rejected':'queued'
+      if (status!==row.status || JSON.stringify(ack)!==JSON.stringify(row.acknowledgement)) commandUpdates.push({commandId:row.commandId,status,
+        acknowledgement:ack,appliedTick:status==='applied'?ack.applicationTick:null})
+    }
+    const nextStatus=result.status==='completed'?'completed':'running'
+    try {
+      store.persistTransition({worker:storeWorker,expectedVersion:campaign.stateVersion,snapshot:finalSnapshot,checkpoint,receipt,
+        events:newEvents,commandUpdates,status:nextStatus,now:now(),workerLeaseMs})
+    } catch (error) {
+      // Discard any undurable in-memory advancement and reopen the last committed checkpoint.
+      runtime=await openRuntime(campaign,storeWorker)
+      runtimeEventCursor=store.commandSequenceState(raceId).event-1
+      throw error
+    }
+    runtimeEventCursor=newEvents.at(-1)?.sequence??runtimeEventCursor
+    campaign=store.campaign(raceId)
+    let finalResults=null
+    if (nextStatus==='completed') finalResults=await ensureFinalized(campaign)
+    return { status:200, body:{completed:nextStatus==='completed',status:nextStatus,stateVersion:campaign.stateVersion,
+      completedTicks:finalSnapshot.simulationTick,receiptSha256:campaign.receiptSha256,finalResults:!!finalResults} }
+  }
+
   const roster=await loadRoster()
   const users=store.managers()
   const userById=new Map(users.map(user=>[user.managerId,user]))
@@ -182,7 +239,9 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
           teamName:`Sandbox team ${accountTeamIds.indexOf(manager.teamId)+1}`,credits:store.managerBalance(manager.teamId)?.credits??0,
           rankingPoints:store.managerBalance(manager.teamId)?.rankingPoints??0,
           squad:roster.filter(r=>r.teamId===managerTeam).map(r=>({riderId:r.riderId,riderName:r.riderName,role:r.role})) },
-          race:{raceId,name:campaign.schedule.name,status:campaign.status,preparedTeams:Object.keys(prepared).length,requiredTeams,distanceKm:campaign.schedule.distanceKm},
+          race:{raceId,name:campaign.schedule.name,scenario:campaign.schedule.scenario??'quick',status:campaign.status,
+            preparedTeams:Object.keys(prepared).length,requiredTeams,distanceKm:campaign.schedule.distanceKm,
+            playbackIntervalMs:playbackIntervalMs===0?null:playbackIntervalMs},
           selectedRiders:prepared[managerTeam]??[],snapshot:latest,cursor:cursorState.event-1,acknowledgements,finalResults:result }
         return json(response,200,responseBody)
       }
@@ -208,7 +267,8 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
         if (campaign.status!=='prepared'||Object.keys(campaign.preparation.selections??{}).length!==requiredTeams) return json(response,409,{error:'both_team_selections_required'})
         const module=await runtimeModule()
         const evidence=module.buildPlayableEvidence({raceId,stageId,runId:campaign.runId,ownerByTeam:managerByTeam(),
-          selections:campaign.preparation.selections,scheduleDate:campaign.schedule.date})
+          selections:campaign.preparation.selections,scheduleDate:campaign.schedule.date,
+          scenario:campaign.schedule.scenario??'quick',distanceKm:campaign.schedule.distanceKm})
         const evidenceSha256=playableStoreDigest(evidence)
         store.freezeCampaignEvidence(raceId,evidence,evidenceSha256,now())
         campaign=store.campaign(raceId)
@@ -256,41 +316,8 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
         const body=await bodyJson(request)
         if (!exact(body,['expectedStateVersion']) || !Number.isSafeInteger(body.expectedStateVersion) || body.expectedStateVersion<0)
           return json(response,400,{error:'expected_authoritative_state_version_required'})
-        campaign=store.campaign(raceId)
-        if (!runtime||!storeWorker||campaign.status!=='running'||runtime.owner.readSnapshot().status!=='running') return json(response,409,{error:'race_not_running'})
-        if (body.expectedStateVersion!==campaign.stateVersion || body.expectedStateVersion!==runtime.owner.readSnapshot().stateVersion)
-          return json(response,409,{error:'stale_tick_request',currentStateVersion:campaign.stateVersion})
-        store.assertWorker(storeWorker,now(),workerLeaseMs)
-        const expectedEngineVersion=runtime.owner.readSnapshot().stateVersion
-        const result=runtime.hub.executeTick(runtime.lease,expectedEngineVersion)
-        let checkpoint=null
-        if (result.status==='running') checkpoint=runtime.owner.checkpoint(runtime.lease,runtime.owner.readSnapshot().stateVersion)
-        const finalSnapshot=runtime.owner.readSnapshot(),receipt=runtime.owner.readVerifiedReceipt()
-        const newEvents=runtime.hub.readEventsAfter(runtimeEventCursor),commandUpdates=[]
-        for (const row of store.commandHistory(raceId)) {
-          const ack=runtime.hub.readAcknowledgement(row.commandId)
-          if (!ack) continue
-          const status=ack.status==='applied'?'applied':ack.status==='rejected'?'rejected':'queued'
-          if (status!==row.status || JSON.stringify(ack)!==JSON.stringify(row.acknowledgement)) commandUpdates.push({commandId:row.commandId,status,
-            acknowledgement:ack,appliedTick:status==='applied'?ack.applicationTick:null})
-        }
-        const nextStatus=result.status==='completed'?'completed':'running'
-        try {
-          store.persistTransition({worker:storeWorker,expectedVersion:campaign.stateVersion,snapshot:finalSnapshot,checkpoint,receipt,
-            events:newEvents,commandUpdates,status:nextStatus,now:now(),workerLeaseMs})
-        } catch (error) {
-          // A failed commit leaves the authoritative in-memory session ahead.
-          // Re-open only from the last durable checkpoint before accepting work.
-          runtime=await openRuntime(campaign,storeWorker)
-          runtimeEventCursor=store.commandSequenceState(raceId).event-1
-          throw error
-        }
-        runtimeEventCursor=newEvents.at(-1)?.sequence??runtimeEventCursor
-        campaign=store.campaign(raceId)
-        let finalResults=null
-        if (nextStatus==='completed') finalResults=await ensureFinalized(campaign)
-        return json(response,200,{completed:nextStatus==='completed',status:nextStatus,stateVersion:campaign.stateVersion,
-          completedTicks:finalSnapshot.simulationTick,receiptSha256:campaign.receiptSha256,finalResults:!!finalResults})
+        const advanced=await executeTick(body.expectedStateVersion)
+        return json(response,advanced.status,advanced.body)
       }
       return json(response,404,{error:'not_found'})
     } catch(error) {
@@ -300,6 +327,14 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   })
   await new Promise((resolveListen,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',()=>{server.off('error',reject);resolveListen()})})
   const address=server.address();const actualPort=typeof address==='object'&&address?address.port:port
+  let autoplayInFlight=Promise.resolve()
+  const autoplayTimer=playbackIntervalMs===0?null:setInterval(()=>{
+    if(campaign.status!=='running') return
+    const expected=runtime?.owner.readSnapshot().stateVersion
+    if(!Number.isSafeInteger(expected)) return
+    autoplayInFlight=executeTick(expected).catch(error=>log(`Automatic local tick paused after a safe failure: ${error instanceof Error?error.message:'tick_failed'}`))
+  },playbackIntervalMs)
+  autoplayTimer?.unref()
   if (initialCredentials.length) {
     log('First-run synthetic account passwords; save these locally. Passwords are stored only as scrypt hashes:')
     for(const credential of initialCredentials)log(`  ${credential.username}  ${credential.password}`)
@@ -310,11 +345,14 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   const close=async()=>{
       if(stopped)return
       stopped=true
+      if(autoplayTimer)clearInterval(autoplayTimer)
+      await autoplayInFlight
       if(storeWorker) { try{store.releaseWorker(storeWorker,now())}catch{} }
       await new Promise((resolveClose,reject)=>server.close(error=>error?reject(error):resolveClose()))
       store.close()
   }
   return Object.freeze({server,store,address:`http://127.0.0.1:${actualPort}`,credentials:Object.freeze(initialCredentials),
+    scenario:Object.freeze({name:scenarioName,distanceKm,playbackIntervalMs}),
     readCampaign:()=>store.campaign(raceId),readRuntime:()=>runtime,
     close})
 }
@@ -325,7 +363,9 @@ if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)
   const port=Number(process.env.URANIUS_PLAYABLE_PORT??'4179')
   if (!Number.isInteger(port)||port<0||port>65535) throw new Error('URANIUS_PLAYABLE_PORT must be 0..65535')
   const workerLeaseMs=Number(process.env.URANIUS_PLAYABLE_WORKER_LEASE_MS??'120000')
-  startPlayableSandboxServer({port,workerLeaseMs}).then(({close})=>{
+  const scenarioName=process.env.URANIUS_PLAYABLE_SCENARIO??'quick'
+  const playbackIntervalMs=Number(process.env.URANIUS_PLAYABLE_AUTOPLAY_MS??(scenarioName==='quick'?'0':'1000'))
+  startPlayableSandboxServer({port,workerLeaseMs,scenarioName,playbackIntervalMs}).then(({close})=>{
     const stop=()=>{void close().then(()=>process.exit(0)).catch(()=>process.exit(1))};process.once('SIGINT',stop);process.once('SIGTERM',stop)
   }).catch(error=>{console.error(error instanceof Error?error.message:'Local sandbox failed to start');process.exitCode=1})
 }

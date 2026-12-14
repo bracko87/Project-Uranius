@@ -2358,6 +2358,38 @@ Open `http://127.0.0.1:4179/`; use `manager-a` or `manager-b` with the first-run
 call scripts\run-uranius-multistage-test.cmd
 ```
 
+## 2026-12-13 playable sandbox acceleration follow-up
+
+Branch `review/043bl5-bl6-playable-sandbox`, base `c65fee2eb4ef92174f2d3d8158078834ab437b0e`, based on acknowledged prior sandbox HEAD `4271c1c9abbc16947bc92e96a9e0a9d2d6abcd0e`. Existing 4 km quick race/account/persistence path remains default and passed full completion, independent audit/replay, and synthetic result/ledger integration in the pre-existing local HTTP test. A root double-click launcher `START_URANIUS_PLAYABLE_SANDBOX.cmd`, realistic-race launcher, and guarded backup-before-reset tool were added.
+
+The BK6 input builder now supports `quick` 4 km, `flat` 100 km default, `mountain` 160 km default, and `mixed` 140 km default mass-start road packets; non-quick distance is bounded 100..250 km. These use the existing BK6/BK3 runner, existing 30-second ticks, physical weather/surface/terrain calculations and same receipt/audit path. For each of the four profiles the new offline config test validated complete profile, terrain, material, road-geometry, road-width and weather schedules and executed one actual physical tick in the incremental runtime. This does **not** claim a full-distance finish, full-receipt audit/replay, long-race performance result or financial reconciliation for any new long profile. A server-owned timer can persist ticks at 250..10,000 ms per physics tick; zero retains manual tick debugging. The HTTP test observed a versioned state/checkpoint advance without a browser `/api/tick` request. Existing abrupt-process restart/queued-command recovery test still passes.
+
+Reset safety: the new reset acceptance refuses while its specified loopback port is listening and rejects a DB with mismatched project/schema identity before prompting. On acceptance it checkpoints WAL, copies and verifies SQLite integrity and project identity of a unique backup under `.uranius-local\backups`, then removes only the pinned local database and its sidecars. Cancel preserves the original store. No current owner database was reset. Test stores were created in unique ignored test directories and removed after verification.
+
+Focused local results after this change: **12/12 pass** across scenario config/first-tick, reset, store, results, full two-manager HTTP race, and abrupt child-process recovery. The existing quick HTTP race completed with independent BK6 audit/replay and idempotent finalization. Local UI/runtime bundle build passed. `npm.cmd run build` exited **0** and translation validation passed (8 languages, 2 strict namespaces, 8 Premium files); stale Browserslist data notice is informational.
+
+Read-only financial/source evidence reconciliation: archived 032/037/038 reviews establish the available original GC/points/team rules, road finish points, one-day bonus suppression, plus an owner-private exact configuration artifact (ten categories, 40 prize buckets, 281 ranking rows, tax configuration, SHA-256 `22be0d2731882aa90f970c30db008a99a9564d32361f2f3e01139a2cb4f64650`). That 13,541-byte private snapshot is not in this checkout, and the archived files inspected here do not contain the ordinary award-generator/payment function bodies or per-race fund data. The copied youth prize SQL applies only to youth competitions. The 038 adapter already refuses to proceed without the exact snapshot. We therefore did not guess or apply a purported original prize/tax policy. Current local opening credits, prize amounts and finance postings remain labeled `synthetic_local_playtest_financial_v1`. BL5 financial acceptance remains blocked pending the pinned policy artifact and complete verified ordinary payout semantics. No production service or database was queried.
+
+Still unsupported and explicitly refused: ITT (no staggered-start physical contract); interactive multistage manager UI/session (existing 3-stage acceptance command is offline accounting only); fatigue and time-gap seconds (UI says unavailable). Supported commands remain Effort, Attack, Chase, Follow and Support. No owner acceptance, checklist, production or official authority status changed: owner **338/338**, formal checklist **49/60**. The complete 37-suite matrix and full exact-base TypeScript comparison have not been rerun for this partial implementation; previous clean parity is not claimed for these new changes. Long-distance races were not completed in this assignment.
+
+### Current Windows CMD handover
+
+Quick, manual 4 km fallback:
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-bl5bl6-review
+START_URANIUS_PLAYABLE_SANDBOX.cmd
+```
+
+Realistic road profile (interactive choice among flat/mountain/mixed/quick):
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-bl5bl6-review
+call scripts\start-uranius-realistic-sandbox.cmd
+```
+
+Open `http://127.0.0.1:4179/`. Sign in as `manager-a` or `manager-b`; on first initialization the terminal prints that account's random password once, which must be saved privately. Each manager selects 2..10 riders from their own synthetic ten-rider roster; both must lock before the shared race starts. Use the supported command menu and observe authoritative position/speed/energy/group/events. Quick mode advances manually; realistic mode defaults to server-side tick playback at 1000 ms, configurable in the launcher. Ctrl+C stops the foreground service. Restart using the same launch command to recover the existing local SQLite race/checkpoint. To erase/reset all local scenarios and rotate credentials, stop the server, run `call scripts\reset-uranius-playable-sandbox.cmd`, and type `RESET LOCAL PLAYTEST DATA`; verify the printed backup path before restarting.
+
 ### Reproduce exact-base TypeScript diagnostic parity
 
 The recorded base worktree was detached at the exact review base, and its `node_modules` directory was a junction to the same dependency tree used by review.
@@ -2372,3 +2404,7 @@ popd
 node --max-old-space-size=8192 "%APPDATA%\npm\node_modules\typescript\bin\tsc" --noEmit --incremental false --pretty false --noErrorTruncation > .uranius-local\typescript-review-diagnostics.txt 2>&1
 node scripts\compare-uranius-diagnostics.mjs .uranius-local\typescript-base-diagnostics.txt .uranius-local\typescript-review-diagnostics.txt .uranius-local\typescript-base .
 ```
+
+Final verification refresh after hardening the scenario allow-list and waiting for any automatic tick before graceful close: local runtime/UI build and sandbox tests **12/12 pass**; BL4A/B/C UI/C HTTP/D focused acceptance **5/5 pass**; historical BK2/BK3/BK4 hashes **3/3 exact** (`72635c295073dc23`, `759b80c5036471bb`, `a2766d3c06125cd1`); `npm.cmd run build` exited **0** with translation checks passing. Exact-base TypeScript 5.9.3 comparison at base `c65fee2eb4ef92174f2d3d8158078834ab437b0e`, Node v24.23.0, same config/dependencies and 8 GiB limit: **2,485 base / 2,485 review**, normalized additions **0**, removals **0**, changed-file diagnostics **0**. Both tsc invocations exit 2 due inherited diagnostics; this is parity, not a clean typecheck. The first review pass identified two TS2339 errors in the new UI state contract; those were corrected before the final comparison. The complete 37-suite matrix was not repeated for this partial follow-up, and BL5/BL6 mandatory final acceptance has not passed. Natural/long full-distance benchmarks and the Grand Tour were not run.
+
+Final regression update: after the playable scenario/runtime changes, the complete inherited 37-suite offline physical matrix was rerun and passed **37/37**. This supersedes the earlier sentence above stating that the matrix was not repeated. The new realistic scenarios remain first-tick-only evidence; the update does not establish full-distance completion or acceptance.

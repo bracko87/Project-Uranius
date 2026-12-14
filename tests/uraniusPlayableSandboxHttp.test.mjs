@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
+import { rmSync } from 'node:fs'
 import { once } from 'node:events'
 import { startPlayableSandboxServer } from '../scripts/uranius-playable-sandbox-server.mjs'
 
@@ -141,4 +142,33 @@ test('abrupt Node process loss recovers after lease expiry without losing a pend
     if(first?.child.exitCode===null){first.child.kill('SIGKILL');await once(first.child,'exit')}
     if(second?.child.exitCode===null){second.child.kill('SIGKILL');await once(second.child,'exit')}
   }
+})
+
+test('server-owned automatic playback commits authoritative ticks without a browser tick request',async t=>{
+  const directory=join(root,'.uranius-local','sandbox-autoplay-tests',randomUUID())
+  const localDatabase=join(directory,'.uranius-local','sandbox.sqlite')
+  let running=await startPlayableSandboxServer({port:0,databasePath:localDatabase,playbackIntervalMs:250,log:()=>{}})
+  t.after(async()=>{if(running)await running.close();rmSync(directory,{recursive:true,force:true})})
+  assert.equal(running.scenario.playbackIntervalMs,250)
+  const credentials=Object.fromEntries(running.credentials.map(row=>[row.username,row.password]))
+  const login=async username=>{
+    const {response}=await request(running.address,'/api/login',{method:'POST',body:{username,password:credentials[username]}})
+    assert.equal(response.status,200);return takeCookie(response)
+  }
+  const cookieA=await login('manager-a'),cookieB=await login('manager-b')
+  const stateA=(await request(running.address,'/api/state',{cookie:cookieA})).data
+  const stateB=(await request(running.address,'/api/state',{cookie:cookieB})).data
+  const ridersA=stateA.identity.squad.slice(0,2).map(row=>row.riderId)
+  const ridersB=stateB.identity.squad.slice(0,2).map(row=>row.riderId)
+  assert.equal((await request(running.address,'/api/prepare',{method:'POST',cookie:cookieA,body:{riderIds:ridersA}})).response.status,200)
+  assert.equal((await request(running.address,'/api/prepare',{method:'POST',cookie:cookieB,body:{riderIds:ridersB}})).response.status,200)
+  assert.equal((await request(running.address,'/api/start',{method:'POST',cookie:cookieA,body:{}})).response.status,200)
+  const opening=running.readCampaign().stateVersion
+  const limit=Date.now()+10_000
+  while(Date.now()<limit&&running.readCampaign().stateVersion<=opening) await new Promise(resolve=>setTimeout(resolve,25))
+  assert.ok(running.readCampaign().stateVersion>opening,'server playback did not advance an authoritative state version')
+  const persisted=running.readCampaign()
+  assert.ok(persisted.snapshot.simulationTick>0,JSON.stringify({opening,version:persisted.stateVersion,snapshot:persisted.snapshot}))
+  assert.ok(persisted.checkpoint)
+  assert.equal((await request(running.address,'/api/state',{cookie:cookieA})).data.race.playbackIntervalMs,250)
 })

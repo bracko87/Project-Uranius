@@ -1,5 +1,19 @@
 # Blockers
 
+## BL5/BL6 accelerated playable-sandbox follow-up (2026-12-13)
+
+The 4 km quick race remains usable from `START_URANIUS_PLAYABLE_SANDBOX.cmd` at `http://127.0.0.1:4179/`. The isolated local launch now also admits flat, mountain and mixed mass-start road packets; the scenario acceptance executes one actual BK6 tick on each, but has not completed/audited/replayed the full distances. Automatic server-side playback is configurable; the quick fallback remains manual. Local reset archives and verifies a backup before clearing the database. Test IDs are `manager-a` and `manager-b`; first-run passwords are printed once in the local terminal. Owner acceptance remains 338/338; checklist 49/60.
+
+**Still blocking BL5/BL6 completion:**
+
+- 038's exact owner-private original policy snapshot is not in this checkout, and the offline archive lacks ordinary prize generator/payment bodies and per-race prize-fund inputs. The existing synthetic credits and ledger remain disclosed as test-only and cannot be replaced with exact original values until that policy/artifact is available and its end-to-end accounting is verified.
+- Interactive multistage manager-facing progression, OTL/abandonment carryover in the live UI, stage-to-stage recovery and final tour settlement remain unimplemented. The existing three-stage offline accounting acceptance is not a playable tour.
+- ITT is explicitly rejected; the BK6 mode used here does not have staggered starts.
+- Only a first physical tick—not full-distance completion, audit/replay, performance or results—has been verified for the 100 km flat, 160 km mountain and 140 km mixed defaults. Do not describe those scenarios as accepted full races.
+- Fatigue and time-gap seconds remain unavailable and are visibly disclosed. Exact-base TypeScript 5.9.3 comparison was repeated: 2,485 base and review diagnostics, zero normalized additions/removals, zero changed-file diagnostics. The project still has inherited diagnostics and is not clean. The full inherited 37-suite offline physical matrix was rerun for this continuation and passed 37/37.
+
+No production, hosted resource, public endpoint, deployment, merge or official activation was accessed. The reset script targets only the pinned local SQLite store and preserves an integrity-checked backup. Full BL5/BL6 conditional acceptance remains unclaimed.
+
 ## Current BL3 and BL4 disposition (2026-12-13)
 
 BL3 was conditionally owner-accepted and merged by PR #19 at f78f2546a88c91f29d21d22024b102d2ab1803cc; BL4 was then conditionally owner-accepted and merged by PR #20 at c65fee2eb4ef92174f2d3d8158078834ab437b0e. Current local BL5/BL6 preview work is on an isolated review branch. The inherited 37-suite matrix passed 37/37; BL3A-C, BK6, BL1, BL2, 043N, historical hashes, production build and translation validation also passed. Exact-base TypeScript 5.9.3 comparison for this review found 2,485 diagnostics on both sides, zero normalized additions/removals, and zero diagnostics in changed TypeScript files. This is parity, not a clean typecheck.

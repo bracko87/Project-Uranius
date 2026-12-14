@@ -2,6 +2,24 @@
 
 Status: local review implementation; not merged or deployed.
 
+## 2026-12-13 accelerated-playability continuation
+
+The fast 4 km quick race remains available unchanged as the default fallback. This continuation adds startup-selected flat (100 km default), mountain (160 km), and mixed-terrain (140 km) road scenarios on the same BK6/BK3 runner, with an optional 100..250 km distance. The scenario review tests construct and validate all four complete course/evidence packets, then execute a real first authoritative physical tick on each long-course profile. It does not claim that the long stages completed, were fully audited, or received final results. A separate local launcher offers the scenario selection and sets server-owned automatic playback, configurable from 250 to 10,000 ms per 30-second physics tick. `URANIUS_PLAYABLE_AUTOPLAY_MS=0` retains manual tick debugging. The quick launcher explicitly chooses the 4 km manual fallback.
+
+`scripts/reset-uranius-playable-sandbox.cmd` safely checks the configured loopback port and pinned `project_identity`, checkpoints SQLite WAL, makes and integrity-checks a timestamped backup under `.uranius-local\backups`, then removes only the local database and its SQLite sidecars. It refuses to reset while the standard server port is listening, when the database identity differs, or if the owner does not type the explicit reset phrase. All scenario campaigns, managers, saved credentials (hashes), commands, checkpoints and local results in that SQLite file are cleared together; the verified backup remains available for manual recovery.
+
+### Original financial/source rule review
+
+Read-only inspection of the committed 032/037/038 reviews and archived SQL confirms the source-backed parts: original ordinary road finish points are `[25,20,16,14,12,10,8,6,4,2]`, one-day stage bonuses are suppressed, and a private owner-approved configuration snapshot was historically validated as 10 categories, 40 prize buckets, 281 ranking rows, and one race-prize tax configuration. 032 also records the exact GC/points/team eligibility rules. The 038 adapter requires the separate owner-private snapshot with SHA-256 `22be0d2731882aa90f970c30db008a99a9564d32361f2f3e01139a2cb4f64650`; that 13,541-byte artifact is not present in this public checkout. Archived SQL contains a youth-only team-prize formula and trigger normalization/zero-row guards, but those do not establish ordinary race award amounts or payment rules. The archive does not include verified bodies for the original ordinary race award generator and payout orchestration. Accordingly the exact ordinary category buckets, per-race prize fund, ranking-category selection for this local race, applicable taxes/beneficiaries, and full transaction-code mapping cannot be safely instantiated from available files. The playable credit award remains visibly `synthetic_local_playtest_financial_v1`; the original policy was not guessed or substituted. The available original classification preview is used for the confirmed classification portions, with its documented missing-evidence boundaries; it is not an official result.
+
+### Current playable limits
+
+- Supported from the local scenario launcher: quick, flat, mountain, and mixed mass-start road races. The test packet includes dynamic weather, course geometry and surface schedules where relevant. Only their first physical tick was exercised in this continuation; complete long-distance generation, independent audit/replay, performance, and award reconciliation remain unverified.
+- Individual time trial is rejected at admission because BK6's current path does not model staggered starts. It is not approximated by a mass-start road race.
+- Interactive multistage UI/session progression is not implemented. The verified three-stage accounting test remains available separately through `scripts\run-uranius-multistage-test.cmd`; it does not represent a playable manager-facing tour.
+- Live position, speed, distance, energy, groups, events and commands remain from authoritative BL4/BK6 state. Fatigue and time-gap seconds remain explicitly unavailable. Five supported commands remain unchanged.
+- Full BL5/BL6 acceptance and conditional acceptance/merge have not occurred. Owner acceptance remains 338/338 and formal project progress remains 49/60.
+
 ## Repository and boundaries
 
 - Branch: `review/043bl5-bl6-playable-sandbox`
@@ -33,7 +51,7 @@ The local world contains a single scheduled race row. Preserve `.uranius-local/s
 - First-run manager/team account and opening-balance seed is a single transaction; a forced second-account conflict proves no partial account remains.
 - The separate offline 3-stage accounting control passed with 24/23/23 starters, 23 finishers each stage and one actual OTL; singleton continuations passed 2/1/1 and 1/1/1. This is not an interactive multistage owner UI.
 - Existing BL4A, BL4B, BL4C SSR/UI, BL4C HTTP and BL4D acceptance bundles: pass. BL3A, BL3B, BL3C.1, BL3C.2/.3, BL1 and BL2 focused bundles: pass when invoked with their required `--offline-only` argument.
-- Existing offline regression matrix: **37/37 pass** on this branch before the latest doc-only changes.
+- Existing offline regression matrix: **37/37 pass** on this implementation (rerun after the playable scenario/runtime changes).
 - 043N readiness: **6/6 pass**.
 - Historical BK2/BK3/BK4 receipt hashes: **3/3 exact** (`72635c295073dc23`, `759b80c5036471bb`, `a2766d3c06125cd1`).
 - `npm.cmd run build`: exit 0. Translation check passed (8 languages, 2 strict namespaces, 8 Premium files); stale Browserslist data warning is informational.
@@ -55,6 +73,19 @@ Three-stage offline test scenario:
 cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-bl5bl6-review
 call scripts\run-uranius-multistage-test.cmd
 ```
+
+For a double-clickable quick/manual launcher use `START_URANIUS_PLAYABLE_SANDBOX.cmd` in the worktree root. For flat/mountain/mixed profiles use `call scripts\start-uranius-realistic-sandbox.cmd`; it prompts for profile, distance, and automatic playback interval. To reset and rotate both locally printed passwords, stop the server with Ctrl+C, then run `call scripts\reset-uranius-playable-sandbox.cmd` and type `RESET LOCAL PLAYTEST DATA`. It leaves an integrity-checked backup under `.uranius-local\backups`. Restart with the desired launcher. If passwords are lost, the reset/recreate procedure is the current recovery method.
+
+Exact scenario selection without prompts:
+
+```cmd
+set URANIUS_PLAYABLE_SCENARIO=mountain
+set URANIUS_PLAYABLE_DISTANCE_KM=160
+set URANIUS_PLAYABLE_AUTOPLAY_MS=500
+call scripts\start-uranius-playable-sandbox.cmd
+```
+
+Use `quick`, `flat`, `mountain`, or `mixed`; set autoplay to `0` for manual ticks, otherwise choose 250..10,000 ms per 30-second physics tick. `itt` and `multistage` fail closed at startup; they are not approximated by a different race type.
 
 ## Release status
 

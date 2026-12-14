@@ -1,0 +1,36 @@
+@echo off
+setlocal
+cd /d "%~dp0.."
+set URANIUS_PLAYABLE_SCENARIO=
+set URANIUS_PLAYABLE_DISTANCE_KM=
+set URANIUS_PLAYABLE_AUTOPLAY_MS=
+
+echo Project Uranius local realistic road-race scenarios
+echo 1. Flat road race (100 km default)
+echo 2. Mountain road race (160 km default)
+echo 3. Mixed-terrain road race (140 km default)
+echo 4. Quick 4 km fallback
+echo ITT and interactive multistage are currently refused because their physical/lifecycle contracts are not implemented.
+set /p "URANIUS_SCENARIO_CHOICE=Choose 1, 2, 3 or 4:"
+
+if "%URANIUS_SCENARIO_CHOICE%"=="1" set URANIUS_PLAYABLE_SCENARIO=flat
+if "%URANIUS_SCENARIO_CHOICE%"=="2" set URANIUS_PLAYABLE_SCENARIO=mountain
+if "%URANIUS_SCENARIO_CHOICE%"=="3" set URANIUS_PLAYABLE_SCENARIO=mixed
+if "%URANIUS_SCENARIO_CHOICE%"=="4" set URANIUS_PLAYABLE_SCENARIO=quick
+if not defined URANIUS_PLAYABLE_SCENARIO (
+  echo Invalid choice. No server started.
+  exit /b 2
+)
+
+if not "%URANIUS_PLAYABLE_SCENARIO%"=="quick" (
+  set /p "URANIUS_PLAYABLE_DISTANCE_KM=Distance in km, 100-250, blank for scenario default:"
+  set /p "URANIUS_PLAYBACK_CHOICE=Milliseconds between server-owned physics ticks, 250-10000, blank for 1000:"
+  if not defined URANIUS_PLAYBACK_CHOICE set URANIUS_PLAYBACK_CHOICE=1000
+  set URANIUS_PLAYABLE_AUTOPLAY_MS=%URANIUS_PLAYBACK_CHOICE%
+) else (
+  set URANIUS_PLAYABLE_DISTANCE_KM=
+  set URANIUS_PLAYABLE_AUTOPLAY_MS=0
+)
+
+call scripts\start-uranius-playable-sandbox.cmd
+exit /b %errorlevel%

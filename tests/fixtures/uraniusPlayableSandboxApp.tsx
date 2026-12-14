@@ -5,7 +5,7 @@ import AuthoritativeLiveRacePanel from '../../src/components/race/AuthoritativeL
 
 type Identity = { managerId:string; username:string; displayName:string; teamId:string; teamName:string; credits:number; rankingPoints:number;
   squad:readonly {riderId:string;riderName:string;role:string}[] }
-type AppState = { identity:Identity; race:{raceId:string;name:string;status:string;preparedTeams:number;requiredTeams:number;distanceKm:number};
+type AppState = { identity:Identity; race:{raceId:string;name:string;scenario:string;status:string;preparedTeams:number;requiredTeams:number;distanceKm:number;playbackIntervalMs:number|null};
   selectedRiders:readonly string[]; snapshot:BL4LiveSnapshot|null; cursor:number; acknowledgements:readonly BL4Ack[];
   finalResults:any|null }
 async function getState():Promise<AppState>{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw new Error('state unavailable');return r.json()}
@@ -38,6 +38,7 @@ function PlayableSandboxApp():ReactElement{
    <p className="mt-3 text-sm">Prepared teams: {state.race.preparedTeams}/{state.race.requiredTeams}</p><div className="mt-3 flex gap-2"><button disabled={busy||selection.length<2||selection.length>10} onClick={()=>void prepare()} className="rounded bg-slate-800 px-4 py-2 text-white">Lock rider selection</button>
    <button disabled={busy||state.race.status!=='prepared'} onClick={()=>void start()} className="rounded bg-emerald-700 px-4 py-2 text-white">Start race</button></div></section>}
   {snapshot&&<><nav className="flex gap-2"><button disabled={busy||snapshot.status!=='running'} onClick={()=>void advance()} className="rounded bg-emerald-700 px-4 py-2 text-white">Advance one authoritative tick</button><span className="self-center text-sm">Sync: {connection}</span></nav>
+    <p className="text-sm text-slate-600">{state.race.playbackIntervalMs===null?'Manual tick mode':`Server-owned automatic progression: one physics tick every ${state.race.playbackIntervalMs} ms`}. Fatigue and time-gap seconds are unavailable in this single-day preview.</p>
     <AuthoritativeLiveRacePanel snapshot={snapshot} connectionStatus={connection} controlledTeamId={state.identity.teamId} acknowledgements={state.acknowledgements} onRequestCommand={command}/></>}
   {state.finalResults&&<section className="rounded-2xl border bg-white p-5"><h2 className="text-xl font-bold">Verified sandbox results</h2><p>Race classification is receipt-bound. Credits use a synthetic playtest policy only; they are not original or production prize values.</p><p>Receipt {state.finalResults.receiptSha256}</p><p>Finalized once under {state.finalResults.policyVersion}</p>
     <h3 className="mt-4 font-semibold">General classification</h3><ol>{state.finalResults.result.general.map((r:any)=><li key={r.riderId}>{r.rank}. {r.displayName} — {r.totalTimeSeconds} sec, {r.points} pts</li>)}</ol>

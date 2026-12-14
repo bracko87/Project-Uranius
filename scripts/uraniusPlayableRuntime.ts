@@ -14,6 +14,61 @@ const provenance = 'synthetic_review_fixture' as const
 
 export const PLAYABLE_TEAMS = Object.freeze([id(9101), id(9102)])
 export const PLAYABLE_MANAGERS = Object.freeze([id(9001), id(9002)])
+export const PLAYABLE_SCENARIOS = Object.freeze({
+  quick: Object.freeze({ name: 'Quick mixed single-day playtest', distanceKm: 4, minimumDistanceKm: 4, maximumDistanceKm: 4 }),
+  flat: Object.freeze({ name: 'Flat road race', distanceKm: 100, minimumDistanceKm: 100, maximumDistanceKm: 250 }),
+  mountain: Object.freeze({ name: 'Mountain road race', distanceKm: 160, minimumDistanceKm: 100, maximumDistanceKm: 250 }),
+  mixed: Object.freeze({ name: 'Mixed-terrain road race', distanceKm: 140, minimumDistanceKm: 100, maximumDistanceKm: 250 }),
+})
+export type PlayableScenario = keyof typeof PLAYABLE_SCENARIOS
+
+export function resolvePlayableScenario(value: string | undefined, requestedDistance: string | undefined) {
+  const scenario = (value ?? 'quick') as PlayableScenario
+  if (!Object.hasOwn(PLAYABLE_SCENARIOS, scenario)) {
+    if (value === 'itt') throw new Error('Individual time trials are not admitted: the current BK6 race path has no staggered-start time-trial contract.')
+    if (value === 'multistage') throw new Error('Interactive multistage races are not admitted yet; use the verified offline three-stage accounting command.')
+    throw new Error('URANIUS_PLAYABLE_SCENARIO must be quick, flat, mountain, or mixed')
+  }
+  const policy = PLAYABLE_SCENARIOS[scenario]
+  const distanceKm = requestedDistance === undefined || requestedDistance === '' ? policy.distanceKm : Number(requestedDistance)
+  if (!Number.isFinite(distanceKm) || distanceKm < policy.minimumDistanceKm || distanceKm > policy.maximumDistanceKm)
+    throw new Error(`${scenario} distance must be ${policy.minimumDistanceKm}..${policy.maximumDistanceKm} km`)
+  return Object.freeze({ scenario, distanceKm, name: policy.name })
+}
+
+function courseForScenario(scenario: PlayableScenario, distanceKm: number) {
+  if (scenario === 'quick') return {
+    profilePoints: [{ kilometre: 0, elevationMetres: 120 }, { kilometre: 0.8, elevationMetres: 120 },
+      { kilometre: 1.8, elevationMetres: 250 }, { kilometre: 2.8, elevationMetres: 70 },
+      { kilometre: 3.2, elevationMetres: 70 }, { kilometre: 4, elevationMetres: 85 }],
+    materialSegments: [{ fromKm: 0, toKm: 2.8, surface: 'asphalt' }, { fromKm: 2.8, toKm: 4, surface: 'severe_cobble' }],
+    corners: [{ fromKm: 2.8, toKm: 3.2, radius: 14 }], wetFromSecond: 60,
+  }
+  if (scenario === 'flat') return {
+    profilePoints: [{ kilometre: 0, elevationMetres: 80 }, { kilometre: distanceKm, elevationMetres: 80 }],
+    materialSegments: [{ fromKm: 0, toKm: distanceKm, surface: 'asphalt' }], corners: [], wetFromSecond: 1800,
+  }
+  if (scenario === 'mountain') {
+    const points = [0, .12, .2, .28, .42, .55, .7, .82, 1].map((fraction, index) => ({
+      kilometre: fraction * distanceKm, elevationMetres: [220, 520, 1580, 2280, 1060, 2150, 980, 380, 610][index],
+    }))
+    const cobbleStart = distanceKm * .43, cobbleEnd = distanceKm * .46
+    return { profilePoints: points,
+      materialSegments: [{ fromKm: 0, toKm: cobbleStart, surface: 'asphalt' }, { fromKm: cobbleStart, toKm: cobbleEnd, surface: 'moderate_cobble' },
+        { fromKm: cobbleEnd, toKm: distanceKm, surface: 'asphalt' }],
+      corners: [{ fromKm: distanceKm * .7, toKm: distanceKm * .705, radius: 28 }], wetFromSecond: 5400,
+    }
+  }
+  const points = [0, .12, .27, .39, .54, .69, .81, .9, 1].map((fraction, index) => ({
+    kilometre: fraction * distanceKm, elevationMetres: [120, 185, 460, 220, 820, 390, 95, 190, 130][index],
+  }))
+  const cobbleStart = distanceKm * .42, cobbleEnd = distanceKm * .48
+  return { profilePoints: points,
+    materialSegments: [{ fromKm: 0, toKm: cobbleStart, surface: 'asphalt' }, { fromKm: cobbleStart, toKm: cobbleEnd, surface: 'severe_cobble' },
+      { fromKm: cobbleEnd, toKm: distanceKm, surface: 'asphalt' }],
+    corners: [{ fromKm: distanceKm * .45, toKm: distanceKm * .455, radius: 16 }], wetFromSecond: 3600,
+  }
+}
 export function playableRoster() {
   return PLAYABLE_TEAMS.flatMap((teamId, teamIndex) => Array.from({ length: 10 }, (_, index) => {
     const number = 9200 + teamIndex * 10 + index
@@ -27,7 +82,7 @@ export function playableRoster() {
 }
 
 export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId: string; runId: string; ownerByTeam: Record<string,string>;
-  selections: Record<string,readonly string[]>; scheduleDate: string }>): CombinedFullScaleEvidence {
+  selections: Record<string,readonly string[]>; scheduleDate: string; scenario?: string; distanceKm?: number }>): CombinedFullScaleEvidence {
   const all = playableRoster(), riderById = new Map(all.map(r => [r.riderId, r]))
   const selectedIds = PLAYABLE_TEAMS.flatMap(teamId => input.selections[teamId] ?? [])
   fail(selectedIds.length >= 4 && selectedIds.length <= 20 && new Set(selectedIds).size === selectedIds.length &&
@@ -40,12 +95,15 @@ export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId:
       riderIds: members.map(r => r.riderId).sort() }
   })
   const raceId = input.raceId, stageId = input.stageId, runId = input.runId
-  const stage: any = { raceId, stageId, stageName: 'Sandbox hills and wet-cobbles single-day race', stageFormat: 'road_race', distanceKm: 4,
-    seed: 'uranius-playable-single-day-v1', settings: { tickSeconds: 30, replaySnapshotIntervalSeconds: 30,
+  const scenarioInfo = resolvePlayableScenario(input.scenario, input.distanceKm === undefined ? undefined : String(input.distanceKm))
+  const course = courseForScenario(scenarioInfo.scenario, scenarioInfo.distanceKm)
+  const stage: any = { raceId, stageId,
+    stageName: scenarioInfo.scenario === 'quick' ? 'Sandbox hills and wet-cobbles single-day race' : `${scenarioInfo.name} · synthetic`,
+    stageFormat: 'road_race', distanceKm: scenarioInfo.distanceKm,
+    seed: scenarioInfo.scenario === 'quick' ? 'uranius-playable-single-day-v1' : `uranius-playable-${scenarioInfo.scenario}-v1`,
+    settings: { tickSeconds: 30, replaySnapshotIntervalSeconds: 30,
       maximumBreakawaySize: 8, minimumSpeedKmh: 10, maximumSpeedKmh: 60 }, teams, riders: selected, orders: [],
-    profilePoints: [{ kilometre: 0, elevationMetres: 120 }, { kilometre: 0.8, elevationMetres: 120 },
-      { kilometre: 1.8, elevationMetres: 250 }, { kilometre: 2.8, elevationMetres: 70 },
-      { kilometre: 3.2, elevationMetres: 70 }, { kilometre: 4, elevationMetres: 85 }] }
+    profilePoints: course.profilePoints }
   const scope = (rider: typeof selected[number]) => ({ race_id: raceId, stage_id: stageId, rider_id: rider.riderId, team_id: rider.teamId })
   const source: any = { provenance, completeSyntheticEvidence: true, raceId, stageId, runId, date: input.scheduleDate,
     stageNumber: 1, difficultyCategory: 2,
@@ -68,22 +126,32 @@ export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId:
     openingWeather: { authority: 'stage_weather_snapshot', source: provenance, condition: 'clear', summary: null,
       averageTemperatureC: 14, minimumTemperatureC: 13, maximumTemperatureC: 15, windSpeedKmh: 18, precipitationMm: 0,
       hostCity: null, countryCode: null, directionalWind: { scope: 'synthetic_constant_bearing', courseBearingDegrees: 0, windFromDegrees: 90 },
-      courseBearingSegments: [{ fromKm: 0, toKm: 4, courseBearingDegrees: 0 }] },
+      courseBearingSegments: [{ fromKm: 0, toKm: scenarioInfo.distanceKm, courseBearingDegrees: 0 }] },
     weatherIntervals: [{ id: 'playable-dry', fromSecond: 0, condition: 'clear', windSpeedKmh: 18, windFromDegrees: 90,
-      averageTemperatureC: 14, precipitationMm: 0 }, { id: 'playable-rain', fromSecond: 60, condition: 'rain', windSpeedKmh: 24,
+      averageTemperatureC: 14, precipitationMm: 0 }, { id: 'playable-rain', fromSecond: course.wetFromSecond, condition: 'rain', windSpeedKmh: 24,
       windFromDegrees: 100, averageTemperatureC: 11, precipitationMm: 3 }],
-    materialSegments: [{ fromKm: 0, toKm: 2.8, surface: 'asphalt' }, { fromKm: 2.8, toKm: 4, surface: 'severe_cobble' }],
-    roadGeometry: [{ fromKm: 0, toKm: 2.8, cornerRadiusMeters: null }, { fromKm: 2.8, toKm: 3.2, cornerRadiusMeters: 14 },
-      { fromKm: 3.2, toKm: 4, cornerRadiusMeters: null }],
-    wetnessIntervals: [{ id: 'playable-dry-road', fromSecond: 0, surface: 'dry' }, { id: 'playable-wet-road', fromSecond: 60, surface: 'wet' }],
+    materialSegments: course.materialSegments,
+    roadGeometry: buildSegments(scenarioInfo.distanceKm, course.corners, false),
+    wetnessIntervals: [{ id: 'playable-dry-road', fromSecond: 0, surface: 'dry' }, { id: 'playable-wet-road', fromSecond: course.wetFromSecond, surface: 'wet' }],
     descendingCapabilities: selected.map(rider => ({ riderId: rider.riderId, score: rider.attributes.climbing })),
     supply: Object.fromEntries(selected.map(rider => [rider.riderId, 1])), policy: COMBINED_CROSSWIND_ECHELON_POLICY,
     crosswindPolicy: { provenance, minimumLateralWindKmh: 18, requiredExposureSeconds: 60, belowThresholdRecoverySecondsPerSecond: 1,
       minimumCapabilityGap: 8, minimumPaceDeficitKmh: .05, splitCooldownSeconds: 60, pursuitWindKmh: 8, maximumActiveGroups: 8 },
-    echelon: { roadWidthSegments: [{ fromKm: 0, toKm: 2.8, widthMeters: 7 }, { fromKm: 2.8, toKm: 3.2, widthMeters: 5 },
-      { fromKm: 3.2, toKm: 4, widthMeters: 7 }], policy: { ...DEFAULT_ECHELON_REVIEW_POLICY, rotationDurationSeconds: 60 } },
+    echelon: { roadWidthSegments: buildSegments(scenarioInfo.distanceKm, course.corners, true), policy: { ...DEFAULT_ECHELON_REVIEW_POLICY, rotationDurationSeconds: 60 } },
     tacticalAuthority: { version: '043BL3C_synthetic_owner_map_v1', ownerByTeam: owners }, tacticalModel: BK6_DEFAULT_EFFORT_MODEL,
   } as CombinedFullScaleEvidence
+}
+
+function buildSegments(distanceKm: number, corners: readonly { fromKm: number; toKm: number; radius: number }[], width: boolean) {
+  const rows: { fromKm: number; toKm: number; cornerRadiusMeters?: number | null; widthMeters?: number }[] = []
+  let cursor = 0
+  for (const corner of corners) {
+    if (corner.fromKm > cursor) rows.push({ fromKm: cursor, toKm: corner.fromKm, ...(width ? { widthMeters: 7 } : { cornerRadiusMeters: null }) })
+    rows.push({ fromKm: corner.fromKm, toKm: corner.toKm, ...(width ? { widthMeters: 5 } : { cornerRadiusMeters: corner.radius }) })
+    cursor = corner.toKm
+  }
+  if (cursor < distanceKm) rows.push({ fromKm: cursor, toKm: distanceKm, ...(width ? { widthMeters: 7 } : { cornerRadiusMeters: null }) })
+  return rows
 }
 
 export function openPlayableRuntime(args: Readonly<{ evidence: CombinedFullScaleEvidence; runId: string; scheduledStartMs: number;
