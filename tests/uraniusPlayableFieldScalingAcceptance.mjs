@@ -98,9 +98,12 @@ try{
   const stageRows=server.store.campaignsForTour(tourState.tour.tourId)
   assert.ok(stageRows.every(row=>Object.values(row.preparation.selections).filter(selection=>selection.length>0).length===5))
   assert.ok(stageRows.every(row=>server.store.commandHistory(row.raceId).some(command=>command.teamId!=='00000000-0000-4000-8000-000000009101'&&command.status==='applied')))
+  const stageNonfinishers=stageRows.map(row=>{const results=server.store.resultSummary(row.raceId).stageResults;return {stage:row.schedule.stageNumber,
+    otl:results.filter(result=>result.status==='otl').length,dnf:results.filter(result=>result.status==='dnf').length,
+    starters:row.evidence.stage.riders.length,finishers:results.filter(result=>result.status==='finished').length}})
   console.log(`PASS 50-rider one-manager AI tour: 3 audited stages, stage-2 restart recovery, ${tourState.tour.general.length} cumulative GC riders`)
   console.log(`TOUR50_RESULTS ${JSON.stringify({stages:3,fieldSize:50,totalMs:+(performance.now()-tourStarted).toFixed(1),restartMs:recoveryMeasurements.restartMs,
-    restoredCheckpointBytes:recoveryMeasurements.checkpointBytes,finalGcRiders:tourState.tour.general.length})}`)
+    restoredCheckpointBytes:recoveryMeasurements.checkpointBytes,finalGcRiders:tourState.tour.general.length,stageNonfinishers})}`)
   console.log(`FIELD_SCALE_RESULTS ${JSON.stringify(measurements)}`)
 }finally{
   await server?.close()

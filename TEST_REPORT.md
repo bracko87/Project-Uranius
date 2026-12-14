@@ -2509,3 +2509,100 @@ node tests\uraniusPlayableFieldScalingAcceptance.mjs
 node tests\uraniusPlayableFieldScalingAcceptance.mjs --tour-only
 node tests\uraniusPlayableRealisticFieldAcceptance.mjs
 ```
+
+## 2026-12-14 persistent AI-tour condition and restart verification
+
+The local interactive `tour3` path now carries energy and fatigue into the next stage. Each source stage's final condition packet is derived from its frozen BK6 evidence, persisted audited physical receipt and finalized classification. The post-stage fatigue calculation reuses the existing offline review model (`originalPostStageFatigueReview`); dated recovery reuses `reviewOfficialRaceNight`. Both remain explicitly nonofficial. The new synthetic energy recovery coefficient is 0.45 energy per recovered fatigue point, capped at 100. It is not claimed as an original ProPeloton rule. DNF/OTL/DNS result rows are ineligible for the next stage, but the live short-tour path has not yet produced a non-finisher or implemented an OTL rule. BK4 incidents, equipment wear and consumable inventory are not admitted by this BK3 tour path.
+
+The package also added an additive local-store schema v1-to-v2 migration for the condition packet contract. Existing campaign, receipt, checkpoint, event and command rows are retained; reset validation recognizes both sandbox versions and continues rejecting all other project identities.
+
+Verification on Node v24.23.0:
+
+- Local loopback UI/runtime bundle: passed.
+- Playable HTTP/store/results/config/reset suite: **15/15 passed**, including v1-to-v2 migration preservation, reset compatibility, stage roster filtering and existing local persistence tests.
+- `tests/uraniusPlayableTourAiAcceptance.mjs`: passed for two-manager tour, one-human single-day AI race and one-human three-stage AI tour. The AI tour verifies condition continuity in all stage transitions, restart after stage 1 and during stage 2, and equality of restored frozen conditions.
+- Rehashed adversarial transition: **passed**; changing terminal-derived next-stage energy and recomputing the supplied SHA-256 is rejected by independent reconstruction from prior receipt/evidence/results.
+- `tests/uraniusPlayableFieldScalingAcceptance.mjs`: **20/50/100/150/200 riders passed** on the 4 km audited BK6 AI path; all starters classified, one or more AI Effort commands applied, receipts independently audited and replayed. Latest complete-run wall times were **1.73/3.39/7.37/11.19/16.11 seconds**. Sampled RSS was **152.5/230.1/259.0/333.1/411.1 MiB**; these quick-race measurements are not realistic-distance field evidence. The 50-rider three-stage AI tour passed with 50 final GC riders, 3/3 stage receipts and **13.94 seconds** total test runtime; it includes restart between stages and during stage 2.
+- `npm.cmd run build`: exit 0. Translation validation passed for 8 languages, 2 strict namespaces and 8 Premium source files. Browserslist data warning only.
+- `git diff --check`: passed after line-ending/whitespace inspection.
+- Exact-base TypeScript 5.9.3 comparison, base `c65fee2eb4ef92174f2d3d8158078834ab437b0e`, Node v24.23.0, same dependencies/configuration and 8 GiB heap: base **2,485**, review **2,485**, normalized additions **0**, removals **0**, changed-file diagnostics **0**. Both tsc processes exit 2 due inherited project diagnostics; this is parity, not a clean typecheck.
+
+Not rerun in this follow-up: full 37-suite matrix, historical BK2/BK3/BK4 receipt hash harness, the 50-rider/100 km full-distance scenario, 150/200 full-distance fields and the Grand Tour. No BK6 physical source changed, but those full regression gates remain outstanding before any final package acceptance. The 50-rider/100 km prior evidence remains as recorded above; it was not regenerated. OTL/abandonment, equipment/resource continuity and ITT remain blockers. Formal checklist **49/60** and owner acceptance **338/338** remain unchanged.
+
+Reproduce the focused changed-path checks:
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-bl5bl6-review
+node scripts\uranius-build-playable-sandbox.mjs
+node --test tests\uraniusPlayableSandboxHttp.test.mjs tests\uraniusPlayableSandboxStore.test.mjs tests\uraniusPlayableSandboxResults.test.mjs tests\uraniusPlayableSandboxConfig.test.mjs tests\uraniusPlayableSandboxReset.test.mjs
+node tests\uraniusPlayableTourAiAcceptance.mjs
+node tests\uraniusPlayableFieldScalingAcceptance.mjs
+npm.cmd run build
+node .uranius-local\compare-ts-for-review.mjs
+git diff --check
+```
+
+## 2026-12-14 OTL continuation, singleton BK6 readiness, and realistic-tour option
+
+The one-manager multistage sandbox now uses the accepted `043BK.5` sporting projection and its separate independent sporting audit at tour-stage finalization. The frozen per-tour policy is included in each SQLite schedule; default is 5%, while an explicit `URANIUS_PLAYABLE_TOUR_TIME_LIMIT_PERCENT`/server option in the accepted 0–100 range supports controlled verification. Sporting OTL does not change the audited physical receipt or physical terminal energy. OTL rows are omitted from stage general/points/team classifications and awards, their condition packet marks them ineligible, and next-stage construction excludes them permanently. The dedicated 0% policy fixture generated **2 actual OTL rows in stage 1**; both were absent from stages 2/3 and cumulative GC. The ordinary 5% 50-rider tour produced stage OTL counts **3 / 2 / 0**, stage starters **50 / 47 / 45**, and **45 final GC riders**. This demonstrates sporting OTL only under an explicitly frozen synthetic policy; it does not assert an original ProPeloton time-limit percentage.
+
+Singleton continuation now uses the explicit `bindBK6TourStageReadiness` path rather than lowering the legacy readiness floor. A direct one-rider BK6 session completed in **23 ticks** and returned an independently audited receipt with mandatory deterministic replay. Store continuation with one prior finisher per team is also covered. This does not claim that a complete three-stage singleton event was run.
+
+Short-race full-field verification after the BK6 readiness-path change passed **20, 50, 100, 150, and 200 riders** against AI, with team counts **2, 5, 10, 15, and 20**. Each complete receipt passed the ordinary BK6 independent audit and replay; each had an applied AI effort command. Latest run measurements:
+
+| Field | Ticks | End-to-end test time | Receipt bytes | Checkpoint bytes | Sampled peak RSS / heap | State+tick HTTP bytes / time |
+|---:|---:|---:|---:|---:|---:|---:|
+| 20 | 23 | 1,280 ms | 796,022 | 775,913 | 149.9 / 44.7 MiB | 137,792 / 1,072 ms |
+| 50 | 23 | 2,432 ms | 1,822,974 | 1,792,095 | 231.6 / 72.7 MiB | 235,632 / 2,261 ms |
+| 100 | 23 | 5,272 ms | 3,349,580 | 3,290,321 | 259.3 / 94.8 MiB | 394,474 / 5,068 ms |
+| 150 | 22 | 8,197 ms | 4,981,225 | 4,902,782 | 352.2 / 175.5 MiB | 531,578 / 7,933 ms |
+| 200 | 22 | 13,313 ms | 6,657,729 | 6,551,554 | 464.2 / 255.4 MiB | 686,332 / 13,037 ms |
+
+The 50-rider quick AI tour completed all three stages in **8,599 ms**, restarted during stage 2 in **63 ms**, restored a **131,743-byte checkpoint**, and produced **45 final GC riders**. Per-stage nonfinishers are listed above. Five AI teams were configured for this 50-rider event; Manager A controlled one team, and all AI efforts used the existing verified BK6 tactical path.
+
+Launcher option **10** now configures a realistic-distance 400 km AI tour: **100 km flat / 160 km mountain / 140 km mixed-weather and cobbles**, with a selectable 20–200 rider field. This profile starts on localhost through the existing launcher and uses the ordinary staged BK6 path. Its full-race acceptance did **not** pass in this turn. An automatic-playback attempt was stopped during the opening 100 km stage at tick 325 after approximately ten minutes because local persisted tick processing was too slow to finish the 400 km tour within this implementation pass. That run is explicitly incomplete; its generated temporary database was removed. The previous accepted realistic single-day 50-rider/100 km result remains recorded above. Realistic-distance interactive 100/150/200-rider fields and a completed realistic multistage tour remain open.
+
+### Latest verification
+
+- Sandbox results/store/HTTP/config/reset tests: **16/16 passed**.
+- `uraniusPlayableTourAiAcceptance.mjs`: passed two-human tour, one-human AI race, one-human AI tour, condition restarts, actual OTL exclusion, and rehashed condition-forgery rejection.
+- `uraniusPlayableFieldScalingAcceptance.mjs`: all five short AI fields passed; 50-rider three-stage tour passed with actual OTL.
+- Singleton continuation: one rider, 23 ticks, audited receipt and mandatory deterministic replay passed.
+- Historical BK2/BK3/BK4 receipt hashes: **3/3 exact** (`72635c295073dc23`, `759b80c5036471bb`, `a2766d3c06125cd1`).
+- Sandbox bundle build and `npm.cmd run build`: passed; translations passed for 8 languages, 2 strict namespaces, and 8 Premium source files. Browserslist data warning only.
+- Exact-base TypeScript 5.9.3 comparison, base `c65fee2eb4ef92174f2d3d8158078834ab437b0e`, Node 24.23.0, same dependencies/config and 8 GiB: **2,485 / 2,485**, normalized additions/removals **0 / 0**, changed-file diagnostics **0**. Both tsc invocations exit 2 from inherited diagnostics; no clean full-project TypeScript build is claimed.
+- `git diff --check`: pending final pre-commit verification. Complete 37-suite matrix was not run in this focused follow-up.
+
+### Reproduction
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-bl5bl6-review
+node scripts\uranius-build-playable-sandbox.mjs
+node --test tests\uraniusPlayableSandboxHttp.test.mjs tests\uraniusPlayableSandboxStore.test.mjs tests\uraniusPlayableSandboxResults.test.mjs tests\uraniusPlayableSandboxConfig.test.mjs tests\uraniusPlayableSandboxReset.test.mjs
+node tests\uraniusPlayableTourAiAcceptance.mjs
+node tests\uraniusPlayableFieldScalingAcceptance.mjs
+node tests\uraniusPlayableSingletonContinuationAcceptance.mjs
+call node_modules\.bin\esbuild.cmd tests\uraniusBK6LegacyReceiptHashAcceptance.ts --bundle --platform=node --format=esm --outfile=.uranius-local\uraniusBK6LegacyReceiptHashAcceptance.mjs
+node .uranius-local\uraniusBK6LegacyReceiptHashAcceptance.mjs
+npm.cmd run build
+node .uranius-local\compare-ts-for-review.mjs
+git diff --check
+```
+
+The 400 km tour is opt-in via launcher option **10** and requires a long local run; do not infer acceptance from the short-tour tests.
+
+## 2026-12-14 final accelerated sandbox verification
+
+Final focused verification on `review/043bl5-bl6-playable-sandbox` at base `c65fee2eb4ef92174f2d3d8158078834ab437b0e`:
+
+- The five playable HTTP/store/results/config/reset suites passed **16/16**. One-human AI multistage acceptance passed: all 3 short stages produced audited receipts, stage 2 recovered after server restart, AI preparation and tactical commands continued, and final GC contained 6 riders in the dedicated quick-tour fixture. The separate 50-rider three-stage AI tour passed with 50 initial and 45 final GC riders; it recovered during stage 2. Stage OTL counts were **3 / 2 / 0**, with starters **50 / 47 / 45**. Automatic AI preparation used the deterministic roster policy, and the human manager remained limited to their team.
+- A separate synthetic 0% tour time-limit fixture generated **2 actual OTL** results in stage 1. Both remained permanently excluded from later starts and cumulative GC. This verifies the accepted sporting OTL projection in the local synthetic fixture, not an original-game policy value. An actual one-rider BK6 continuation completed **23 ticks** with independent audit and mandatory replay.
+- Short complete BK6 AI races passed at **20, 50, 100, 150 and 200 riders**, using **2, 5, 10, 15 and 20 teams**. Latest measured end-to-end times were **1.82 / 6.68 / 14.46 / 14.95 / 13.50 seconds**; ticks **23 / 23 / 23 / 22 / 22**; receipt bytes **796,022 / 1,822,974 / 3,349,580 / 4,981,225 / 6,657,729**; checkpoint bytes **775,913 / 1,792,095 / 3,290,321 / 4,902,782 / 6,551,554**; sampled RSS **151.4 / 231.2 / 262.0 / 371.1 / 493.4 MiB**; state-plus-tick synchronization bytes **137,792 / 235,632 / 394,474 / 531,578 / 686,332**. Each race completed with all riders classified, independent receipt audit and replay, and applied deterministic AI effort commands. These are 4 km quick races, not full-distance scaling evidence.
+- The documented offline regression matrix passed **37/37 suites**. The pre-existing BK2/BK3/BK4 receipt hash harness passed **3/3 exact hashes**: `72635c295073dc23`, `759b80c5036471bb`, `a2766d3c06125cd1`.
+- The Project Uranius production build exited **0**; translation validation passed (8 languages, 2 strict namespaces, 8 Premium source files). The local sandbox UI/runtime bundle also built successfully. Both required local builds had to be rerun with permission to follow the already-existing `node_modules` junction into the neighboring worktree; the sandbox initially denied that filesystem traversal. The successful builds were local only.
+- Exact-base TypeScript 5.9.3 comparison used base `c65fee2eb4ef92174f2d3d8158078834ab437b0e`, Node v24.23.0, identical dependencies/configuration and 8 GiB heap: base **2,485**, review **2,485**, additions **0**, removals **0**, changed-file diagnostics **0**. Both tsc executions exited 2 on inherited full-project diagnostics. This is diagnostic parity, not a clean typecheck.
+- `git diff --check`: passed. Formal checklist **49/60** and owner acceptance **338/338** remain unchanged. No 37-suite results or historical hashes are being counted as new owner acceptance groups.
+
+The 400 km realistic three-stage option (100 km flat, 160 km mountain, 140 km mixed) remains **incomplete**: a 50-rider automatic-playback attempt stopped in stage 1 at tick 325 after approximately ten minutes because local per-tick persistence throughput did not meet the run budget. No full-distance three-stage result is claimed. Previously verified 50-rider/100 km single-day completion remains the only realistic-distance interactive field evidence. Equipment/resource continuity, ITT and original-rule financial settlement remain outstanding.
+
+Reproduce the focused tests and regression/build checks from this worktree using the commands in the preceding section. The 37-suite matrix command is recorded in `database/reconstruction/worker/043BK3_COMBINED_CROSSWIND_ECHELON_IMPLEMENTATION_REVIEW.md`; the realistic 400 km scenario remains opt-in and should not be inferred from quick-race acceptance.

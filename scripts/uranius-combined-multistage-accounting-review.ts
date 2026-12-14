@@ -105,6 +105,11 @@ function sportingProjection(receipt:any,policy:any,incident:any){
 export function reviewCombinedSportingProjection({receipt,policy,incident}:{receipt:any;policy:any;incident:any}){
  return sportingProjection(receipt,policy,incident)
 }
+/** Independent result-side reconstruction for offline callers. It deliberately
+ * recalculates from the audited physical receipt and frozen sporting policy. */
+export function auditCombinedSportingProjection({receipt,policy,incident}:{receipt:any;policy:any;incident:any}){
+ return auditSportingProjection(receipt,policy,incident)
+}
 function auditSportingProjection(receipt:any,policy:any,card:any){
  const physical=stageClass(receipt),winner=Math.floor(physical[0].finishTimeSeconds)
  req(policy?.provenance===P&&Number.isFinite(policy.groupGapSeconds)&&Number.isFinite(policy.timeLimitPercent)&&

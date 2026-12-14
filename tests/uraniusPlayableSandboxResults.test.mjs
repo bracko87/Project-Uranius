@@ -44,3 +44,18 @@ test('a started rider omitted from the audited finisher set remains an unranked 
   assert.equal(dnf.status,'dnf');assert.equal(dnf.rank,null);assert.equal(dnf.elapsedSeconds,null)
   assert.equal(result.classification.general.some(row=>row.riderId===id(9211)),false,'DNF riders do not enter GC')
 })
+
+test('accepted sporting OTL keeps physical finish evidence while excluding riders from awards and GC', () => {
+  const sportingProjection={physicalStateUnchanged:true,rows:receipt.classification.map((row,index)=>({riderId:row.riderId,
+    status:index===0||index===2?'finished':'otl',physicalRank:row.rank,physicalElapsedSeconds:row.finishTimeSeconds,
+    sportingRank:index===0?1:index===2?2:null,sportingElapsedSeconds:index===0?100:index===2?101:null}))}
+  const result=buildPlayableSandboxResults({evidence,receipt,sportingProjection,
+    managerByTeam:{[teamA]:id(9001),[teamB]:id(9002)},openingDate:'2026-12-13'})
+  assert.deepEqual(result.stageResults.map(row=>row.status),['finished','finished','otl','otl'])
+  assert.deepEqual(result.classification.general.map(row=>row.riderId),[id(9200),id(9201)])
+  assert.deepEqual(result.rankings.map(row=>row.riderId),[id(9200),id(9201)])
+  assert.equal(result.sourcePhysicalReceiptHash,receipt.hash,'OTL projection does not rewrite physical source evidence')
+  assert.throws(()=>buildPlayableSandboxResults({evidence,receipt,sportingProjection:{...sportingProjection,
+    rows:sportingProjection.rows.map((row,index)=>index===0?{...row,physicalElapsedSeconds:row.physicalElapsedSeconds+1}:row)},
+    managerByTeam:{[teamA]:id(9001),[teamB]:id(9002)}}),/does not reconcile/)
+})

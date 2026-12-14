@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict'
+import { mkdir, rm } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+import { startPlayableSandboxServer } from '../scripts/uranius-playable-sandbox-server.mjs'
+
+const root=resolve(fileURLToPath(new URL('..',import.meta.url))),webRoot=join(root,'.uranius-local','web')
+const base=join(root,'.uranius-local',`realistic-tour-${randomUUID()}`)
+await mkdir(base,{recursive:true})
+const request=async(address,path,{method='GET',cookie,body}={})=>{
+  const response=await fetch(`${address}${path}`,{method,headers:{...(cookie?{cookie}:{}),...(body?{'content-type':'application/json'}:{})},
+    ...(body?{body:JSON.stringify(body)}:{})})
+  const value=await response.json()
+  return {status:response.status,value,cookie:response.headers.get('set-cookie')?.split(';')[0]??null}
+}
+let server
+try{
+  server=await startPlayableSandboxServer({port:0,databasePath:join(base,'sandbox.sqlite'),webRoot,scenarioName:'tour3-realistic',
+    opponentMode:'ai',fieldSize:50,playbackIntervalMs:250,log:()=>{}})
+  const credentials=Object.fromEntries(server.credentials.map(row=>[row.username,row.password]))
+  let cookie=(await request(server.address,'/api/login',{method:'POST',body:{username:'manager-a',password:credentials['manager-a']}})).cookie
+  let state=(await request(server.address,'/api/state',{cookie})).value
+  const tourId=state.tour.tourId,rows=server.store.campaignsForTour(tourId)
+  assert.deepEqual(rows.map(row=>row.schedule.distanceKm),[100,160,140])
+  assert.equal(rows.reduce((sum,row)=>sum+row.schedule.distanceKm,0),400)
+  const neverReenter=new Set(),reports=[]
+  for(let stage=1;stage<=3;stage++){
+    state=(await request(server.address,'/api/state',{cookie})).value
+    assert.equal(state.race.stageNumber,stage)
+    if(state.race.status==='scheduled'&&state.identity.squad.length){
+      const count=Math.min(10,state.identity.squad.length),riderIds=state.identity.squad.slice(0,count).map(row=>row.riderId)
+      const prepared=await request(server.address,'/api/prepare',{method:'POST',cookie,body:{riderIds}})
+      assert.equal(prepared.status,200)
+    }
+    state=(await request(server.address,'/api/state',{cookie})).value
+    assert.equal((await request(server.address,'/api/start',{method:'POST',cookie})).status,200)
+    let completed=false,peakRss=process.memoryUsage().rss,peakHeap=process.memoryUsage().heapUsed
+    const stageStarted=performance.now()
+    if(stage===2){
+      const recoveryDeadline=Date.now()+30_000
+      do{state=(await request(server.address,'/api/state',{cookie})).value;if(state.snapshot.completedTicks>=2)break;await new Promise(resolve=>setTimeout(resolve,250))}
+      while(Date.now()<recoveryDeadline)
+      assert.ok(state.snapshot.completedTicks>=2,'realistic stage checkpoint advances before restart')
+      const checkpointBytes=Buffer.byteLength(JSON.stringify(server.readCampaign().checkpoint))
+      await server.close();server=null
+      const restart=performance.now()
+      server=await startPlayableSandboxServer({port:0,databasePath:join(base,'sandbox.sqlite'),webRoot,scenarioName:'tour3-realistic',
+        opponentMode:'ai',fieldSize:50,playbackIntervalMs:250,log:()=>{}})
+      const restartMs=+(performance.now()-restart).toFixed(1)
+      cookie=(await request(server.address,'/api/login',{method:'POST',body:{username:'manager-a',password:credentials['manager-a']}})).cookie
+      state=(await request(server.address,'/api/state',{cookie})).value
+      assert.equal(state.race.stageNumber,2);assert.equal(state.race.status,'running');assert.ok(state.snapshot.completedTicks>=2)
+      reports.push({recovery:{restartMs,checkpointBytes,restoredTick:state.snapshot.completedTicks}})
+    }
+    const deadline=Date.now()+20*60_000
+    while(Date.now()<deadline){
+      state=(await request(server.address,'/api/state',{cookie})).value
+      peakRss=Math.max(peakRss,process.memoryUsage().rss);peakHeap=Math.max(peakHeap,process.memoryUsage().heapUsed)
+      if(state.tour.completedStages>=stage){completed=true;break}
+      await new Promise(resolve=>setTimeout(resolve,1000))
+    }
+    assert.equal(completed,true,`realistic AI tour stage ${stage} completes within twenty minutes`)
+    const stored=server.store.campaignsForTour(tourId)[stage-1]
+    assert.ok(stored.receipt&&stored.receiptSha256&&stored.evidenceSha256,'complete source evidence and physical receipt are retained per stage')
+    assert.equal(stored.receipt.classification.length,stored.evidence.stage.riders.length,'every prepared rider has independently audited physical classification')
+    const applied=server.store.commandHistory(stored.raceId).filter(row=>row.team_id!=='00000000-0000-4000-8000-000000009101'&&row.status==='applied')
+    assert.ok(applied.length>0,`AI teams execute BK6 tactical commands on stage ${stage}`)
+    const result=server.store.resultSummary(stored.raceId),nonfinishers=result.stageResults.filter(row=>row.status!=='finished').map(row=>row.rider_id)
+    if(stage===1)for(const id of nonfinishers)neverReenter.add(id)
+    if(stage>1)for(const id of neverReenter)assert.ok(!stored.evidence.stage.riders.some(row=>row.riderId===id),'stage OTL/DNF exclusion is permanent')
+    if(stage<3){
+      const carryover=stored.preparation.conditionCarryover
+      assert.ok(carryover?.sha256);assert.ok(carryover.rows.filter(row=>row.status==='finished').every(row=>row.eligibleNextStage&&
+        Number.isFinite(row.energyAtNextStart)&&Number.isFinite(row.fatigueAtNextStart)))
+      assert.ok(carryover.rows.filter(row=>row.status!=='finished').every(row=>!row.eligibleNextStage))
+    }
+    reports.push({stage,distanceKm:stored.schedule.distanceKm,starters:stored.evidence.stage.riders.length,
+      physicalFinishers:stored.receipt.classification.length,otl:result.stageResults.filter(row=>row.status==='otl').length,
+      dnf:result.stageResults.filter(row=>row.status==='dnf').length,ticks:stored.snapshot.simulationTick,
+      receiptBytes:Buffer.byteLength(JSON.stringify(stored.receipt)),generationAndPlayMs:+(performance.now()-stageStarted).toFixed(1),
+      sampledPeakRssMiB:+(peakRss/1024/1024).toFixed(1),sampledPeakHeapMiB:+(peakHeap/1024/1024).toFixed(1),aiCommandsApplied:applied.length})
+  }
+  state=(await request(server.address,'/api/state',{cookie})).value
+  assert.equal(state.tour.complete,true);assert.equal(state.tour.completedStages,3)
+  assert.ok(state.tour.general.length>0);assert.ok(state.tour.stageResults.every(stage=>stage.classification))
+  assert.ok([...neverReenter].every(id=>!state.tour.general.some(row=>row.riderId===id)),'nonfinishers never enter cumulative GC')
+  console.log(`PASS realistic one-manager AI tour: ${reports.filter(row=>row.stage).map(row=>row.distanceKm).join('/')} km, ${reports.filter(row=>row.stage).reduce((sum,row)=>sum+row.distanceKm,0)} km total`)
+  console.log(`REALISTIC_TOUR_RESULTS ${JSON.stringify({fieldSize:50,aiTeams:4,stages:reports.filter(row=>row.stage),recovery:reports.find(row=>row.recovery)?.recovery,
+    finalGCRiders:state.tour.general.length,permanentlyExcluded:neverReenter.size})}`)
+}finally{
+  await server?.close()
+  await rm(base,{recursive:true,force:true})
+}

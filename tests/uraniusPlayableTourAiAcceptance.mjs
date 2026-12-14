@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { mkdir, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { startPlayableSandboxServer } from '../scripts/uranius-playable-sandbox-server.mjs'
+import { verifyPlayableTourConditionCarryover } from '../scripts/uranius-playable-tour-condition.mjs'
 
 const root=resolve(fileURLToPath(new URL('..',import.meta.url))),webRoot=join(root,'.uranius-local','web')
 const base=join(root,'.uranius-local',`tour-ai-acceptance-${randomUUID()}`)
@@ -19,7 +21,7 @@ const login=async(address,username,password)=>{
  assert.equal(result.status,200)
  return result.cookie
 }
-let tourServer,aiServer,aiTourServer
+let tourServer,aiServer,aiTourServer,otlTourServer
 try{
  tourServer=await startPlayableSandboxServer({port:0,databasePath:join(base,'tour','sandbox.sqlite'),webRoot,scenarioName:'tour3',playbackIntervalMs:0,log:()=>{}})
  const creds=Object.fromEntries(tourServer.credentials.map(row=>[row.username,row.password]))
@@ -104,6 +106,21 @@ try{
     body:{riderIds:aiTourState.identity.squad.slice(0,3).map(r=>r.riderId)}})).status,200)}
   else {assert.equal(aiTourState.race.status,'prepared');assert.equal(aiTourState.race.preparedTeams,1)}
   assert.equal((await request(aiTourAddress,'/api/start',{method:'POST',cookie:aiTourCookie})).status,200)
+  if(stage>1){
+   const active=aiTourServer.store.campaign(aiTourState.race.raceId),carryover=active.preparation.conditionCarryover
+   assert.equal(carryover.sourceStageNumber,stage-1);assert.ok(/^[a-f0-9]{64}$/.test(carryover.sha256))
+   const byRider=new Map(carryover.rows.filter(row=>row.eligibleNextStage).map(row=>[row.riderId,row]))
+   for(const rider of active.evidence.stage.riders){
+    const prior=byRider.get(rider.riderId)
+    assert.ok(prior,'next stage admits only prior-stage finishers with verified condition')
+    assert.equal(rider.condition.startingEnergy,prior.energyAtNextStart)
+    assert.equal(rider.condition.fatigueBeforeStage,prior.fatigueAtNextStart)
+   }
+   assert.ok(active.evidence.stage.riders.some(rider=>rider.condition.startingEnergy!==95||rider.condition.fatigueBeforeStage!==10),
+    'stage condition is carried instead of reset to the first-stage defaults')
+   if(stage===2)globalThis.tourStage2Opening=active.evidence.stage.riders.map(rider=>({riderId:rider.riderId,
+    energy:rider.condition.startingEnergy,fatigue:rider.condition.fatigueBeforeStage}))
+  }
   let done=null
   if(stage===2){
    for(let n=0;n<2;n++){aiTourState=(await request(aiTourAddress,'/api/state',{cookie:aiTourCookie})).value
@@ -113,6 +130,9 @@ try{
    aiTourAddress=aiTourServer.address;aiTourCookie=await login(aiTourAddress,'manager-a',aiTourCreds['manager-a'])
    aiTourState=(await request(aiTourAddress,'/api/state',{cookie:aiTourCookie})).value
    assert.equal(aiTourState.race.stageNumber,2);assert.equal(aiTourState.race.status,'running');assert.equal(aiTourState.race.preparedTeams,1)
+   const restored=aiTourServer.store.campaign(aiTourState.race.raceId).evidence.stage.riders.map(rider=>({riderId:rider.riderId,
+    energy:rider.condition.startingEnergy,fatigue:rider.condition.fatigueBeforeStage}))
+   assert.deepEqual(restored,globalThis.tourStage2Opening,'restart retains carried condition without applying overnight recovery twice')
   }
   for(let n=0;n<80;n++){
    aiTourState=(await request(aiTourAddress,'/api/state',{cookie:aiTourCookie})).value
@@ -120,6 +140,27 @@ try{
    assert.equal(done.status,200);if(done.value.completed)break
   }
   assert.equal(done?.value.completed,true,`AI tour stage ${stage} completes`)
+  if(stage<3){
+   const completed=aiTourServer.store.campaign(aiTourState.race.raceId),carryover=completed.preparation.conditionCarryover
+   assert.equal(carryover.version,'uranius_playable_tour_condition_v1');assert.equal(carryover.sourceStageNumber,stage)
+   assert.ok(/^[a-f0-9]{64}$/.test(carryover.sha256))
+   assert.equal(carryover.rows.length,completed.evidence.stage.riders.length)
+   const nextStageEligible=carryover.rows.filter(row=>row.status==='finished')
+   assert.ok(nextStageEligible.length>0&&nextStageEligible.every(row=>row.eligibleNextStage&&Number.isFinite(row.terminalEnergy)&&
+    Number.isFinite(row.fatigueAfterStage)&&Number.isFinite(row.recoveryPoints)&&Number.isFinite(row.fatigueAtNextStart)&&Number.isFinite(row.energyAtNextStart)))
+   assert.ok(carryover.rows.filter(row=>row.status!=='finished').every(row=>!row.eligibleNextStage),
+    'physical DNF and accepted sporting OTL rows are never admitted to the next stage')
+  }
+  if(stage===1){
+   await aiTourServer.close();aiTourServer=null
+   aiTourServer=await startPlayableSandboxServer({port:0,databasePath:join(base,'ai-tour','sandbox.sqlite'),webRoot,scenarioName:'tour3',opponentMode:'ai',playbackIntervalMs:0,log:()=>{}})
+   aiTourAddress=aiTourServer.address;aiTourCookie=await login(aiTourAddress,'manager-a',aiTourCreds['manager-a'])
+   const recoveredBetweenStages=(await request(aiTourAddress,'/api/state',{cookie:aiTourCookie})).value
+   assert.equal(recoveredBetweenStages.race.stageNumber,2)
+   assert.equal(recoveredBetweenStages.race.status,'prepared')
+   assert.ok(aiTourServer.store.campaign(recoveredBetweenStages.race.raceId).preparation.conditionCarryover,
+    'condition and AI preparation survive a process restart between stages')
+  }
  }
  const aiTourState=(await request(aiTourAddress,'/api/state',{cookie:aiTourCookie})).value
  assert.equal(aiTourState.tour.complete,true);assert.ok(aiTourState.tour.general.length>=3)
@@ -127,7 +168,54 @@ try{
  assert.equal(stageRows.length,3);assert.ok(stageRows.every(row=>row.preparation.selections['00000000-0000-4000-8000-000000009102'].length>=2))
  assert.ok(stageRows.every(row=>aiTourServer.store.commandHistory(row.raceId).some(command=>command.managerId==='00000000-0000-4000-8000-000000009002'&&command.status==='applied')),
   'AI tactical action remains active and audited on every tour stage')
+ const firstStage=stageRows[0],secondStage=stageRows[1],firstSummary=aiTourServer.store.resultSummary(firstStage.raceId)
+ const forged=structuredClone(firstStage.preparation.conditionCarryover)
+ forged.rows[0].energyAtNextStart=Math.min(100,forged.rows[0].energyAtNextStart+0.125)
+ const {sha256:_oldHash,...forgedBody}=forged
+ forged.sha256=createHash('sha256').update(JSON.stringify(forgedBody),'utf8').digest('hex')
+ assert.throws(()=>verifyPlayableTourConditionCarryover({carryover:forged,tourId:firstStage.schedule.tourId,
+  sourceSchedule:{...firstStage.schedule,raceId:firstStage.raceId,stageId:firstStage.stageId},
+  targetSchedule:{...secondStage.schedule,raceId:secondStage.raceId,stageId:secondStage.stageId},
+  sourceEvidence:firstStage.evidence,sourceEvidenceSha256:firstStage.evidenceSha256,sourceReceipt:firstStage.receipt,
+  sourceReceiptSha256:firstStage.receiptSha256,stageResults:firstSummary.stageResults.map(row=>({riderId:row.rider_id,teamId:row.team_id,
+   status:row.status,rank:row.rank,elapsedSeconds:row.elapsed_seconds,penaltySeconds:row.penalty_seconds}))}),
+  /independent physical reconstruction/,'rehashing a forged condition packet does not make it valid')
+ console.log('PASS independent tour-condition reconstruction rejects a rehashed energy forgery')
  console.log('PASS one-manager AI multistage tour: 3 audited stages, automatic AI preparation/commands, stage-2 restart recovery')
+
+ otlTourServer=await startPlayableSandboxServer({port:0,databasePath:join(base,'otl-tour','sandbox.sqlite'),webRoot,scenarioName:'tour3',
+  opponentMode:'ai',tourTimeLimitPercent:0,playbackIntervalMs:0,log:()=>{}})
+ const otlCredentials=Object.fromEntries(otlTourServer.credentials.map(row=>[row.username,row.password]))
+ const otlCookie=await login(otlTourServer.address,'manager-a',otlCredentials['manager-a']),permanentlyOtl=new Set()
+ const stageIds=otlTourServer.store.campaignsForTour((await request(otlTourServer.address,'/api/state',{cookie:otlCookie})).value.tour.tourId)
+ for(let stage=1;stage<=3;stage++){
+  let state=(await request(otlTourServer.address,'/api/state',{cookie:otlCookie})).value
+  if(state.race.status==='scheduled'&&state.identity.squad.length){
+   const chosen=state.identity.squad.slice(0,Math.min(3,state.identity.squad.length)).map(row=>row.riderId)
+   assert.equal((await request(otlTourServer.address,'/api/prepare',{method:'POST',cookie:otlCookie,body:{riderIds:chosen}})).status,200)
+  }
+  state=(await request(otlTourServer.address,'/api/state',{cookie:otlCookie})).value
+  assert.equal(state.race.stageNumber,stage)
+  assert.equal((await request(otlTourServer.address,'/api/start',{method:'POST',cookie:otlCookie})).status,200)
+  let complete=null
+  for(let tick=0;tick<100;tick++){
+   state=(await request(otlTourServer.address,'/api/state',{cookie:otlCookie})).value
+   const advanced=await request(otlTourServer.address,'/api/tick',{method:'POST',cookie:otlCookie,
+    body:{expectedStateVersion:state.snapshot.stateVersion}})
+   assert.equal(advanced.status,200,JSON.stringify(advanced.value));complete=advanced.value;if(complete.completed)break
+  }
+  assert.equal(complete?.completed,true,`time-limit scenario stage ${stage} completes`)
+  const completedStage=otlTourServer.store.campaignsForTour(stageIds[0].schedule.tourId)[stage-1]
+  assert.ok(completedStage.receipt,'physical receipt is retained alongside sporting classification')
+  const result=otlTourServer.store.resultSummary(completedStage.raceId)
+  const otl=result.stageResults.filter(row=>row.status==='otl').map(row=>row.rider_id)
+  if(stage===1){assert.ok(otl.length>0,'accepted time-limit policy produces actual OTL from physical finish times');for(const id of otl)permanentlyOtl.add(id)}
+  if(stage>1)for(const id of permanentlyOtl)assert.ok(!completedStage.evidence.stage.riders.some(row=>row.riderId===id),'actual OTL riders cannot re-enter later stages')
+ }
+ const otlTourState=(await request(otlTourServer.address,'/api/state',{cookie:otlCookie})).value
+ assert.equal(otlTourState.tour.complete,true);assert.ok(permanentlyOtl.size>0)
+ assert.ok([...permanentlyOtl].every(id=>!otlTourState.tour.general.some(row=>row.riderId===id)),'OTL riders are excluded from cumulative GC')
+ console.log(`PASS actual sporting OTL tour: ${permanentlyOtl.size} first-stage OTL riders remain excluded through three AI stages`)
 }finally{
- await tourServer?.close();await aiServer?.close();await aiTourServer?.close();await rm(base,{recursive:true,force:true})
+ await tourServer?.close();await aiServer?.close();await aiTourServer?.close();await otlTourServer?.close();await rm(base,{recursive:true,force:true})
 }

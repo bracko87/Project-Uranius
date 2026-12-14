@@ -36,7 +36,7 @@ function verifyProjectIdentity(path) {
   const db=new DatabaseSync(path,{readOnly:true})
   try {
     const row=db.prepare('SELECT project_id,schema_version FROM project_identity WHERE singleton=1').get()
-    if(row?.project_id!=='uranius-local-sandbox'||row?.schema_version!=='uranius_local_playable_v1')
+    if(row?.project_id!=='uranius-local-sandbox'||!['uranius_local_playable_v1','uranius_local_playable_v2'].includes(row?.schema_version))
       throw new Error('Database identity does not match the local Uranius sandbox; reset refused')
     if(db.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok') throw new Error('SQLite integrity check failed; reset refused')
   } finally { db.close() }

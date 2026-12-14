@@ -1,4 +1,4 @@
-import { buildFrozenReadinessReview } from './uranius-frozen-readiness-review.mjs'
+import { bindBK6TourStageReadiness } from './uranius-frozen-readiness-review.mjs'
 import { carryoverDigest } from './uranius-multistage-carryover-review.mjs'
 import { validateStageInput } from '../src/race-engine/validation/validateStageInput'
 import { COMBINED_FULL_SCALE_POLICY, COMBINED_CROSSWIND_ECHELON_POLICY,
@@ -7,6 +7,7 @@ import { BK6_DEFAULT_EFFORT_MODEL } from '../src/race-engine/simulation/bk6Tacti
 import { DEFAULT_ECHELON_REVIEW_POLICY } from '../src/race-engine/simulation/echelonFormation'
 import { createAuthoritativeOfflineRaceSession, type AuthoritativeOfflineRaceSession } from '../src/race-engine/integration/authoritativeOfflineRaceSession'
 import { OfflineMultiplayerRaceHub } from '../src/race-engine/integration/offlineMultiplayerRaceHub'
+import { reviewCombinedSportingProjection, auditCombinedSportingProjection } from './uranius-combined-multistage-accounting-review'
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const fail: (ok: unknown, message: string) => asserts ok = (ok, message) => { if (!ok) throw new Error(`Playable sandbox: ${message}`) }
@@ -21,6 +22,16 @@ export const PLAYABLE_SCENARIOS = Object.freeze({
   mountain: Object.freeze({ name: 'Mountain road race', distanceKm: 160, minimumDistanceKm: 100, maximumDistanceKm: 250 }),
   mixed: Object.freeze({ name: 'Mixed-terrain road race', distanceKm: 140, minimumDistanceKm: 100, maximumDistanceKm: 250 }),
 })
+
+/** Projects the accepted BK6 time-limit rules over a complete, already audited
+ * physical receipt. The independent sporting auditor must agree before these
+ * results can be persisted by the local sandbox. */
+export function projectAndAuditPlayableTourSporting(receipt: unknown, policy: unknown) {
+  const projection = reviewCombinedSportingProjection({ receipt, policy, incident: null })
+  const auditedRows = auditCombinedSportingProjection({ receipt, policy, incident: null })
+  fail(JSON.stringify(projection.rows) === JSON.stringify(auditedRows), 'independent tour sporting audit disagreed')
+  return projection
+}
 export type PlayableScenario = keyof typeof PLAYABLE_SCENARIOS
 
 export function resolvePlayableScenario(value: string | undefined, requestedDistance: string | undefined) {
@@ -88,19 +99,20 @@ export function playableRoster(teamIds: readonly string[] = PLAYABLE_TEAM_POOL) 
 }
 
 export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId: string; runId: string; ownerByTeam: Record<string,string>;
-  selections: Record<string,readonly string[]>; scheduleDate: string; scenario?: string; distanceKm?: number; teamIds?: readonly string[] }>): CombinedFullScaleEvidence {
+  selections: Record<string,readonly string[]>; scheduleDate: string; scenario?: string; distanceKm?: number; teamIds?: readonly string[];
+  conditionByRider?: Readonly<Record<string, Readonly<{ fatigueAtNextStart: number; energyAtNextStart: number }>>> }>): CombinedFullScaleEvidence {
   const teamsInRace = input.teamIds ?? PLAYABLE_TEAMS
-  fail(Array.isArray(teamsInRace) && teamsInRace.length >= 2 && teamsInRace.length <= PLAYABLE_TEAM_POOL.length &&
+  fail(Array.isArray(teamsInRace) && teamsInRace.length >= 1 && teamsInRace.length <= PLAYABLE_TEAM_POOL.length &&
     teamsInRace.every(teamId => PLAYABLE_TEAM_POOL.includes(teamId)) && new Set(teamsInRace).size === teamsInRace.length,
     'race team identities are invalid')
   const all = playableRoster(), riderById = new Map(all.map(r => [r.riderId, r]))
   const selectedIds = teamsInRace.flatMap(teamId => input.selections[teamId] ?? [])
-  fail(selectedIds.length >= teamsInRace.length * 2 && selectedIds.length <= teamsInRace.length * 10 && new Set(selectedIds).size === selectedIds.length &&
-    selectedIds.every(riderId => riderById.has(riderId)), 'every team must select 2..10 unique synthetic riders')
+  fail(selectedIds.length >= teamsInRace.length && selectedIds.length <= teamsInRace.length * 10 && new Set(selectedIds).size === selectedIds.length &&
+    selectedIds.every(riderId => riderById.has(riderId)), 'every active team must select 1..10 unique synthetic riders')
   const selected = selectedIds.map(riderId => riderById.get(riderId)!)
   const teams = teamsInRace.map((teamId, index) => {
     const members = selected.filter(rider => rider.teamId === teamId)
-    fail(members.length >= 2 && members.length <= 10, 'each team must enter 2..10 riders')
+    fail(members.length >= 1 && members.length <= 10, 'each active team must enter 1..10 riders')
     return { teamId, teamName: `Sandbox team ${index + 1}`, captainRiderId: members.find(r => r.role === 'captain')?.riderId ?? members[0].riderId,
       riderIds: members.map(r => r.riderId).sort() }
   })
@@ -115,18 +127,28 @@ export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId:
       maximumBreakawaySize: 8, minimumSpeedKmh: 10, maximumSpeedKmh: 60 }, teams, riders: selected, orders: [],
     profilePoints: course.profilePoints }
   const scope = (rider: typeof selected[number]) => ({ race_id: raceId, stage_id: stageId, rider_id: rider.riderId, team_id: rider.teamId })
+  const carriedCondition = input.conditionByRider ?? {}
+  fail(carriedCondition && typeof carriedCondition === 'object' && !Array.isArray(carriedCondition) &&
+    Object.keys(carriedCondition).every(riderId => selectedIds.includes(riderId)) &&
+    selected.every(rider => {
+      const state = carriedCondition[rider.riderId]
+      return input.conditionByRider === undefined || (state !== undefined && Number.isFinite(state.fatigueAtNextStart) && state.fatigueAtNextStart >= 0 && state.fatigueAtNextStart <= 100 &&
+        Number.isFinite(state.energyAtNextStart) && state.energyAtNextStart >= 1 && state.energyAtNextStart <= 100)
+    }), 'persisted tour rider condition is invalid or outside the selected roster')
   const source: any = { provenance, completeSyntheticEvidence: true, raceId, stageId, runId, date: input.scheduleDate,
     stageNumber: 1, difficultyCategory: 2,
     participants: selected.map(rider => ({ ...scope(rider), accepted: true, selected: true, selection_blocked: false })),
-    riderRows: selected.map(rider => ({ ...scope(rider), fatigue_before_stage: 10, fatigue: 10, start_stamina: 95,
-      morale: 55, recovery: rider.attributes.recovery, availability_status: 'fit' })),
+    riderRows: selected.map(rider => { const carried = carriedCondition[rider.riderId]; const fatigue = carried?.fatigueAtNextStart ?? 10
+      return { ...scope(rider), fatigue_before_stage: fatigue, fatigue, start_stamina: carried?.energyAtNextStart ?? 95,
+        morale: 55, recovery: rider.attributes.recovery, availability_status: 'fit' } }),
     modifierRows: selected.map(rider => ({ ...scope(rider), preparation_applied: false, equipment_selected: false,
       in_stage_energy_cost_multiplier: 1, post_stage_fatigue_multiplier: 1, equipment_fatigue_reduction_pct: 0,
       post_stage_recovery_bonus_points: 0, non_neutral_command_capability_bonus: 0, equipment_engine_stage_bonus_pct: 0,
       supply_stage_performance_pct: 0, health_incident_risk_multiplier: 1, mechanical_incident_risk_multiplier: 1,
       mechanical_time_loss_multiplier: 1, equipment_condition_factor: 1 })), prior: null, expectedPriorSha256: null, recoveryReceipts: [] }
-  const readiness = buildFrozenReadinessReview({ source, expectedSourceSha256: carryoverDigest(source) })
-  stage.riders = selected.map(rider => ({ ...rider, condition: readiness.receipt.rows.find((row: any) => row.riderId === rider.riderId)!.condition }))
+  const readiness = bindBK6TourStageReadiness({ source, expectedSourceSha256: carryoverDigest(source), input: stage })
+  stage.teams = readiness.input.teams
+  stage.riders = readiness.input.riders
   validateStageInput(stage)
   const owners = input.ownerByTeam
   fail(teamsInRace.every(teamId => typeof owners[teamId] === 'string'), 'server-owned synthetic owner map is incomplete')

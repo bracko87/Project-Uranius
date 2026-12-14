@@ -22,7 +22,7 @@ const deterministicUuid = value => {
 }
 const roundPercent = (amount, milliPercent) => Number((BigInt(amount) * BigInt(milliPercent) + 50_000n) / 100_000n)
 
-export function buildPlayableSandboxResults({ evidence, receipt, managerByTeam, openingDate }) {
+export function buildPlayableSandboxResults({ evidence, receipt, managerByTeam, openingDate, sportingProjection = null }) {
   if (!evidence || evidence.provenance !== 'synthetic_review_fixture' || !receipt || !Array.isArray(receipt.classification) ||
       !receipt.classification.length || !managerByTeam || typeof managerByTeam !== 'object') throw new Error('Complete audited synthetic BK6 receipt required')
   const { raceId, stageId, riders } = evidence.stage
@@ -31,25 +31,54 @@ export function buildPlayableSandboxResults({ evidence, receipt, managerByTeam, 
   const physical = [...receipt.classification].sort((a,b) => a.rank-b.rank)
   if (new Set(physical.map(x => x.riderId)).size !== physical.length || physical.some((row,index) => !byId.has(row.riderId) || row.rank !== index+1 ||
       !Number.isFinite(row.finishTimeSeconds) || row.finishTimeSeconds < 0)) throw new Error('Physical classification is incomplete, duplicated, or outside the frozen roster')
-  // The audited physical receipt lists finishers only. A frozen starter absent
-  // from that complete receipt is recorded as DNF, never assigned a time/rank.
+  let sportingById = null
+  if (sportingProjection !== null) {
+    if (!Array.isArray(sportingProjection.rows) || sportingProjection.rows.length !== physical.length ||
+        sportingProjection.physicalStateUnchanged !== true || new Set(sportingProjection.rows.map(row => row.riderId)).size !== sportingProjection.rows.length)
+      throw new Error('Independently audited sporting projection is incomplete')
+    sportingById = new Map(sportingProjection.rows.map(row => [row.riderId, row]))
+    if (physical.some(row => {
+      const projected = sportingById.get(row.riderId)
+      return !projected || projected.physicalRank !== row.rank || projected.physicalElapsedSeconds !== row.finishTimeSeconds ||
+        !['finished', 'otl'].includes(projected.status) ||
+        (projected.status === 'finished' && (!Number.isSafeInteger(projected.sportingRank) || projected.sportingRank < 1 ||
+          !Number.isFinite(projected.sportingElapsedSeconds) || projected.sportingElapsedSeconds < 0)) ||
+        (projected.status === 'otl' && (projected.sportingRank !== null || projected.sportingElapsedSeconds !== null))
+    })) throw new Error('Sporting projection does not reconcile to the audited physical classification')
+    const ranks = sportingProjection.rows.filter(row => row.status === 'finished').map(row => row.sportingRank).sort((a,b) => a-b)
+    if (ranks.some((rank,index) => rank !== index + 1)) throw new Error('Sporting projection ranks are incomplete or duplicated')
+  }
+  // The audited physical receipt lists physical finishers only. A frozen
+  // starter absent from it is DNF. A physical finisher outside the frozen
+  // sporting limit remains physically classified but is recorded as OTL.
   const resultRows = riders.map(rider => {
     const row = physical.find(candidate => candidate.riderId === rider.riderId)
-    return row
+    const sporting = row ? sportingById?.get(row.riderId) : null
+    return row && (!sportingById || sporting.status === 'finished')
       ? { raceId, stageId, riderId: row.riderId, teamId: rider.teamId, riderName: rider.riderName, teamName: rider.teamName,
-          status: 'finished', rank: row.rank, elapsedSeconds: Math.floor(row.finishTimeSeconds), penaltySeconds: 0 }
+          status: 'finished', rank: sporting?.sportingRank ?? row.rank,
+          elapsedSeconds: Math.floor(sporting?.sportingElapsedSeconds ?? row.finishTimeSeconds), penaltySeconds: 0 }
+      : row && sportingById
+        ? { raceId, stageId, riderId: row.riderId, teamId: rider.teamId, riderName: rider.riderName, teamName: rider.teamName,
+            status: 'otl', rank: null, elapsedSeconds: null, penaltySeconds: 0 }
       : { raceId, stageId, riderId: rider.riderId, teamId: rider.teamId, riderName: rider.riderName, teamName: rider.teamName,
           status: 'dnf', rank: null, elapsedSeconds: null, penaltySeconds: 0 }
   })
+  // The source-aligned classification preview has no OTL row contract. Map
+  // OTL to its non-classified DNF input there, retaining OTL in the sandbox
+  // stage ledger and the physical receipt.
+  const classificationInputRows = resultRows.map(row => row.status === 'otl' ? { ...row, status: 'dnf' } : row)
   const pointId = deterministicUuid(`${raceId}:${stageId}:one-day-road-finish`)
   const pointRows = physical.flatMap(row => {
-    const pointsAwarded = finishPoints[row.rank - 1] ?? 0
+    const sporting = sportingById?.get(row.riderId)
+    if (sportingById && sporting.status !== 'finished') return []
+    const pointsAwarded = finishPoints[(sporting?.sportingRank ?? row.rank) - 1] ?? 0
     if (!pointsAwarded) return []
     return [{ raceId, stageId, pointId, riderId: row.riderId, teamId: byId.get(row.riderId).teamId,
       pointsAwarded, bonusSecondsAwarded: 0, pointType: 'FINISH' }]
   })
   const classification = projectOriginalClassifications({ raceId,
-    stages: [{ raceId, stageId, stageNumber: 1, weatherCancelled: false }], results: resultRows, pointRows, youngRiderIds: [],
+    stages: [{ raceId, stageId, stageNumber: 1, weatherCancelled: false }], results: classificationInputRows, pointRows, youngRiderIds: [],
     coverage: { points: 'complete', penalties: 'complete', young: 'complete' } })
   const managerByTeamKeys = Object.keys(managerByTeam)
   if (riders.some(r => !managerByTeamKeys.includes(r.teamId) || !uuid(managerByTeam[r.teamId]))) throw new Error('Every team must map to a local test manager')

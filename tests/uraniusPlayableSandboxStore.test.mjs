@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -86,6 +87,21 @@ test('checkpoint history keeps only the two latest committed recovery versions',
   } finally { rmSync(dir,{recursive:true,force:true}) }
 })
 
+test('playable store v1 to v2 condition-contract migration preserves existing race state', () => {
+  const { dir, path } = fixture()
+  let store
+  try {
+    store=createPlayableSandboxStore(path)
+    store.createManager({managerId:id(1),username:'manager-a',password:'Local-Playtest-A-2026!',teamId:id(11),displayName:'Manager A'})
+    store.saveCampaign({raceId:id(21),stageId:id(22),runId:id(23),status:'prepared',schedule:{stage:1},preparation:{selections:{keep:[id(31)]}}})
+    store.db.prepare("UPDATE project_identity SET schema_version='uranius_local_playable_v1' WHERE singleton=1").run()
+    store.close();store=createPlayableSandboxStore(path)
+    assert.equal(store.db.prepare('SELECT schema_version FROM project_identity WHERE singleton=1').get().schema_version,'uranius_local_playable_v2')
+    assert.deepEqual(store.campaign(id(21)).preparation,{selections:{keep:[id(31)]}})
+    assert.equal(store.managers().length,1)
+  } finally { store?.close();rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:100}) }
+})
+
 test('result finalization is receipt-bound, atomic, balanced and exactly once', () => {
   const { dir, path } = fixture()
   let store
@@ -115,7 +131,7 @@ test('result finalization is receipt-bound, atomic, balanced and exactly once', 
   } finally { store?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 }) }
 })
 
-test('tour carryover admits only prior-stage finishers and preserves the minimum team field', () => {
+test('tour carryover admits only prior-stage finishers and supports verified singleton continuation', () => {
   const { dir, path } = fixture()
   let store
   try {
@@ -127,8 +143,8 @@ test('tour carryover admits only prior-stage finishers and preserves the minimum
     ])
     const ridersA=[id(51),id(52),id(53)],ridersB=[id(61),id(62),id(63)]
     const preparation={teamRiders:{[teamA]:ridersA,[teamB]:ridersB},selections:{[teamA]:ridersA,[teamB]:ridersB}}
-    store.saveCampaign({raceId:race1,stageId:stage1,runId:id(45),status:'scheduled',schedule:{tourId,stageNumber:1,teamIds:[teamA,teamB]},preparation})
-    store.saveCampaign({raceId:race2,stageId:stage2,runId:id(46),status:'scheduled',schedule:{tourId,stageNumber:2,teamIds:[teamA,teamB]},preparation})
+    store.saveCampaign({raceId:race1,stageId:stage1,runId:id(45),status:'scheduled',schedule:{tourId,stageNumber:1,totalStages:3,stageId:stage1,date:'2026-12-14',teamIds:[teamA,teamB]},preparation})
+    store.saveCampaign({raceId:race2,stageId:stage2,runId:id(46),status:'scheduled',schedule:{tourId,stageNumber:2,totalStages:3,stageId:stage2,date:'2026-12-15',teamIds:[teamA,teamB]},preparation})
     store.db.prepare("UPDATE campaign SET status='completed' WHERE race_id=?").run(race1)
     let rank=0
     for(const [teamId,riders] of [[teamA,ridersA],[teamB,ridersB]])for(const [index,riderId] of riders.entries()){
@@ -136,12 +152,20 @@ test('tour carryover admits only prior-stage finishers and preserves the minimum
       store.db.prepare('INSERT INTO stage_results(race_id,stage_id,rider_id,team_id,status,rank,elapsed_seconds,penalty_seconds) VALUES(?,?,?,?,?,?,?,0)')
         .run(race1,stage1,riderId,teamId,status,stageRank,status==='finished'?100+rank:null)
     }
+    const carryoverBody={version:'uranius_playable_tour_condition_v1',provenance:'synthetic_review_fixture',tourId,
+      sourceRaceId:race1,sourceStageId:stage1,targetStageId:stage2,sourceStageNumber:1,sourceReceiptSha256:'a'.repeat(64),
+      sourceEvidenceSha256:'b'.repeat(64),sourceDate:'2026-12-14',targetDate:'2026-12-15',energyPerRecoveryPoint:.45,
+      rows:[],authority:{official:false,production:false,hosted:false}}
+    const carryover={...carryoverBody,sha256:createHash('sha256').update(JSON.stringify(carryoverBody),'utf8').digest('hex')}
+    const sourcePreparation=store.campaign(race1).preparation
+    sourcePreparation.conditionCarryover=carryover
+    store.db.prepare('UPDATE campaign SET preparation_json=? WHERE race_id=?').run(JSON.stringify(sourcePreparation),race1)
     const advanced=store.copyTourPreparation(race1,race2)
     assert.deepEqual(advanced.preparation.teamRiders[teamA],ridersA.slice(0,2))
     assert.deepEqual(advanced.preparation.selections[teamB],ridersB.slice(0,2))
     assert.equal(advanced.status,'prepared')
     const race3=id(47),stage3=id(48)
-    store.saveCampaign({raceId:race3,stageId:stage3,runId:id(49),status:'scheduled',schedule:{tourId,stageNumber:3,teamIds:[teamA,teamB]},preparation:advanced.preparation})
+    store.saveCampaign({raceId:race3,stageId:stage3,runId:id(49),status:'scheduled',schedule:{tourId,stageNumber:3,totalStages:3,stageId:stage3,date:'2026-12-16',teamIds:[teamA,teamB]},preparation:advanced.preparation})
     store.db.prepare("UPDATE campaign SET status='completed' WHERE race_id=?").run(race2)
     let remainingRank=0
     for(const [teamId,riders] of [[teamA,ridersA.slice(0,2)],[teamB,ridersB.slice(0,2)]])for(const [index,riderId] of riders.entries()){
@@ -149,9 +173,16 @@ test('tour carryover admits only prior-stage finishers and preserves the minimum
       store.db.prepare('INSERT INTO stage_results(race_id,stage_id,rider_id,team_id,status,rank,elapsed_seconds,penalty_seconds) VALUES(?,?,?,?,?,?,?,0)')
         .run(race2,stage2,riderId,teamId,status,stageRank,status==='finished'?200+remainingRank:null)
     }
-    const blocked=store.copyTourPreparation(race2,race3)
-    assert.equal(blocked.status,'scheduled','a team below the supported two-rider minimum cannot start')
-    assert.equal(blocked.preparation.teamRiders[teamA].length,1,'nonfinishers stay excluded even when continuation is blocked')
-    assert.throws(()=>store.updatePreparation(id(1),teamA,blocked.preparation.teamRiders[teamA],race3),/Choose 2 to 10/)
+    const stageTwoBody={...carryoverBody,sourceRaceId:race2,sourceStageId:stage2,targetStageId:stage3,sourceStageNumber:2,
+      sourceDate:'2026-12-15',targetDate:'2026-12-16'}
+    const stageTwoCarryover={...stageTwoBody,sha256:createHash('sha256').update(JSON.stringify(stageTwoBody),'utf8').digest('hex')}
+    const stageTwoPreparation=store.campaign(race2).preparation
+    stageTwoPreparation.conditionCarryover=stageTwoCarryover
+    store.db.prepare('UPDATE campaign SET preparation_json=? WHERE race_id=?').run(JSON.stringify(stageTwoPreparation),race2)
+    const singleton=store.copyTourPreparation(race2,race3)
+    assert.equal(singleton.status,'prepared','one audited finisher per team is a valid BK6 continuation field')
+    assert.equal(singleton.preparation.teamRiders[teamA].length,1,'nonfinishers remain permanently excluded')
+    assert.deepEqual(singleton.preparation.selections[teamA],ridersA.slice(0,1))
+    assert.equal(store.updatePreparation(id(1),teamA,singleton.preparation.teamRiders[teamA],race3).prepared,true)
   } finally { store?.close(); rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:100}) }
 })

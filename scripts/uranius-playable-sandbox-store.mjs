@@ -3,7 +3,8 @@ import { mkdirSync } from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-export const PLAYABLE_STORE_VERSION = 'uranius_local_playable_v1'
+export const PLAYABLE_STORE_VERSION = 'uranius_local_playable_v2'
+const PREVIOUS_PLAYABLE_STORE_VERSION = 'uranius_local_playable_v1'
 export const LOCAL_PROJECT_ID = 'uranius-local-sandbox'
 const digest = value => createHash('sha256').update(value, 'utf8').digest('hex')
 const json = value => JSON.stringify(value)
@@ -102,8 +103,14 @@ export function createPlayableSandboxStore(path) {
   `)
   const prior = db.prepare('SELECT project_id,schema_version FROM project_identity WHERE singleton=1').get()
   if (!prior) db.prepare('INSERT INTO project_identity(singleton,project_id,schema_version) VALUES(1,?,?)').run(LOCAL_PROJECT_ID, PLAYABLE_STORE_VERSION)
-  else if (prior.project_id !== LOCAL_PROJECT_ID || prior.schema_version !== PLAYABLE_STORE_VERSION) {
+  else if (prior.project_id !== LOCAL_PROJECT_ID || ![PLAYABLE_STORE_VERSION, PREVIOUS_PLAYABLE_STORE_VERSION].includes(prior.schema_version)) {
     db.close(); throw new Error('Local database project identity or schema version mismatch; refusing to continue')
+  }
+  else if (prior.schema_version === PREVIOUS_PLAYABLE_STORE_VERSION) {
+    // Additive JSON-contract migration only. Campaign, receipt, command and
+    // checkpoint rows are retained byte-for-byte; no historical data is reset.
+    db.prepare('UPDATE project_identity SET schema_version=? WHERE singleton=1 AND project_id=? AND schema_version=?')
+      .run(PLAYABLE_STORE_VERSION, LOCAL_PROJECT_ID, PREVIOUS_PLAYABLE_STORE_VERSION)
   }
 
   function transaction(fn) {
@@ -215,33 +222,41 @@ export function createPlayableSandboxStore(path) {
           targetSchedule.stageNumber !== sourceSchedule.stageNumber + 1 || target.status !== 'scheduled' ||
           !['completed'].includes(source.status)) throw new Error('Tour preparation carryover is not an adjacent completed stage')
       const prior = clone(source.preparation_json), next = clone(target.preparation_json)
+      const condition = prior.conditionCarryover
+      if (!condition || condition.version !== 'uranius_playable_tour_condition_v1' || condition.provenance !== 'synthetic_review_fixture' ||
+          condition.tourId !== sourceSchedule.tourId || condition.sourceRaceId !== sourceRaceId || condition.sourceStageId !== sourceSchedule.stageId ||
+          condition.targetStageId !== targetSchedule.stageId || condition.sourceStageNumber !== sourceSchedule.stageNumber ||
+          !/^[a-f0-9]{64}$/.test(condition.sha256) || !Array.isArray(condition.rows))
+        throw new Error('Adjacent completed stage lacks the versioned rider-condition carryover')
       const requiredTeamIds=targetSchedule.teamIds
-      if(!Array.isArray(requiredTeamIds)||requiredTeamIds.length<2||requiredTeamIds.length>20||new Set(requiredTeamIds).size!==requiredTeamIds.length)
+      if(!Array.isArray(requiredTeamIds)||requiredTeamIds.length<1||requiredTeamIds.length>20||new Set(requiredTeamIds).size!==requiredTeamIds.length)
         throw new Error('Tour stage is missing valid frozen team identities')
       // Only riders classified as finishers may start the next stage. Use persisted
       // stage results, not client selections or the prior roster, as the authority.
       const finishers = new Set(db.prepare("SELECT rider_id FROM stage_results WHERE race_id=? AND status='finished'").all(sourceRaceId).map(row=>row.rider_id))
       next.teamRiders ??= {}
       next.selections = {}
+      next.conditionCarryover = condition
       for (const teamId of requiredTeamIds) {
         const priorRoster = prior.teamRiders?.[teamId] ?? []
         const eligible = priorRoster.filter(riderId => finishers.has(riderId))
         next.teamRiders[teamId] = eligible
         const priorSelection = prior.selections?.[teamId] ?? []
         let selected = priorSelection.filter(riderId => eligible.includes(riderId))
-        if (targetSchedule.opponentMode === 'ai' && selected.length < 2)
+        if (targetSchedule.opponentMode === 'ai' && selected.length < Math.min(2,eligible.length))
           selected = eligible.slice(0, Math.min(5, eligible.length))
         next.selections[teamId] = selected
       }
-      const ready = requiredTeamIds.length>=2&&requiredTeamIds.length<=20&&new Set(requiredTeamIds).size===requiredTeamIds.length&&
-        requiredTeamIds.every(teamId=>Array.isArray(next.selections[teamId])&&next.selections[teamId].length>=2)
+      const activeTeamIds=requiredTeamIds.filter(teamId=>(next.teamRiders[teamId]??[]).length>0)
+      const ready = activeTeamIds.length>=1&&activeTeamIds.length<=20&&new Set(requiredTeamIds).size===requiredTeamIds.length&&
+        activeTeamIds.every(teamId=>Array.isArray(next.selections[teamId])&&next.selections[teamId].length>=Math.min(2,next.teamRiders[teamId].length))
       db.prepare('UPDATE campaign SET preparation_json=?,status=?,updated_at=? WHERE race_id=? AND status=\'scheduled\'')
         .run(json(next), ready ? 'prepared' : 'scheduled', Date.now(), targetRaceId)
       return campaign(targetRaceId)
     })
   }
   function updatePreparation(managerId, teamId, riderIds, raceId = null) {
-    if (!Array.isArray(riderIds) || riderIds.length < 2 || riderIds.length > 10 || new Set(riderIds).size !== riderIds.length || riderIds.some(x => !uuid(x))) throw new Error('Choose 2 to 10 distinct riders from your team')
+    if (!Array.isArray(riderIds) || riderIds.length < 1 || riderIds.length > 10 || new Set(riderIds).size !== riderIds.length || riderIds.some(x => !uuid(x))) throw new Error('Choose 1 to 10 distinct riders from your team')
     return transaction(() => {
       const owner = db.prepare('SELECT manager_id FROM managers WHERE manager_id=? AND team_id=?').get(managerId, teamId)
       if (!owner) throw new Error('Manager does not own this team')
@@ -249,11 +264,14 @@ export function createPlayableSandboxStore(path) {
         : db.prepare('SELECT race_id,preparation_json,schedule_json,status FROM campaign ORDER BY updated_at DESC LIMIT 1').get()
       if (!row || !['scheduled','prepared'].includes(row.status)) throw new Error('Race is no longer accepting preparation')
       const all = clone(row.preparation_json), expected = all.teamRiders?.[teamId] ?? []
+      const minSelection=clone(row.schedule_json).tourId?Math.min(2,expected.length):2
+      if(riderIds.length<minSelection)throw new Error(`Choose at least ${minSelection} eligible rider${minSelection===1?'':'s'} from your team`)
       if (riderIds.some(id => !expected.includes(id))) throw new Error('Selection includes a rider outside your roster')
       all.selections ??= {}; all.selections[teamId] = [...riderIds].sort()
       const schedule=clone(row.schedule_json),requiredTeamIds=schedule.tourId?schedule.teamIds:Object.keys(all.teamRiders??{})
-      const ready = Array.isArray(requiredTeamIds)&&requiredTeamIds.length>=2&&requiredTeamIds.length<=20&&
-        requiredTeamIds.every(id=>Array.isArray(all.selections[id])&&all.selections[id].length>=2)
+      const activeTeamIds=Array.isArray(requiredTeamIds)?requiredTeamIds.filter(id=>(all.teamRiders?.[id]??[]).length>0):[]
+      const ready = activeTeamIds.length>=1&&activeTeamIds.length<=20&&
+        activeTeamIds.every(id=>Array.isArray(all.selections[id])&&all.selections[id].length>=Math.min(2,all.teamRiders[id].length))
       db.prepare('UPDATE campaign SET preparation_json=?,status=?,updated_at=? WHERE race_id=?')
         .run(json(all), ready ? 'prepared' : 'scheduled', Date.now(), row.race_id)
       return { prepared: ready, selections: all.selections[teamId] }
@@ -372,14 +390,34 @@ export function createPlayableSandboxStore(path) {
       .run(status, json(acknowledgement), appliedTick, commandId))
   }
 
-  function finalizeRace({ raceId, receiptSha256, result, policyVersion, stageResults = [], classifications, rankings, transactions, notifications, now = Date.now() }) {
+  function finalizeRace({ raceId, receiptSha256, result, policyVersion, stageResults = [], classifications, rankings, transactions, notifications,
+    tourConditionCarryover = null, now = Date.now() }) {
     if (!uuid(raceId) || !/^[0-9a-f]{64}$/.test(receiptSha256) || typeof policyVersion !== 'string' || !policyVersion.startsWith('synthetic_')) throw new Error('Only a digest-bound synthetic sandbox finalization is admitted')
     return transaction(() => {
-      const row = db.prepare('SELECT status,receipt_sha256,finalization_json FROM campaign WHERE race_id=?').get(raceId)
+      const row = db.prepare('SELECT status,receipt_sha256,finalization_json,schedule_json,preparation_json FROM campaign WHERE race_id=?').get(raceId)
       if (!row || row.status !== 'completed' || row.receipt_sha256 !== receiptSha256) throw new Error('Finalization requires the persisted completed race receipt')
+      const schedule = clone(row.schedule_json)
+      if (tourConditionCarryover !== null) {
+        const { sha256, ...body } = tourConditionCarryover
+        if (!schedule.tourId || tourConditionCarryover.tourId !== schedule.tourId || tourConditionCarryover.sourceRaceId !== raceId ||
+            tourConditionCarryover.sourceStageId !== schedule.stageId || tourConditionCarryover.sourceStageNumber !== schedule.stageNumber ||
+            typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256) || digest(json(body)) !== sha256)
+          throw new Error('Tour condition carryover does not match the finalized source receipt lifecycle')
+      } else if (schedule.tourId && schedule.stageNumber < schedule.totalStages) {
+        throw new Error('Non-final tour stage finalization requires rider-condition carryover evidence')
+      }
       const prior = db.prepare('SELECT receipt_sha256,result_json FROM result_finalizations WHERE race_id=?').get(raceId)
       if (prior) {
         if (prior.receipt_sha256 !== receiptSha256 || prior.result_json !== json(result)) throw new Error('Conflicting finalized receipt refused')
+        if (tourConditionCarryover !== null) {
+          const preparation = clone(row.preparation_json)
+          if (preparation.conditionCarryover && preparation.conditionCarryover.sha256 !== tourConditionCarryover.sha256)
+            throw new Error('Conflicting tour condition carryover refused')
+          if (!preparation.conditionCarryover) {
+            preparation.conditionCarryover = tourConditionCarryover
+            db.prepare('UPDATE campaign SET preparation_json=? WHERE race_id=?').run(json(preparation), raceId)
+          }
+        }
         return { status: 'already_finalized', result: clone(prior.result_json) }
       }
       const unique = (rows, key) => new Set(rows.map(key)).size === rows.length
@@ -397,6 +435,11 @@ export function createPlayableSandboxStore(path) {
       }
       db.prepare('INSERT INTO result_finalizations(race_id,receipt_sha256,result_json,policy_version,finalized_at) VALUES(?,?,?,?,?)')
         .run(raceId, receiptSha256, json(result), policyVersion, now)
+      if (tourConditionCarryover !== null) {
+        const preparation = clone(row.preparation_json)
+        preparation.conditionCarryover = tourConditionCarryover
+        db.prepare('UPDATE campaign SET preparation_json=? WHERE race_id=?').run(json(preparation), raceId)
+      }
       for (const value of classifications) db.prepare(`INSERT INTO classifications(race_id,classification,rank,participant_id,team_id,seconds,points)
         VALUES(?,?,?,?,?,?,?)`).run(raceId,value.classification,value.rank,value.participantId,value.teamId,value.seconds,value.points)
       for (const value of stageResults) db.prepare(`INSERT INTO stage_results(race_id,stage_id,rider_id,team_id,status,rank,elapsed_seconds,penalty_seconds)
