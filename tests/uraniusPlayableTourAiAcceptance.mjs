@@ -19,7 +19,7 @@ const login=async(address,username,password)=>{
  assert.equal(result.status,200)
  return result.cookie
 }
-let tourServer,aiServer
+let tourServer,aiServer,aiTourServer
 try{
  tourServer=await startPlayableSandboxServer({port:0,databasePath:join(base,'tour','sandbox.sqlite'),webRoot,scenarioName:'tour3',playbackIntervalMs:0,log:()=>{}})
  const creds=Object.fromEntries(tourServer.credentials.map(row=>[row.username,row.password]))
@@ -93,6 +93,41 @@ try{
  const aiCookieB=await login(aiServer.address,'manager-b',aiCreds['manager-b'])
  assert.equal((await request(aiServer.address,'/api/prepare',{method:'POST',cookie:aiCookieB,body:{riderIds:opponentRider?[opponentRider.riderId]:[]}})).status,403)
  console.log('PASS single-manager AI race: one human account, automatic AI roster, audited BK6 tactical effect and AI-team control rejection')
+
+ aiTourServer=await startPlayableSandboxServer({port:0,databasePath:join(base,'ai-tour','sandbox.sqlite'),webRoot,scenarioName:'tour3',opponentMode:'ai',playbackIntervalMs:0,log:()=>{}})
+ const aiTourCreds=Object.fromEntries(aiTourServer.credentials.map(row=>[row.username,row.password]))
+ let aiTourAddress=aiTourServer.address,aiTourCookie=await login(aiTourAddress,'manager-a',aiTourCreds['manager-a'])
+ for(let stage=1;stage<=3;stage++){
+  let aiTourState=(await request(aiTourAddress,'/api/state',{cookie:aiTourCookie})).value
+  assert.equal(aiTourState.race.stageNumber,stage);assert.equal(aiTourState.race.opponentMode,'ai')
+  if(stage===1){assert.equal(aiTourState.race.status,'scheduled');assert.equal((await request(aiTourAddress,'/api/prepare',{method:'POST',cookie:aiTourCookie,
+    body:{riderIds:aiTourState.identity.squad.slice(0,3).map(r=>r.riderId)}})).status,200)}
+  else {assert.equal(aiTourState.race.status,'prepared');assert.equal(aiTourState.race.preparedTeams,1)}
+  assert.equal((await request(aiTourAddress,'/api/start',{method:'POST',cookie:aiTourCookie})).status,200)
+  let done=null
+  if(stage===2){
+   for(let n=0;n<2;n++){aiTourState=(await request(aiTourAddress,'/api/state',{cookie:aiTourCookie})).value
+    done=await request(aiTourAddress,'/api/tick',{method:'POST',cookie:aiTourCookie,body:{expectedStateVersion:aiTourState.snapshot.stateVersion}});assert.equal(done.status,200)}
+   await aiTourServer.close();aiTourServer=null
+   aiTourServer=await startPlayableSandboxServer({port:0,databasePath:join(base,'ai-tour','sandbox.sqlite'),webRoot,scenarioName:'tour3',opponentMode:'ai',playbackIntervalMs:0,log:()=>{}})
+   aiTourAddress=aiTourServer.address;aiTourCookie=await login(aiTourAddress,'manager-a',aiTourCreds['manager-a'])
+   aiTourState=(await request(aiTourAddress,'/api/state',{cookie:aiTourCookie})).value
+   assert.equal(aiTourState.race.stageNumber,2);assert.equal(aiTourState.race.status,'running');assert.equal(aiTourState.race.preparedTeams,1)
+  }
+  for(let n=0;n<80;n++){
+   aiTourState=(await request(aiTourAddress,'/api/state',{cookie:aiTourCookie})).value
+   done=await request(aiTourAddress,'/api/tick',{method:'POST',cookie:aiTourCookie,body:{expectedStateVersion:aiTourState.snapshot.stateVersion}})
+   assert.equal(done.status,200);if(done.value.completed)break
+  }
+  assert.equal(done?.value.completed,true,`AI tour stage ${stage} completes`)
+ }
+ const aiTourState=(await request(aiTourAddress,'/api/state',{cookie:aiTourCookie})).value
+ assert.equal(aiTourState.tour.complete,true);assert.ok(aiTourState.tour.general.length>=3)
+ const stageRows=aiTourServer.store.campaignsForTour(aiTourState.tour.tourId)
+ assert.equal(stageRows.length,3);assert.ok(stageRows.every(row=>row.preparation.selections['00000000-0000-4000-8000-000000009102'].length>=2))
+ assert.ok(stageRows.every(row=>aiTourServer.store.commandHistory(row.raceId).some(command=>command.managerId==='00000000-0000-4000-8000-000000009002'&&command.status==='applied')),
+  'AI tactical action remains active and audited on every tour stage')
+ console.log('PASS one-manager AI multistage tour: 3 audited stages, automatic AI preparation/commands, stage-2 restart recovery')
 }finally{
- await tourServer?.close();await aiServer?.close();await rm(base,{recursive:true,force:true})
+ await tourServer?.close();await aiServer?.close();await aiTourServer?.close();await rm(base,{recursive:true,force:true})
 }

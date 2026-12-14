@@ -2472,3 +2472,11 @@ node tests\uraniusPlayableTourAiAcceptance.mjs
 node scripts\uranius-build-playable-sandbox.mjs
 git diff --check
 ```
+
+## 2026-12-14 one-manager AI multistage tour
+
+The realistic-sandbox launcher adds option **7** for the three-stage 4 km event against AI. Existing option 6 remains the two-manager tour, and option 5 remains the AI quick race. The selected opponent mode is pinned in each stage schedule and checked when recovering the SQLite campaign. AI stages retain a preselected roster, reselect deterministically from the eligible finishers if fewer than two prior AI selections remain, and submit deterministic tactical commands through the existing BL4/BK6 path. Server-side AI team preparation/command denial remains active.
+
+End-to-end acceptance passed for the AI tour using only `manager-a`: three independently audited/finalized stages completed, AI selection persisted between stages, AI applied commands were recorded on every stage, cumulative event GC completed, and a server restart during stage 2 restored its running checkpoint and one-team prepared state. Existing two-manager 3-stage test and one-day AI test still passed. Sandbox store/HTTP suite and DNF carryover control passed **13/13**.
+
+For owner testing choose menu option 7 and log in only as `manager-a`. First-run password is displayed in the local server terminal. Menu option 6 is unchanged for the two-human tour.

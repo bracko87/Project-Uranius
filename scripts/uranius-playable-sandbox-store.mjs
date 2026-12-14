@@ -227,7 +227,9 @@ export function createPlayableSandboxStore(path) {
         const eligible = priorRoster.filter(riderId => finishers.has(riderId))
         next.teamRiders[teamId] = eligible
         const priorSelection = prior.selections?.[teamId] ?? []
-        const selected = priorSelection.filter(riderId => eligible.includes(riderId))
+        let selected = priorSelection.filter(riderId => eligible.includes(riderId))
+        if (targetSchedule.opponentMode === 'ai' && selected.length < 2)
+          selected = eligible.slice(0, Math.min(5, eligible.length))
         next.selections[teamId] = selected
       }
       const ready = requiredTeamIds.every(teamId=>Array.isArray(next.selections[teamId])&&next.selections[teamId].length>=2)
