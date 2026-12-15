@@ -72,6 +72,8 @@ assert.throws(()=>runCombinedIncidentEquipmentPhysicalStage({...evidence(true),i
 assert.throws(()=>runCombinedIncidentEquipmentPhysicalStage({...evidence(true),incident:{...evidence(true).incident,helperRiderId:riders[12].riderId}}),/same-team optional helper/)
 const playableBK4={...evidence(true),mode:COMBINED_FULL_SCALE_POLICY.id,physicalMode:'bk4',topologyPolicy:COMBINED_FULL_SCALE_POLICY,
  crosswindPolicy:{...evidence(true).crosswindPolicy,maximumActiveGroups:COMBINED_FULL_SCALE_POLICY.maximumActiveGroups},
+ equipment:{...equipment(0),rows:riders.map(r=>({riderId:r.riderId,teamId:r.teamId,equipmentStagePerformancePct:0,
+  components:componentKinds.map(category=>({category,resourceId:`${r.riderId}-${category}`,conditionPercent:100}))}))},
  supply:Object.fromEntries(riders.map(r=>[r.riderId,.98])),playableTourState:{version:'uranius_playable_tour_resources_v1',
   provenance:'synthetic_review_fixture',equipmentPerformanceModel:'043AL_condition_scaled_road_skill_v1',
   equipmentPerformancePenaltyPctPerLostConditionPoint:.2,

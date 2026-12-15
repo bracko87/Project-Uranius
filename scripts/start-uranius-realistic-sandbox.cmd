@@ -17,8 +17,9 @@ echo 7. Three-stage 4 km-per-stage tour versus deterministic AI
 echo 8. Quick 4 km AI field-scale race (20/50/100/150/200 riders)
 echo 9. Realistic mixed-distance AI field-scale race
 echo 10. Realistic 400 km three-stage tour versus deterministic AI (100/160/140 km)
+echo 11. Quick three-stage tour versus AI with an audited BK4 incident and repair
 echo Individual time trials are not yet admitted.
-set /p "URANIUS_SCENARIO_CHOICE=Choose 1-10:"
+set /p "URANIUS_SCENARIO_CHOICE=Choose 1-11:"
 
 if "%URANIUS_SCENARIO_CHOICE%"=="1" set URANIUS_PLAYABLE_SCENARIO=flat
 if "%URANIUS_SCENARIO_CHOICE%"=="2" set URANIUS_PLAYABLE_SCENARIO=mountain
@@ -30,12 +31,14 @@ if "%URANIUS_SCENARIO_CHOICE%"=="7" set URANIUS_PLAYABLE_SCENARIO=tour3
 if "%URANIUS_SCENARIO_CHOICE%"=="8" set URANIUS_PLAYABLE_SCENARIO=quick-ai
 if "%URANIUS_SCENARIO_CHOICE%"=="9" set URANIUS_PLAYABLE_SCENARIO=mixed
 if "%URANIUS_SCENARIO_CHOICE%"=="10" set URANIUS_PLAYABLE_SCENARIO=tour3-realistic
+if "%URANIUS_SCENARIO_CHOICE%"=="11" set URANIUS_PLAYABLE_SCENARIO=tour3-incident
 set URANIUS_PLAYABLE_OPPONENT_MODE=managers
 if "%URANIUS_SCENARIO_CHOICE%"=="5" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
 if "%URANIUS_SCENARIO_CHOICE%"=="7" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
 if "%URANIUS_SCENARIO_CHOICE%"=="8" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
 if "%URANIUS_SCENARIO_CHOICE%"=="9" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
 if "%URANIUS_SCENARIO_CHOICE%"=="10" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
+if "%URANIUS_SCENARIO_CHOICE%"=="11" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
 if not defined URANIUS_PLAYABLE_SCENARIO (
   echo Invalid choice. No server started.
   exit /b 2
@@ -44,6 +47,7 @@ if not defined URANIUS_PLAYABLE_SCENARIO (
 if "%URANIUS_SCENARIO_CHOICE%"=="8" set /p "URANIUS_PLAYABLE_FIELD_SIZE=Field size (20, 50, 100, 150, 200):"
 if "%URANIUS_SCENARIO_CHOICE%"=="9" set /p "URANIUS_PLAYABLE_FIELD_SIZE=Field size (20, 50, 100, 150, 200):"
 if "%URANIUS_SCENARIO_CHOICE%"=="10" set /p "URANIUS_PLAYABLE_FIELD_SIZE=Field size (20, 50, 100, 150, 200):"
+if "%URANIUS_SCENARIO_CHOICE%"=="11" set URANIUS_PLAYABLE_FIELD_SIZE=
 
 if "%URANIUS_PLAYABLE_SCENARIO%"=="flat" (
   set /p "URANIUS_PLAYABLE_DISTANCE_KM=Distance in km, 100-250, blank for scenario default:"

@@ -157,7 +157,7 @@ export class OfflineMultiplayerRaceHub {
       terminalEnergy:state?.terminalEnergy[riderId]??null}))
     const latest=state?.latestTick
     const latestEvents=[...(latest?.separations??[]).map((event:any)=>({kind:'split',raceSecond:event.raceSecond,kilometre:event.kilometre})),
-      ...(latest?.contacts??[]).map((event:any)=>({kind:'contact',raceSecond:event.raceSecond,kilometre:event.kilometre})),
+      ...(latest?.contacts??[]).map((event:any)=>({kind:'contact',raceSecond:event.atSecond,kilometre:event.atKm})),
       ...(latest?.incidentEvents??[]).map((event:any)=>({kind:event.kind,raceSecond:event.raceSecond,kilometre:event.kilometre??null}))]
       .map((event,sourceOrder)=>({...event,sourceOrder}))
       .sort((left,right)=>left.raceSecond-right.raceSecond||left.sourceOrder-right.sourceOrder)

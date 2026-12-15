@@ -1,11 +1,12 @@
 import { bindBK6TourStageReadiness } from './uranius-frozen-readiness-review.mjs'
 import { carryoverDigest } from './uranius-multistage-carryover-review.mjs'
-import { PLAYABLE_TOUR_RESOURCE_POLICY, playableTourSupplyUse, validatePlayableTourResourceOpening } from './uranius-playable-tour-resources.mjs'
+import { PLAYABLE_TOUR_INCIDENT_POLICY, PLAYABLE_TOUR_RESOURCE_POLICY, playableTourSupplyUse, validatePlayableTourResourceOpening } from './uranius-playable-tour-resources.mjs'
 import { validateStageInput } from '../src/race-engine/validation/validateStageInput'
 import { COMBINED_FULL_SCALE_POLICY, COMBINED_CROSSWIND_ECHELON_POLICY, expandCombinedFullScaleArchivedCheckpoint,
   type CombinedFullScaleEvidence, type CombinedFullScaleCheckpoint, type CombinedFullScaleArchivedCheckpoint } from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import { BK6_DEFAULT_EFFORT_MODEL } from '../src/race-engine/simulation/bk6TacticalCommandContract'
 import { DEFAULT_ECHELON_REVIEW_POLICY } from '../src/race-engine/simulation/echelonFormation'
+import { calculateStageProfileCategory } from '../src/race-engine/simulation/stageProfileCategory'
 import { createAuthoritativeOfflineRaceSession, type AuthoritativeOfflineRaceSession } from '../src/race-engine/integration/authoritativeOfflineRaceSession'
 import { OfflineMultiplayerRaceHub } from '../src/race-engine/integration/offlineMultiplayerRaceHub'
 import { reviewCombinedSportingProjection, auditCombinedSportingProjection } from './uranius-combined-multistage-accounting-review'
@@ -101,8 +102,10 @@ export function playableRoster(teamIds: readonly string[] = PLAYABLE_TEAM_POOL) 
 
 export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId: string; runId: string; ownerByTeam: Record<string,string>;
   selections: Record<string,readonly string[]>; scheduleDate: string; scenario?: string; distanceKm?: number; teamIds?: readonly string[];
+  physicalMode?:'bk3'|'bk4'; repairKitRiderId?:string;
+  incident?:Readonly<{incidentId:string;riderId:string;helperRiderId:string|null;onsetSecond:number;repairSeconds:number;energyLossPoints:number}>;
   conditionByRider?: Readonly<Record<string, Readonly<{ fatigueAtNextStart: number; energyAtNextStart: number }>>>;
-  resourceOpeningByRider?: Readonly<Record<string, Readonly<{energyGelUnits:number;equipmentCondition:Readonly<Record<string,number>>}>>> }>): CombinedFullScaleEvidence {
+  resourceOpeningByRider?: Readonly<Record<string, Readonly<{energyGelUnits:number;repairKitUnits?:number;equipmentCondition:Readonly<Record<string,number>>}>>> }>): CombinedFullScaleEvidence {
   const teamsInRace = input.teamIds ?? PLAYABLE_TEAMS
   fail(Array.isArray(teamsInRace) && teamsInRace.length >= 1 && teamsInRace.length <= PLAYABLE_TEAM_POOL.length &&
     teamsInRace.every(teamId => PLAYABLE_TEAM_POOL.includes(teamId)) && new Set(teamsInRace).size === teamsInRace.length,
@@ -155,13 +158,28 @@ export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId:
   const owners = input.ownerByTeam
   fail(teamsInRace.every(teamId => typeof owners[teamId] === 'string'), 'server-owned synthetic owner map is incomplete')
   const resourceOpening=input.resourceOpeningByRider===undefined?undefined:validatePlayableTourResourceOpening(input.resourceOpeningByRider,selectedIds)
+  const physicalMode=input.physicalMode??'bk3'
+  fail(physicalMode==='bk3'&&input.incident===undefined&&input.repairKitRiderId===undefined||
+    physicalMode==='bk4'&&!!resourceOpening&&!!input.incident&&input.repairKitRiderId===input.incident.riderId&&
+    Number.isInteger(resourceOpening[input.repairKitRiderId]?.repairKitUnits)&&resourceOpening[input.repairKitRiderId].repairKitUnits!>0,
+    'BK4 playable-tour stage requires an incident card and an available rider repair kit')
   const supply=Object.fromEntries(selected.map(rider=>[rider.riderId,resourceOpening?playableTourSupplyUse(resourceOpening[rider.riderId].energyGelUnits,scenarioInfo.distanceKm).multiplier:1]))
+  const equipmentCategories=['frame','wheelset','tires','groupset','helmet','shoes'] as const
+  const equipmentProfile=calculateStageProfileCategory(stage).category
+  const equipment=physicalMode==='bk4'?{provenance:'synthetic_review_fixture' as const,terrainProfile:equipmentProfile,
+    rows:selected.map(rider=>{const condition=resourceOpening![rider.riderId].equipmentCondition,values=equipmentCategories.map(category=>condition[category]),mean=values.reduce((a,b)=>a+b,0)/values.length
+      return {riderId:rider.riderId,teamId:rider.teamId,equipmentStagePerformancePct:Math.max(-20,Math.min(0,(mean-100)*.2)),
+        components:equipmentCategories.map(category=>({category,resourceId:`${rider.riderId}-${category}`,conditionPercent:condition[category]}))}})}:undefined
   return {
-    provenance, mode: COMBINED_FULL_SCALE_POLICY.id, physicalMode: 'bk3', topologyPolicy: COMBINED_FULL_SCALE_POLICY,
+    provenance, mode: COMBINED_FULL_SCALE_POLICY.id, physicalMode, topologyPolicy: COMBINED_FULL_SCALE_POLICY,
     ...(resourceOpening?{playableTourState:{version:PLAYABLE_TOUR_RESOURCE_POLICY.version,provenance,
       equipmentPerformanceModel:PLAYABLE_TOUR_RESOURCE_POLICY.equipmentPerformanceModel,
       equipmentPerformancePenaltyPctPerLostConditionPoint:PLAYABLE_TOUR_RESOURCE_POLICY.equipmentPerformancePenaltyPctPerLostConditionPoint,
+      ...(input.repairKitRiderId?{repairKitRiderId:input.repairKitRiderId,repairResourceModel:PLAYABLE_TOUR_INCIDENT_POLICY.version}:{}),
       resourceOpeningByRider:resourceOpening}}:{}),
+    ...(physicalMode==='bk4'?{equipment,incident:{provenance,incidentId:input.incident!.incidentId,riderId:input.incident!.riderId,
+      helperRiderId:input.incident!.helperRiderId,onsetSecond:input.incident!.onsetSecond,repairSeconds:input.incident!.repairSeconds,
+      energyLossPoints:input.incident!.energyLossPoints}}:{}),
     stage,
     openingWeather: { authority: 'stage_weather_snapshot', source: provenance, condition: 'clear', summary: null,
       averageTemperatureC: 14, minimumTemperatureC: 13, maximumTemperatureC: 15, windSpeedKmh: 18, precipitationMm: 0,
@@ -178,7 +196,8 @@ export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId:
     crosswindPolicy: { provenance, minimumLateralWindKmh: 18, requiredExposureSeconds: 60, belowThresholdRecoverySecondsPerSecond: 1,
       minimumCapabilityGap: 8, minimumPaceDeficitKmh: .05, splitCooldownSeconds: 60, pursuitWindKmh: 8, maximumActiveGroups: 8 },
     echelon: { roadWidthSegments: buildSegments(scenarioInfo.distanceKm, course.corners, true), policy: { ...DEFAULT_ECHELON_REVIEW_POLICY, rotationDurationSeconds: 60 } },
-    tacticalAuthority: { version: '043BL3C_synthetic_owner_map_v1', ownerByTeam: owners }, tacticalModel: BK6_DEFAULT_EFFORT_MODEL,
+    tacticalAuthority:{version:'043BL3C_synthetic_owner_map_v1',ownerByTeam:owners},
+    ...(physicalMode==='bk3'?{tacticalModel:BK6_DEFAULT_EFFORT_MODEL}:{}),
   } as CombinedFullScaleEvidence
 }
 

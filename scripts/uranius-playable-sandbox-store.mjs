@@ -280,7 +280,8 @@ export function createPlayableSandboxStore(path) {
       next.conditionCarryover = condition
       next.resourceCarryover = resources
       next.resourceOpeningByRider = Object.fromEntries(resources.rows.filter(row=>row.eligibleNextStage).map(row=>[row.riderId,{
-        energyGelUnits:row.energyGelUnitsAfter,equipmentCondition:row.equipmentConditionAfter,
+        energyGelUnits:row.energyGelUnitsAfter,...(row.repairKitUnitsAfter!==undefined?{repairKitUnits:row.repairKitUnitsAfter}:{}),
+        equipmentCondition:row.equipmentConditionAfter,
       }]))
       for (const teamId of requiredTeamIds) {
         const priorRoster = prior.teamRiders?.[teamId] ?? []

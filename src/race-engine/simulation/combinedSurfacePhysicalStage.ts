@@ -392,7 +392,8 @@ export type CombinedFullScaleEvidence=Readonly<{
  /** Frozen synthetic tour stock and equipment condition. The versioned model routes condition through the accepted 043AL capability adjustment. */
  playableTourState?:Readonly<{version:'uranius_playable_tour_resources_v1';provenance:'synthetic_review_fixture';
   equipmentPerformanceModel:'043AL_condition_scaled_road_skill_v1';equipmentPerformancePenaltyPctPerLostConditionPoint:0.2;
-  resourceOpeningByRider:Readonly<Record<string,Readonly<{energyGelUnits:number;equipmentCondition:Readonly<Record<string,number>>}>>>}>
+  repairKitRiderId?:string;repairResourceModel?:'uranius_playable_tour_incident_repair_v1';
+  resourceOpeningByRider:Readonly<Record<string,Readonly<{energyGelUnits:number;repairKitUnits?:number;equipmentCondition:Readonly<Record<string,number>>}>>>}>
  /** Synthetic offline ownership map required only when BL3 tactical commands are enabled. */
  tacticalAuthority?:Readonly<{version:'043BL3C_synthetic_owner_map_v1';ownerByTeam:Readonly<Record<string,string>>}>
  /** Versioned bounded effort response; it is required with synthetic command authority. */
@@ -1568,7 +1569,7 @@ function fullScaleAsBK3(e:CombinedFullScaleEvidence):CombinedCrosswindEchelonEvi
  return {...base,mode:'043BK3_combined_crosswind_echelon_v1',policy:COMBINED_CROSSWIND_ECHELON_POLICY}
 }
 function fullScaleAsBK4(e:CombinedFullScaleEvidence):CombinedIncidentEquipmentEvidence{
- const {mode:_,physicalMode:__,topologyPolicy:___,playableTourState:____,...base}=e
+ const {mode:_,physicalMode:__,topologyPolicy:___,playableTourState:____,tacticalAuthority:_____,tacticalModel:______ ,...base}=e
  return {...base,mode:'043BK4_combined_incident_equipment_v1',policy:COMBINED_INCIDENT_EQUIPMENT_POLICY,
   equipment:e.equipment!,incident:e.incident!}
 }
@@ -1587,16 +1588,23 @@ function validateFullScale(e:CombinedFullScaleEvidence){
   'BK4 full-scale mode requires complete equipment and incident evidence')
  if(e.playableTourState!==undefined){
   const state=e.playableTourState,riders=e.stage.riders.map(r=>r.riderId).sort(),categories=['frame','wheelset','tires','groupset','helmet','shoes']
-  bk2Fail(state&&Object.keys(state).sort().join(',')==='equipmentPerformanceModel,equipmentPerformancePenaltyPctPerLostConditionPoint,provenance,resourceOpeningByRider,version'&&
+  bk2Fail(state&&['equipmentPerformanceModel,equipmentPerformancePenaltyPctPerLostConditionPoint,provenance,resourceOpeningByRider,version',
+   'equipmentPerformanceModel,equipmentPerformancePenaltyPctPerLostConditionPoint,provenance,repairKitRiderId,repairResourceModel,resourceOpeningByRider,version'].includes(Object.keys(state).sort().join(','))&&
    state.version==='uranius_playable_tour_resources_v1'&&state.provenance==='synthetic_review_fixture'&&
    state.equipmentPerformanceModel==='043AL_condition_scaled_road_skill_v1'&&state.equipmentPerformancePenaltyPctPerLostConditionPoint===.2&&state.resourceOpeningByRider&&
    Object.keys(state.resourceOpeningByRider).sort().join(',')===riders.join(','),
    'frozen playable-tour resource state must exactly cover the physical stage roster')
+  bk2Fail(state.repairKitRiderId===undefined&&state.repairResourceModel===undefined||e.physicalMode==='bk4'&&
+   state.repairKitRiderId===e.incident?.riderId&&state.repairResourceModel==='uranius_playable_tour_incident_repair_v1'&&
+   typeof state.repairKitRiderId==='string'&&riders.includes(state.repairKitRiderId),
+   'repair-kit allocation must identify the frozen BK4 incident rider')
   const distance=e.stage.distanceKm,requiredUnits=distance===0?0:Math.ceil(distance/40)
   for(const id of riders){
    const row=state.resourceOpeningByRider[id],condition=row?.equipmentCondition
-   bk2Fail(row&&Object.keys(row).sort().join(',')==='energyGelUnits,equipmentCondition'&&Number.isInteger(row.energyGelUnits)&&
+   bk2Fail(row&&['energyGelUnits,equipmentCondition','energyGelUnits,equipmentCondition,repairKitUnits'].includes(Object.keys(row).sort().join(','))&&Number.isInteger(row.energyGelUnits)&&
     row.energyGelUnits>=0&&row.energyGelUnits<=5&&condition&&Object.keys(condition).sort().join(',')===categories.slice().sort().join(',')&&
+    (row.repairKitUnits===undefined||Number.isInteger(row.repairKitUnits)&&row.repairKitUnits>=0&&row.repairKitUnits<=1)&&
+    (!state.repairKitRiderId||id!==state.repairKitRiderId||row.repairKitUnits===1)&&
     categories.every(category=>Number.isFinite(condition[category])&&condition[category]>=0&&condition[category]<=100),
     'frozen per-rider consumables or equipment-condition opening is malformed')
    const used=Math.min(row.energyGelUnits,requiredUnits),expected=Math.max(.9,1-used*.02)
@@ -1605,16 +1613,18 @@ function validateFullScale(e:CombinedFullScaleEvidence){
  }
  if(e.tacticalAuthority!==undefined){
   const teams=[...new Set(e.stage.riders.map(r=>r.teamId))].sort(),auth=e.tacticalAuthority
-  bk2Fail(e.physicalMode==='bk3'&&auth&&Object.keys(auth).sort().join(',')==='ownerByTeam,version'&&
+   bk2Fail(auth&&Object.keys(auth).sort().join(',')==='ownerByTeam,version'&&
    auth.version==='043BL3C_synthetic_owner_map_v1'&&auth.ownerByTeam&&Object.keys(auth.ownerByTeam).sort().join(',')===teams.join(',')&&
    teams.every(team=>typeof auth.ownerByTeam[team]==='string'&&/^[A-Za-z0-9:_-]{1,128}$/.test(auth.ownerByTeam[team])),
-   'command authority must be an exact synthetic owner mapping for every BK3 team')
-     const model=e.tacticalModel
-     bk2Fail(model&&Object.keys(model).sort().join(',')==='durationTicks,multiplier,speedResponse,version'&&
-      model.version==='043BL3C_effort_model_v1'&&Number.isFinite(model.multiplier)&&model.multiplier>=1.01&&model.multiplier<=1.15&&
-      model.speedResponse==='cube_root_group_mean_power'&&model.durationTicks===1,
-      'synthetic effort model must use the exact versioned schema and bounded paid-power multiplier')
-    }else bk2Fail(e.tacticalModel===undefined,'a tactical effort model requires explicit offline synthetic authority')
+    'race-control authority must be an exact synthetic owner mapping for every team')
+   if(e.physicalMode==='bk3'){
+    const model=e.tacticalModel
+    bk2Fail(model&&Object.keys(model).sort().join(',')==='durationTicks,multiplier,speedResponse,version'&&
+     model.version==='043BL3C_effort_model_v1'&&Number.isFinite(model.multiplier)&&model.multiplier>=1.01&&model.multiplier<=1.15&&
+     model.speedResponse==='cube_root_group_mean_power'&&model.durationTicks===1,
+     'synthetic effort model must use the exact versioned schema and bounded paid-power multiplier')
+   }else bk2Fail(e.tacticalModel===undefined,'BK4 owner metadata cannot enable the BK3 tactical physical model')
+  }
   if(e.physicalMode==='bk3'){
    const base=fullScaleAsBK3(e),v=validateBK3(base,BK6_TOPOLOGY)
    let context:BK3Context=v.context
@@ -1633,7 +1643,21 @@ function validateFullScale(e:CombinedFullScaleEvidence){
       tacticalAuthority:e.tacticalAuthority?.ownerByTeam,tacticalModel:e.tacticalModel}
   }
   const v=validateBK4(fullScaleAsBK4(e),BK6_TOPOLOGY)
-  return {base:v.base,context:v.context,initial:v.initial,runtime:v.runtime,allowSequentialContacts:false,tacticalAuthority:undefined,tacticalModel:undefined}
+  if(e.playableTourState){
+   const state=e.playableTourState
+   for(const rider of e.stage.riders){
+    const components=Object.values(state.resourceOpeningByRider[rider.riderId].equipmentCondition)
+    const mean=components.reduce((sum,value)=>sum+value,0)/components.length
+    const pct=Math.max(-20,Math.min(0,(mean-100)*state.equipmentPerformancePenaltyPctPerLostConditionPoint))
+    const row=e.equipment!.rows.find(value=>value.riderId===rider.riderId)!
+    const categories=['frame','wheelset','tires','groupset','helmet','shoes'] as const
+    bk2Fail(row.equipmentStagePerformancePct===pct&&categories.every(category=>
+     row.components.find(component=>component.category===category)?.conditionPercent===state.resourceOpeningByRider[rider.riderId].equipmentCondition[category]),
+     'BK4 equipment rows differ from the independently frozen playable-tour condition state')
+   }
+  }
+   return {base:v.base,context:v.context,initial:v.initial,runtime:v.runtime,allowSequentialContacts:false,
+    tacticalAuthority:e.tacticalAuthority?.ownerByTeam,tacticalModel:undefined}
 }
 /** Create an offline incremental BK6 session. The iterator suspends only after a
  * canonical world tick has been fully finalized; no physics work is duplicated. */
@@ -1650,9 +1674,11 @@ function createCombinedFullScalePhysicsSessionInternal(input:CombinedFullScaleEv
   if(e.physicalMode==='bk4')bk2Fail(!!runtime&&['pending','repair','pickup','pursuit','complete'].includes(runtime.phase)&&Array.isArray(runtime.events)&&
    typeof runtime.started==='boolean','checkpoint contains malformed BK4 lifecycle state')
  }
- const tacticalRuntime=validated.tacticalAuthority?createTacticalRuntime(validated.tacticalAuthority,validated.tacticalModel!,resume?.tacticalRuntime):undefined
- bk2Fail(!resume||!validated.tacticalAuthority||!!resume.tacticalRuntime||resume.ticks.every((tick:any)=>!tick.tacticalCommandIds?.length),
-  'command-aware checkpoint is missing tactical execution history')
+  const tacticalRuntime=validated.tacticalModel?createTacticalRuntime(validated.tacticalAuthority!,validated.tacticalModel,resume?.tacticalRuntime):undefined
+  if(resume&&validated.tacticalModel)bk2Fail(!!resume.tacticalRuntime||resume.ticks.every((tick:any)=>!tick.tacticalCommandIds?.length),
+   'command-aware checkpoint is missing tactical execution history')
+  if(resume&&!validated.tacticalModel)bk2Fail(resume.tacticalRuntime===undefined,
+   'BK4 incident checkpoint cannot contain BK3 tactical runtime state')
  const context=validated.context&&tacticalRuntime?{...validated.context,tacticalRuntime}:validated.context
  const iterator=iterateCombinedGroupPursuitCore(bk3AsBK2(base),context,runtime,BK6_TOPOLOGY,true,undefined,
   validated.allowSequentialContacts,resume,tacticalRuntime)
