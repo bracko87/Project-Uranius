@@ -522,6 +522,10 @@ The prior open statement that BK4 incidents were not integrated into a multistag
 
 Still open: abandonment as a distinct outcome from DNF/OTL, standalone and multistage ITT, AI decision instrumentation and the stage-3 no-command diagnosis, asynchronous/recoverable terminal verification, original financial policy, complete mandatory regression matrix, and full acceptance. Exact-base TypeScript remains non-clean but this task comparison has 2,485 diagnostics on both sides with no normalized delta. Formal checklist remains 49/60; owner acceptance remains 338/338.
 
+## 2026-12-15 AB-01 lifecycle contract milestone
+
+AB-01 adds and tests a versioned digest-bound active/finished/withdrawn lifecycle state with boundary monotonicity, deterministic simultaneous ordering, reason validation, duplicate prevention and terminal-state non-reentry. The full BK6 group/workload/audit/checkpoint/replay integration and playable abandonment flow are still pending AB-02 through AB-04; do not describe abandonment as playable or physically integrated yet. ITT is also not implemented. Formal checklist remains 49/60 and owner acceptance remains 338/338.
+
 The dependency-junction access issue is resolved locally without changing the preserved sibling junction: lockfile dependencies are installed inside this worktree using offline npm. Fresh production/local sandbox builds, 18 focused store/server tests and exact legacy receipt hashes 3/3 passed. A duplicate per-tick checkpoint-size serialization was removed; profile samples are recorded in TEST_REPORT.md and show no material speedup. Professional-distance 100/150/200-rider races have completed with audit/replay, but the 200-rider terminal verification still causes a long synchronous request. Equipment/resource continuity, distinct abandonment, ITT and original financial policy remain open. No full matrix rerun or TypeScript comparison was performed for this JS-only instrumentation change. Formal progress remains 49/60; owner acceptance 338/338.
 
 ## 2026-12-15 playable tour continuity update
