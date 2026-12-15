@@ -543,3 +543,5 @@ The AB-02 statement above that lifecycle receipts and checkpoints remain fail-cl
 ## AB-04 status (2026-12-15)
 
 The opt-in `tour3-abandon` BK6/BK3 playable scenario passed focused acceptance: request/checkpoint recovery across a server restart, idempotency and authorization, physical audit and replay, distinct `abandoned` status, permanent later-stage exclusion, singleton/team continuation, and final GC exclusion. This closes only the narrow playable BK3 path. BK4 lifecycle remains fail-closed; complete standalone/multistage ITT, broad regression and exact-base TypeScript gates remain open. Counts remain 49/60 and 338/338.
+
+ITT progress: the initial versioned BK6 staggered-start schedule/elapsed-time contract is implemented and its focused unit acceptance passes. The canonical BK6 runner still admits only mass-start road races; physical solo movement, drafting exclusion in simulation, independent ITT receipt audit, checkpoint/replay and playable standalone/tour integration remain blocked/open implementation work. This is not ITT acceptance and does not change counts.
