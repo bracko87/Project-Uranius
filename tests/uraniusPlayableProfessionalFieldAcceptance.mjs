@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { mkdir, rm, stat } from 'node:fs/promises'
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { startPlayableSandboxServer } from '../scripts/uranius-playable-sandbox-server.mjs'
 
@@ -13,7 +13,9 @@ const distanceKm=Number(process.env.URANIUS_STRESS_DISTANCE_KM??candidates.get(r
 assert.equal(distanceKm,candidates.get(requestedField),'distance must match the requested progressive field fixture')
 const deadlineMs=45*60_000,maxDatabaseBytes=4*1024**3,maxRssBytes=4*1024**3
 const base=join(root,'.uranius-local',`professional-field-${requestedField}-${randomUUID()}`),databasePath=join(base,'sandbox.sqlite')
+const preserveEvidence=process.env.URANIUS_STRESS_PRESERVE_EVIDENCE==='1'
 await mkdir(base,{recursive:true})
+if(preserveEvidence)console.log(`PROFESSIONAL_FIELD_EVIDENCE_DIRECTORY ${base}`)
 let server
 const request=async(address,path,{method='GET',cookie,body}={})=>{
   const response=await fetch(`${address}${path}`,{method,headers:{...(cookie?{cookie}:{}),...(body?{'content-type':'application/json'}:{})},
@@ -98,7 +100,7 @@ try{
   const footprint=await databaseFootprint(),diagnostics=server.diagnostics(),execution=diagnostics.execution
   const journalBytes=server.store.db.prepare('SELECT COALESCE(SUM(length(tick_json)),0) AS bytes FROM race_tick_evidence WHERE race_id=?').get(campaign.raceId).bytes
   const events=server.store.readEvents(campaign.raceId,0),eventJournalBytes=server.store.db.prepare('SELECT COALESCE(SUM(length(payload_json)),0) AS bytes FROM race_events WHERE race_id=?').get(campaign.raceId).bytes
-  const report={fieldSize:requestedField,teamCount:requestedField/10,distanceKm,ticks,classifiedRiders:receipt.classification.length,
+  const report={fieldSize:requestedField,teamCount:requestedField/10,distanceKm,raceId:campaign.raceId,ticks,classifiedRiders:receipt.classification.length,
     otl:result.stageResults.filter(row=>row.status==='otl').length,dnf:result.stageResults.filter(row=>row.status==='dnf').length,
     splits:receipt.ticks.reduce((n,tick)=>n+(tick.separations?.length??0),0),contacts:receipt.ticks.reduce((n,tick)=>n+(tick.contacts?.length??0),0),
     incidents:receipt.incidentEvents?.length??0,aiCommandsApplied:applied.length,receiptBytes:Buffer.byteLength(JSON.stringify(receipt)),
@@ -108,11 +110,14 @@ try{
     bk6TickCallAverageMs:+(execution.physicalTickMs/Math.max(1,execution.ticks)).toFixed(2),
     bk6TickCallPeakMs:execution.maximumPhysicalTickMs,tickApiPeakMs:execution.maximumTickApiMs,
     checkpointGenerationMs:+execution.checkpointGenerationMs.toFixed(1),transitionPersistenceMs:+execution.transitionPersistenceMs.toFixed(1),
-    sampledPeakRssMiB:+(memory.rss/1048576).toFixed(1),sampledPeakHeapMiB:+(memory.heap/1048576).toFixed(1)}
+    sampledPeakRssMiB:+(memory.rss/1048576).toFixed(1),sampledPeakHeapMiB:+(memory.heap/1048576).toFixed(1),
+    completedReceiptSha256:campaign.receiptSha256,physicalReceiptHash:receipt.hash,
+    evidenceDirectory:preserveEvidence?base:null}
   assert.equal(footprint<=maxDatabaseBytes,true)
+  if(preserveEvidence)await writeFile(join(base,'acceptance-result.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'})
   console.log(`PASS professional-sized playable BK6 race: ${requestedField} riders / ${distanceKm} km, audited and recovered`)
   console.log(`PROFESSIONAL_FIELD_RESULT ${JSON.stringify(report)}`)
 }finally{
   await server?.close()
-  await rm(base,{recursive:true,force:true})
+  if(!preserveEvidence)await rm(base,{recursive:true,force:true})
 }
