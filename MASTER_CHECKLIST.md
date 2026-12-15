@@ -211,3 +211,7 @@ Verification note (2026-12-15): realistic-distance playable races at 100 riders/
 ## BL5/BL6 ongoing implementation note � 2026-12-15
 
 The playable BK3 tour now carries synthetic consumable stock and equipment-condition wear between stages using a frozen, independently reconstructed ledger. This is partial implementation evidence only; it does not mark a U1.01�U5.12 item complete or change checklist/owner counts. Equipment condition does not yet affect physical performance; repair/replacement, distinct abandonment, ITT, original financial policy, and final BL5/BL6 acceptance remain open. See TEST_REPORT.md and BLOCKERS.md.
+
+## BL5/BL6 continuity correction — 2026-12-15
+
+The synthetic BK3 tour equipment-condition model now affects movement through a versioned 043AL capability adjustment, as detailed in TEST_REPORT.md and the implementation review. This supersedes the earlier ongoing-note sentence that condition had no physical effect. It remains partial evidence only; owner acceptance stays 338/338 and formal checklist stays 49/60.

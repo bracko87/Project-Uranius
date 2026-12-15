@@ -159,6 +159,8 @@ export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId:
   return {
     provenance, mode: COMBINED_FULL_SCALE_POLICY.id, physicalMode: 'bk3', topologyPolicy: COMBINED_FULL_SCALE_POLICY,
     ...(resourceOpening?{playableTourState:{version:PLAYABLE_TOUR_RESOURCE_POLICY.version,provenance,
+      equipmentPerformanceModel:PLAYABLE_TOUR_RESOURCE_POLICY.equipmentPerformanceModel,
+      equipmentPerformancePenaltyPctPerLostConditionPoint:PLAYABLE_TOUR_RESOURCE_POLICY.equipmentPerformancePenaltyPctPerLostConditionPoint,
       resourceOpeningByRider:resourceOpening}}:{}),
     stage,
     openingWeather: { authority: 'stage_weather_snapshot', source: provenance, condition: 'clear', summary: null,

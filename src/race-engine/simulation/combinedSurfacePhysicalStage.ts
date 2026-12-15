@@ -389,8 +389,9 @@ export type CombinedFullScaleEvidence=Readonly<{
  supply:Readonly<Record<string,number>>;policy:typeof COMBINED_CROSSWIND_ECHELON_POLICY
  crosswindPolicy:CrosswindReviewPolicy;echelon:Readonly<{roadWidthSegments:readonly RoadWidthSegment[];policy:EchelonReviewPolicy}>
  equipment?:CombinedIncidentEquipmentEvidence['equipment'];incident?:CombinedIncidentEquipmentEvidence['incident']
- /** Frozen synthetic tour stock is wrapper evidence; BK3 calculations only use its independently checked supply multiplier. */
+ /** Frozen synthetic tour stock and equipment condition. The versioned model routes condition through the accepted 043AL capability adjustment. */
  playableTourState?:Readonly<{version:'uranius_playable_tour_resources_v1';provenance:'synthetic_review_fixture';
+  equipmentPerformanceModel:'043AL_condition_scaled_road_skill_v1';equipmentPerformancePenaltyPctPerLostConditionPoint:0.2;
   resourceOpeningByRider:Readonly<Record<string,Readonly<{energyGelUnits:number;equipmentCondition:Readonly<Record<string,number>>}>>>}>
  /** Synthetic offline ownership map required only when BL3 tactical commands are enabled. */
  tacticalAuthority?:Readonly<{version:'043BL3C_synthetic_owner_map_v1';ownerByTeam:Readonly<Record<string,string>>}>
@@ -1396,8 +1397,9 @@ export function runCombinedGroupPursuitPhysicalStage(e:CombinedGroupPursuitEvide
  return runCombinedGroupPursuitCore(e)
 }
 function runCombinedCrosswindEchelonCore(e:CombinedCrosswindEchelonEvidence,topology:BK2Topology=BK2_LEGACY_TOPOLOGY,
- acceptanceRun?:BK6AcceptanceRun,allowSequentialContacts=false,tacticalRuntime?:BK6TacticalRuntime):CombinedCrosswindEchelonReceipt{
-  const {context:baseContext}=validateBK3(e,topology),context=baseContext&&tacticalRuntime?{...baseContext,tacticalRuntime}:baseContext,
+ acceptanceRun?:BK6AcceptanceRun,allowSequentialContacts=false,tacticalRuntime?:BK6TacticalRuntime,contextOverride?:BK3Context):CombinedCrosswindEchelonReceipt{
+  const {context:baseContext}=validateBK3(e,topology),baseContextWithWrapper=contextOverride??baseContext,
+   context=baseContextWithWrapper&&tacticalRuntime?{...baseContextWithWrapper,tacticalRuntime}:baseContextWithWrapper,
    baseReceipt=runCombinedGroupPursuitCore(bk3AsBK2(e),context,undefined,topology,!!acceptanceRun,acceptanceRun,allowSequentialContacts,tacticalRuntime)
  const ticks=baseReceipt.ticks.map((tick:any)=>tick)
  const rotationHistory=new Map<string,{ordinal:number;members:string;eligible:string;front:string}>()
@@ -1585,8 +1587,9 @@ function validateFullScale(e:CombinedFullScaleEvidence){
   'BK4 full-scale mode requires complete equipment and incident evidence')
  if(e.playableTourState!==undefined){
   const state=e.playableTourState,riders=e.stage.riders.map(r=>r.riderId).sort(),categories=['frame','wheelset','tires','groupset','helmet','shoes']
-  bk2Fail(state&&Object.keys(state).sort().join(',')==='provenance,resourceOpeningByRider,version'&&
-   state.version==='uranius_playable_tour_resources_v1'&&state.provenance==='synthetic_review_fixture'&&state.resourceOpeningByRider&&
+  bk2Fail(state&&Object.keys(state).sort().join(',')==='equipmentPerformanceModel,equipmentPerformancePenaltyPctPerLostConditionPoint,provenance,resourceOpeningByRider,version'&&
+   state.version==='uranius_playable_tour_resources_v1'&&state.provenance==='synthetic_review_fixture'&&
+   state.equipmentPerformanceModel==='043AL_condition_scaled_road_skill_v1'&&state.equipmentPerformancePenaltyPctPerLostConditionPoint===.2&&state.resourceOpeningByRider&&
    Object.keys(state.resourceOpeningByRider).sort().join(',')===riders.join(','),
    'frozen playable-tour resource state must exactly cover the physical stage roster')
   const distance=e.stage.distanceKm,requiredUnits=distance===0?0:Math.ceil(distance/40)
@@ -1614,7 +1617,19 @@ function validateFullScale(e:CombinedFullScaleEvidence){
     }else bk2Fail(e.tacticalModel===undefined,'a tactical effort model requires explicit offline synthetic authority')
   if(e.physicalMode==='bk3'){
    const base=fullScaleAsBK3(e),v=validateBK3(base,BK6_TOPOLOGY)
-    return {base,context:v.context,initial:v.initial,runtime:undefined as BK4Runtime|undefined,allowSequentialContacts:e.contactScheduling==='bk6_bk3_sequential_contacts_v1',
+   let context:BK3Context=v.context
+   if(e.playableTourState){
+    const equipmentAdjustments:Record<string,number>={},profile=calculateStageProfileCategory(e.stage).category
+    for(const rider of e.stage.riders){
+     const components=Object.values(e.playableTourState.resourceOpeningByRider[rider.riderId].equipmentCondition)
+     const meanCondition=components.reduce((sum,value)=>sum+value,0)/components.length
+     const performancePct=Math.max(-20,Math.min(0,(meanCondition-100)*e.playableTourState!.equipmentPerformancePenaltyPctPerLostConditionPoint))
+     const raw=historicalRoadSkillScore(rider.attributes,profile)
+     equipmentAdjustments[rider.riderId]=Math.round((raw*performancePct/100+Number.EPSILON)*10000)/10000
+    }
+    context={...context,equipmentAdjustments}
+   }
+   return {base,context,initial:v.initial,runtime:undefined as BK4Runtime|undefined,allowSequentialContacts:e.contactScheduling==='bk6_bk3_sequential_contacts_v1',
       tacticalAuthority:e.tacticalAuthority?.ownerByTeam,tacticalModel:e.tacticalModel}
   }
   const v=validateBK4(fullScaleAsBK4(e),BK6_TOPOLOGY)
@@ -1956,7 +1971,7 @@ export function runBK6CanonicalContactRaceForAcceptance(e:CombinedFullScaleEvide
  const {initial}=validateBK2(bk3AsBK2(validated.base),BK6_TOPOLOGY),ids=initial.groups[Object.keys(initial.groups)[0]].riderIds.slice().sort()
  const checked=validateBK6AcceptanceGroups(openingGroups,contactMode,ids,initial.riders,e.stage.distanceKm),config:BK6AcceptanceRun={contactMode,
   openingGroups:checked.map(group=>({groupId:group.groupId,riderIds:group.riderIds.slice(),positionKm:group.position,targetGroupId:group.targetGroupId}))}
- const race=runCombinedCrosswindEchelonCore(validated.base,BK6_TOPOLOGY,config),value={receiptVersion:'043BK6_controlled_contact_race_acceptance_v1' as const,
+ const race=runCombinedCrosswindEchelonCore(validated.base,BK6_TOPOLOGY,config,false,undefined,validated.context),value={receiptVersion:'043BK6_controlled_contact_race_acceptance_v1' as const,
   physicalMode:'bk3' as const,evidenceSha256:deterministicHashValue(e),contactMode,openingGroups:config.openingGroups,race}
  return {...value,hash:deterministicHashValue(controlledContactEnvelopeValue(value))}
 }
@@ -1977,7 +1992,7 @@ export function auditBK6CanonicalContactRaceForAcceptance(e:CombinedFullScaleEvi
  const raceValue=observed.race,base=validated.base
  bk2Fail(raceValue&&raceValue.evidenceSha256===deterministicHashValue(base)&&eq(raceValue.evidence,base),
   'controlled BK3 receipt is not bound to complete canonical stage evidence')
- auditCombinedCrosswindEchelonReceiptInternal(base,raceValue,BK6_TOPOLOGY,false,true,config)
+ auditCombinedCrosswindEchelonReceiptInternal(base,raceValue,BK6_TOPOLOGY,false,true,config,false,undefined,undefined,undefined,validated.context)
  const firstTick=raceValue.ticks[0],expectedContactCount=observed.contactMode==='saturated'?4:2
  bk2Fail(firstTick?.contacts?.length===expectedContactCount&&raceValue.ticks.length>1&&raceValue.classification.length===ids.length&&
   raceValue.classification.every((row:any)=>Number.isFinite(row.finishTimeSeconds)&&Number.isFinite(row.energy)),
@@ -3548,9 +3563,14 @@ function bk4ReceiptAsBK3(e:CombinedCrosswindEchelonEvidence,r:CombinedIncidentEq
 function auditCombinedCrosswindEchelonReceiptInternal(e:CombinedCrosswindEchelonEvidence,r:CombinedCrosswindEchelonReceipt,topology:BK2Topology,
  outerDigestBound=false,compactWorkloadRefs=false,acceptanceRun?:BK6AcceptanceRun,allowSequentialContacts=false,
  tacticalTranscript?:ReturnType<typeof createBK6TacticalCommandTranscript>,tacticalAuthority?:Readonly<Record<string,string>>,
- tacticalModel?:BK6EffortModel):true{
+tacticalModel?:BK6EffortModel,contextOverride?:BK3Context):true{
   const {context:baseContext}=validateBK3(e,topology),commandRecords=tacticalTranscript?.records
-  let context:BK3Context=baseContext
+  if(contextOverride)bk2Fail(eq(contextOverride.roadWidths,baseContext.roadWidths)&&eq(contextOverride.echelonPolicy,baseContext.echelonPolicy)&&
+   eq(contextOverride.crosswindPolicy,baseContext.crosswindPolicy)&&(!contextOverride.equipmentAdjustments||
+    Object.keys(contextOverride.equipmentAdjustments).sort().join(',')===e.stage.riders.map(r=>r.riderId).sort().join(',')&&
+    Object.values(contextOverride.equipmentAdjustments).every(value=>Number.isFinite(value)&&value>=-20&&value<=20)),
+   'independent wrapper physical context differs from validated BK3 boundaries')
+  let context:BK3Context=contextOverride??baseContext
   if(commandRecords){
    const authority=tacticalAuthority
     bk2Fail(!!authority&&!!tacticalModel,'command-aware BK3 audit requires frozen synthetic ownership and physical model')
@@ -3559,7 +3579,7 @@ function auditCombinedCrosswindEchelonReceiptInternal(e:CombinedCrosswindEchelon
      pending:[] as BK6TacticalCommandSubmission[],records:structuredClone(commandRecords) as BK6TacticalCommandRecord[],decisions:[],appliedIds:new Set(commandRecords.map(record=>record.commandId)),
     sequenceIds:new Set(commandRecords.map(record=>record.sequence)),riderTickKeys:new Set(commandRecords.map(record=>`${record.applicationTick}:${record.riderId}`)),
     activeEffortByRider:{},scheduledForReplay:commandRecords}
-   context={...baseContext,tacticalRuntime:runtime}
+   context={...context,tacticalRuntime:runtime}
   }
  bk2Fail(r&&r.official===false&&r.hostedWriteAllowed===false&&r.sportingAllowed===false&&r.accountingAllowed===false,
   '043BK.3 remains non-authoritative and offline-only')
@@ -3757,7 +3777,7 @@ export function auditCombinedFullScaleReceipt(e:CombinedFullScaleEvidence,r:Comb
      ...(r.tacticalCommands?{tacticalCommands:r.tacticalCommands}:{}),hash:'',
     official:false as const,hostedWriteAllowed:false as const,sportingAllowed:false as const,accountingAllowed:false as const} as CombinedCrosswindEchelonReceipt
       auditCombinedCrosswindEchelonReceiptInternal(base,receipt,BK6_TOPOLOGY,true,true,undefined,validated.allowSequentialContacts,
-       r.tacticalCommands,e.tacticalAuthority?.ownerByTeam,e.tacticalModel)
+       r.tacticalCommands,e.tacticalAuthority?.ownerByTeam,e.tacticalModel,validated.context)
  }else{
    const full=fullScaleAsBK4(e)
    const receipt={evidence:full,evidenceSha256:'',ticks:r.ticks,classification:r.classification,

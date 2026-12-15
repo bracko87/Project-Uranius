@@ -7,7 +7,9 @@ const categories = Object.freeze(['frame','wheelset','tires','groupset','helmet'
 export const PLAYABLE_TOUR_RESOURCE_POLICY = Object.freeze({
   version:'uranius_playable_tour_resources_v1', provenance:'synthetic_review_fixture',
   initialEnergyGels:5, energyGelsPer40Km:1, energyMultiplierPerGel:0.02, minimumSupplyMultiplier:0.9,
-  equipmentWearPer100Km:0.35, equipmentCategories:categories, official:false, production:false,
+  equipmentWearPer100Km:0.35, equipmentCategories:categories,
+  equipmentPerformanceModel:'043AL_condition_scaled_road_skill_v1', equipmentPerformancePenaltyPctPerLostConditionPoint:0.2,
+  official:false, production:false,
 })
 
 export function initialPlayableTourResourceOpeningForIds(riderIds) {

@@ -73,11 +73,33 @@ assert.throws(()=>runCombinedIncidentEquipmentPhysicalStage({...evidence(true),i
 const playableBK4={...evidence(true),mode:COMBINED_FULL_SCALE_POLICY.id,physicalMode:'bk4',topologyPolicy:COMBINED_FULL_SCALE_POLICY,
  crosswindPolicy:{...evidence(true).crosswindPolicy,maximumActiveGroups:COMBINED_FULL_SCALE_POLICY.maximumActiveGroups},
  supply:Object.fromEntries(riders.map(r=>[r.riderId,.98])),playableTourState:{version:'uranius_playable_tour_resources_v1',
-  provenance:'synthetic_review_fixture',resourceOpeningByRider:Object.fromEntries(riders.map(r=>[r.riderId,{energyGelUnits:5,
+  provenance:'synthetic_review_fixture',equipmentPerformanceModel:'043AL_condition_scaled_road_skill_v1',
+  equipmentPerformancePenaltyPctPerLostConditionPoint:.2,
+  resourceOpeningByRider:Object.fromEntries(riders.map(r=>[r.riderId,{energyGelUnits:5,
    equipmentCondition:Object.fromEntries(componentKinds.map(category=>[category,100]))}]))}} as any
 const playableBK4Receipt=runCombinedFullScalePhysicalStage(playableBK4)
 assert.equal(auditCombinedFullScaleReceipt(playableBK4,playableBK4Receipt),true,
  'BK4 incident/equipment verification accepts BK6 tour wrapper inventory without leaking it into the strict BK4 schema')
+const playableBK3=(conditionPercent:number)=>{
+ const {equipment:_equipment,incident:_incident,mode:_mode,policy:_policy,...common}=evidence(true,0)
+ return {...common,mode:COMBINED_FULL_SCALE_POLICY.id,physicalMode:'bk3',topologyPolicy:COMBINED_FULL_SCALE_POLICY,
+  policy:COMBINED_CROSSWIND_ECHELON_POLICY,
+  crosswindPolicy:{...common.crosswindPolicy,maximumActiveGroups:COMBINED_FULL_SCALE_POLICY.maximumActiveGroups},
+  supply:Object.fromEntries(riders.map(r=>[r.riderId,.98])),playableTourState:{version:'uranius_playable_tour_resources_v1',
+   provenance:'synthetic_review_fixture',equipmentPerformanceModel:'043AL_condition_scaled_road_skill_v1',
+   equipmentPerformancePenaltyPctPerLostConditionPoint:.2,
+   resourceOpeningByRider:Object.fromEntries(riders.map(r=>[r.riderId,{energyGelUnits:5,
+    equipmentCondition:Object.fromEntries(componentKinds.map(category=>[category,conditionPercent]))}]))}}
+}
+const pristineEquipment=playableBK3(100),wornEquipment=playableBK3(0)
+const forgedEquipmentModel=playableBK3(100);forgedEquipmentModel.playableTourState.equipmentPerformancePenaltyPctPerLostConditionPoint=.3
+assert.throws(()=>runCombinedFullScalePhysicalStage(forgedEquipmentModel as any),/frozen playable-tour resource state must exactly cover/)
+const pristineEquipmentReceipt=runCombinedFullScalePhysicalStage(pristineEquipment as any)
+const wornEquipmentReceipt=runCombinedFullScalePhysicalStage(wornEquipment as any)
+assert.equal(auditCombinedFullScaleReceipt(pristineEquipment as any,pristineEquipmentReceipt),true)
+assert.equal(auditCombinedFullScaleReceipt(wornEquipment as any,wornEquipmentReceipt),true)
+assert.notDeepEqual(pristineEquipmentReceipt.ticks,wornEquipmentReceipt.ticks,
+ 'synthetic component wear changes canonical BK3 movement through the independently rederived 043AL capability adjustment')
 console.log('PASS 1/4 explicit BK4 admission, complete 043AL equipment setup, bounded incident and same-team helper guards')
 
 const started=performance.now(),race=runCombinedIncidentEquipmentPhysicalStage(evidence(true,5)),runtimeMs=performance.now()-started
