@@ -389,6 +389,9 @@ export type CombinedFullScaleEvidence=Readonly<{
  supply:Readonly<Record<string,number>>;policy:typeof COMBINED_CROSSWIND_ECHELON_POLICY
  crosswindPolicy:CrosswindReviewPolicy;echelon:Readonly<{roadWidthSegments:readonly RoadWidthSegment[];policy:EchelonReviewPolicy}>
  equipment?:CombinedIncidentEquipmentEvidence['equipment'];incident?:CombinedIncidentEquipmentEvidence['incident']
+ /** Frozen synthetic tour stock is wrapper evidence; BK3 calculations only use its independently checked supply multiplier. */
+ playableTourState?:Readonly<{version:'uranius_playable_tour_resources_v1';provenance:'synthetic_review_fixture';
+  resourceOpeningByRider:Readonly<Record<string,Readonly<{energyGelUnits:number;equipmentCondition:Readonly<Record<string,number>>}>>>}>
  /** Synthetic offline ownership map required only when BL3 tactical commands are enabled. */
  tacticalAuthority?:Readonly<{version:'043BL3C_synthetic_owner_map_v1';ownerByTeam:Readonly<Record<string,string>>}>
  /** Versioned bounded effort response; it is required with synthetic command authority. */
@@ -1559,11 +1562,11 @@ export function runCombinedIncidentEquipmentPhysicalStage(e:CombinedIncidentEqui
 }
 function fullScaleAsBK3(e:CombinedFullScaleEvidence):CombinedCrosswindEchelonEvidence{
   const {mode:_,physicalMode:__,contactScheduling:___,topologyPolicy:____,equipment:_____,incident:______,tacticalAuthority:_______,
-   tacticalModel:________,...base}=e
+   tacticalModel:________,playableTourState:_________,...base}=e
  return {...base,mode:'043BK3_combined_crosswind_echelon_v1',policy:COMBINED_CROSSWIND_ECHELON_POLICY}
 }
 function fullScaleAsBK4(e:CombinedFullScaleEvidence):CombinedIncidentEquipmentEvidence{
- const {mode:_,physicalMode:__,topologyPolicy:___,...base}=e
+ const {mode:_,physicalMode:__,topologyPolicy:___,playableTourState:____,...base}=e
  return {...base,mode:'043BK4_combined_incident_equipment_v1',policy:COMBINED_INCIDENT_EQUIPMENT_POLICY,
   equipment:e.equipment!,incident:e.incident!}
 }
@@ -1571,7 +1574,7 @@ function validateFullScale(e:CombinedFullScaleEvidence){
  bk2Fail(e&&e.provenance==='synthetic_review_fixture'&&e.mode===COMBINED_FULL_SCALE_POLICY.id&&
   eq(e.topologyPolicy,COMBINED_FULL_SCALE_POLICY)&&['bk3','bk4'].includes(e.physicalMode),
   'explicit frozen 043BK.6 full-scale mode and topology policy are required')
-   const fullScaleFields=['contactScheduling','crosswindPolicy','descendingCapabilities','echelon','equipment','incident','materialSegments','mode','tacticalAuthority','tacticalModel',
+   const fullScaleFields=['contactScheduling','crosswindPolicy','descendingCapabilities','echelon','equipment','incident','materialSegments','mode','playableTourState','tacticalAuthority','tacticalModel',
    'openingWeather','physicalMode','policy','provenance','roadGeometry','stage','supply','topologyPolicy','weatherIntervals','wetnessIntervals']
   bk2Fail(Object.keys(e).every(key=>fullScaleFields.includes(key))&&
    (e.contactScheduling===undefined||e.contactScheduling==='bk6_bk3_sequential_contacts_v1'&&e.physicalMode==='bk3'),
@@ -1580,6 +1583,23 @@ function validateFullScale(e:CombinedFullScaleEvidence){
   'BK3 full-scale mode cannot carry incident or equipment evidence')
  if(e.physicalMode==='bk4')bk2Fail(e.equipment!==undefined&&e.incident!==undefined,
   'BK4 full-scale mode requires complete equipment and incident evidence')
+ if(e.playableTourState!==undefined){
+  const state=e.playableTourState,riders=e.stage.riders.map(r=>r.riderId).sort(),categories=['frame','wheelset','tires','groupset','helmet','shoes']
+  bk2Fail(state&&Object.keys(state).sort().join(',')==='provenance,resourceOpeningByRider,version'&&
+   state.version==='uranius_playable_tour_resources_v1'&&state.provenance==='synthetic_review_fixture'&&state.resourceOpeningByRider&&
+   Object.keys(state.resourceOpeningByRider).sort().join(',')===riders.join(','),
+   'frozen playable-tour resource state must exactly cover the physical stage roster')
+  const distance=e.stage.distanceKm,requiredUnits=distance===0?0:Math.ceil(distance/40)
+  for(const id of riders){
+   const row=state.resourceOpeningByRider[id],condition=row?.equipmentCondition
+   bk2Fail(row&&Object.keys(row).sort().join(',')==='energyGelUnits,equipmentCondition'&&Number.isInteger(row.energyGelUnits)&&
+    row.energyGelUnits>=0&&row.energyGelUnits<=5&&condition&&Object.keys(condition).sort().join(',')===categories.slice().sort().join(',')&&
+    categories.every(category=>Number.isFinite(condition[category])&&condition[category]>=0&&condition[category]<=100),
+    'frozen per-rider consumables or equipment-condition opening is malformed')
+   const used=Math.min(row.energyGelUnits,requiredUnits),expected=Math.max(.9,1-used*.02)
+   bk2Fail(e.supply[id]===expected,'frozen supply energy factor does not match the hashed consumable allocation')
+  }
+ }
  if(e.tacticalAuthority!==undefined){
   const teams=[...new Set(e.stage.riders.map(r=>r.teamId))].sort(),auth=e.tacticalAuthority
   bk2Fail(e.physicalMode==='bk3'&&auth&&Object.keys(auth).sort().join(',')==='ownerByTeam,version'&&

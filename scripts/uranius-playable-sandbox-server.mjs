@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { createPlayableSandboxStore, playableStoreDigest } from './uranius-playable-sandbox-store.mjs'
 import { buildPlayableSandboxResults, PLAYABLE_RESULTS_POLICY } from './uranius-playable-sandbox-results.mjs'
 import { buildPlayableTourConditionCarryover, verifyPlayableTourConditionCarryover } from './uranius-playable-tour-condition.mjs'
+import { auditPlayableTourResourceCarryover, buildPlayableTourResourceCarryover, initialPlayableTourResourceOpeningForIds } from './uranius-playable-tour-resources.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
@@ -144,7 +145,8 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
           scheduledStartMs:now(),distanceKm:entry.distanceKm,synthetic:true,stageId:entry.stageId,teamIds:activeTeamIds,humanTeamIds,aiTeamIds,ownerByTeam,fieldSize,requiredTeams,
           sportingPolicy:tourSportingPolicy},
         preparation:{teamRiders:Object.fromEntries(activeTeamIds.map(teamId=>[teamId,roster.filter(r=>r.teamId===teamId).map(r=>r.riderId)])),
-          selections:Object.fromEntries(aiTeamIds.map(teamId=>[teamId,roster.filter(r=>r.teamId===teamId).slice(0,fieldSize===undefined?5:10).map(r=>r.riderId)]))}})
+          selections:Object.fromEntries(aiTeamIds.map(teamId=>[teamId,roster.filter(r=>r.teamId===teamId).slice(0,fieldSize===undefined?5:10).map(r=>r.riderId)])),
+          resourceOpeningByRider:initialPlayableTourResourceOpeningForIds(activeTeamIds.flatMap(teamId=>roster.filter(r=>r.teamId===teamId).map(r=>r.riderId)))}})
     }
     const rows=store.tourCampaignsForSummary(baseRaceId)
     if(rows.length!==3||rows.some((row,index)=>row.schedule.stageNumber!==index+1||row.schedule.opponentMode!==opponentMode||row.schedule.fieldSize!==fieldSize)||
@@ -235,19 +237,25 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     const sportingProjection=row.schedule.tourId&&row.schedule.sportingPolicy
       ?(await runtimeModule()).projectAndAuditPlayableTourSporting(receipt,row.schedule.sportingPolicy):null
     const plan=buildPlayableSandboxResults({ evidence:row.evidence,receipt,managerByTeam:managerByTeam(),openingDate:row.schedule.date,sportingProjection })
-    let tourConditionCarryover=null
+    let tourConditionCarryover=null,tourResourceCarryover=null
     if(row.schedule.tourId&&row.schedule.stageNumber<row.schedule.totalStages){
     const rows=store.tourCampaignsForSummary(row.schedule.tourId),next=rows.find(candidate=>candidate.schedule.stageNumber===row.schedule.stageNumber+1)
       if(!next)throw new Error('Next scheduled tour stage is missing; condition continuity is refused')
+      const resourceOpening=Object.fromEntries(row.evidence.stage.riders.map(rider=>[rider.riderId,row.preparation.resourceOpeningByRider?.[rider.riderId]]))
       tourConditionCarryover=buildPlayableTourConditionCarryover({tourId:row.schedule.tourId,
         sourceSchedule:{...row.schedule,raceId:row.raceId,stageId:row.stageId},
         targetSchedule:{...next.schedule,raceId:next.raceId,stageId:next.stageId},
         sourceEvidence:row.evidence,sourceEvidenceSha256:row.evidenceSha256,sourceReceipt:receipt,sourceReceiptSha256:row.receiptSha256,
         stageResults:plan.stageResults})
+      tourResourceCarryover=buildPlayableTourResourceCarryover({tourId:row.schedule.tourId,
+        sourceSchedule:{...row.schedule,raceId:row.raceId,stageId:row.stageId},
+        targetSchedule:{...next.schedule,raceId:next.raceId,stageId:next.stageId},
+        sourceEvidence:row.evidence,sourceEvidenceSha256:row.evidenceSha256,sourceReceipt:receipt,sourceReceiptSha256:row.receiptSha256,
+        stageResults:plan.stageResults,resourceOpening})
     }
     const finalized=store.finalizeRace({ raceId:row.raceId,receiptSha256:row.receiptSha256,result:plan,policyVersion:PLAYABLE_RESULTS_POLICY.version,
       stageResults:plan.stageResults,classifications:plan.classifications,rankings:plan.rankings,transactions:plan.transactions,
-      notifications:plan.notifications,tourConditionCarryover,now:now() })
+      notifications:plan.notifications,tourConditionCarryover,tourResourceCarryover,now:now() })
     log(`Sandbox classification and credit ledger finalized (${finalized.status}).`)
     return store.resultSummary(row.raceId)
   }
@@ -489,7 +497,7 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
           teamSelections[teamId].length>=minimum(teamId)&&teamSelections[teamId].length<=10)||fieldMismatch)
           return json(response,409,{error:'all_human_and_ai_team_selections_required'})
         const module=await runtimeModule()
-        let conditionByRider
+        let conditionByRider,resourceOpeningByRider=campaign.schedule.tourId?campaign.preparation.resourceOpeningByRider:undefined
         if(campaign.schedule.tourId&&campaign.schedule.stageNumber>1){
           const rows=store.tourCampaignsForSummary(campaign.schedule.tourId),priorSummary=rows.find(row=>row.schedule.stageNumber===campaign.schedule.stageNumber-1)
           if(!priorSummary||priorSummary.status!=='completed')return json(response,409,{error:'prior_tour_stage_not_completed'})
@@ -504,11 +512,26 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
               elapsedSeconds:row.elapsed_seconds,penaltySeconds:row.penalty_seconds}))})
           conditionByRider=Object.fromEntries(carried.rows.filter(row=>row.eligibleNextStage).map(row=>[row.riderId,
             {fatigueAtNextStart:row.fatigueAtNextStart,energyAtNextStart:row.energyAtNextStart}]))
+          const resourceCarryover=campaign.preparation.resourceCarryover
+          const sourceResourceOpening=Object.fromEntries(prior.evidence.stage.riders.map(rider=>[rider.riderId,
+            prior.preparation.resourceOpeningByRider?.[rider.riderId]]))
+          const verifiedResources=auditPlayableTourResourceCarryover({carryover:resourceCarryover,tourId:campaign.schedule.tourId,
+            sourceSchedule:{...prior.schedule,raceId:prior.raceId,stageId:prior.stageId},
+            targetSchedule:{...campaign.schedule,raceId:campaign.raceId,stageId:campaign.stageId},
+            sourceEvidence:prior.evidence,sourceEvidenceSha256:prior.evidenceSha256,sourceReceipt:prior.receipt,sourceReceiptSha256:prior.receiptSha256,
+            stageResults:(priorResult?.stageResults??[]).map(row=>({riderId:row.rider_id,teamId:row.team_id,status:row.status,rank:row.rank,
+              elapsedSeconds:row.elapsed_seconds,penaltySeconds:row.penalty_seconds})),resourceOpening:sourceResourceOpening})
+          resourceOpeningByRider=Object.fromEntries(verifiedResources.rows.filter(row=>row.eligibleNextStage).map(row=>[row.riderId,{
+            energyGelUnits:row.energyGelUnitsAfter,equipmentCondition:row.equipmentConditionAfter}]))
+          if(JSON.stringify(resourceOpeningByRider)!==JSON.stringify(campaign.preparation.resourceOpeningByRider))
+            throw new Error('Persisted next-stage resource/equipment opening differs from the independently reconstructed carryover')
         }
         const evidence=module.buildPlayableEvidence({raceId,stageId,runId:campaign.runId,ownerByTeam:managerByTeam(),
           selections:campaign.preparation.selections,scheduleDate:campaign.schedule.date,
           scenario:campaign.schedule.scenario??'quick',distanceKm:campaign.schedule.distanceKm,teamIds:requiredRaceTeams,
-          ...(conditionByRider?{conditionByRider}:{})})
+          ...(conditionByRider?{conditionByRider}:{}),
+          ...(resourceOpeningByRider?{resourceOpeningByRider:Object.fromEntries(Object.keys(campaign.preparation.selections??{}).flatMap(teamId=>
+            (campaign.preparation.selections[teamId]??[]).map(riderId=>[riderId,resourceOpeningByRider[riderId]])))}:{})})
         const evidenceSha256=playableStoreDigest(evidence)
         store.freezeCampaignEvidence(raceId,evidence,evidenceSha256,now())
         campaign=store.campaign(raceId)

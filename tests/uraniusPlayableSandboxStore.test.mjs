@@ -208,6 +208,12 @@ test('tour carryover admits only prior-stage finishers and supports verified sin
     const carryover={...carryoverBody,sha256:createHash('sha256').update(JSON.stringify(carryoverBody),'utf8').digest('hex')}
     const sourcePreparation=store.campaign(race1).preparation
     sourcePreparation.conditionCarryover=carryover
+    const resourceBody={version:'uranius_playable_tour_resources_v1',provenance:'synthetic_review_fixture',tourId,
+      sourceRaceId:race1,sourceStageId:stage1,targetStageId:stage2,sourceStageNumber:1,
+      rows:[...ridersA,...ridersB].map((riderId,index)=>({riderId,status:index%3===2?'dnf':'finished',eligibleNextStage:index%3!==2,
+        energyGelUnitsAfter:4,equipmentConditionAfter:{frame:99.986, wheelset:99.986, tires:99.986, groupset:99.986, helmet:99.986, shoes:99.986}}))}
+    sourcePreparation.resourceCarryover={...resourceBody,
+      sha256:createHash('sha256').update(JSON.stringify(resourceBody),'utf8').digest('hex')}
     store.db.prepare('UPDATE campaign SET preparation_json=? WHERE race_id=?').run(JSON.stringify(sourcePreparation),race1)
     const advanced=store.copyTourPreparation(race1,race2)
     assert.deepEqual(advanced.preparation.teamRiders[teamA],ridersA.slice(0,2))
@@ -227,6 +233,10 @@ test('tour carryover admits only prior-stage finishers and supports verified sin
     const stageTwoCarryover={...stageTwoBody,sha256:createHash('sha256').update(JSON.stringify(stageTwoBody),'utf8').digest('hex')}
     const stageTwoPreparation=store.campaign(race2).preparation
     stageTwoPreparation.conditionCarryover=stageTwoCarryover
+    const stageTwoResources={...resourceBody,sourceRaceId:race2,sourceStageId:stage2,targetStageId:stage3,sourceStageNumber:2,
+      rows:resourceBody.rows.filter(row=>row.eligibleNextStage).map(row=>({...row,energyGelUnitsAfter:3}))}
+    stageTwoPreparation.resourceCarryover={...stageTwoResources,
+      sha256:createHash('sha256').update(JSON.stringify(stageTwoResources),'utf8').digest('hex')}
     store.db.prepare('UPDATE campaign SET preparation_json=? WHERE race_id=?').run(JSON.stringify(stageTwoPreparation),race2)
     const singleton=store.copyTourPreparation(race2,race3)
     assert.equal(singleton.status,'prepared','one audited finisher per team is a valid BK6 continuation field')

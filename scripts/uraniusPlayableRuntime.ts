@@ -1,5 +1,6 @@
 import { bindBK6TourStageReadiness } from './uranius-frozen-readiness-review.mjs'
 import { carryoverDigest } from './uranius-multistage-carryover-review.mjs'
+import { PLAYABLE_TOUR_RESOURCE_POLICY, playableTourSupplyUse, validatePlayableTourResourceOpening } from './uranius-playable-tour-resources.mjs'
 import { validateStageInput } from '../src/race-engine/validation/validateStageInput'
 import { COMBINED_FULL_SCALE_POLICY, COMBINED_CROSSWIND_ECHELON_POLICY, expandCombinedFullScaleArchivedCheckpoint,
   type CombinedFullScaleEvidence, type CombinedFullScaleCheckpoint, type CombinedFullScaleArchivedCheckpoint } from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
@@ -100,7 +101,8 @@ export function playableRoster(teamIds: readonly string[] = PLAYABLE_TEAM_POOL) 
 
 export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId: string; runId: string; ownerByTeam: Record<string,string>;
   selections: Record<string,readonly string[]>; scheduleDate: string; scenario?: string; distanceKm?: number; teamIds?: readonly string[];
-  conditionByRider?: Readonly<Record<string, Readonly<{ fatigueAtNextStart: number; energyAtNextStart: number }>>> }>): CombinedFullScaleEvidence {
+  conditionByRider?: Readonly<Record<string, Readonly<{ fatigueAtNextStart: number; energyAtNextStart: number }>>>;
+  resourceOpeningByRider?: Readonly<Record<string, Readonly<{energyGelUnits:number;equipmentCondition:Readonly<Record<string,number>>}>>> }>): CombinedFullScaleEvidence {
   const teamsInRace = input.teamIds ?? PLAYABLE_TEAMS
   fail(Array.isArray(teamsInRace) && teamsInRace.length >= 1 && teamsInRace.length <= PLAYABLE_TEAM_POOL.length &&
     teamsInRace.every(teamId => PLAYABLE_TEAM_POOL.includes(teamId)) && new Set(teamsInRace).size === teamsInRace.length,
@@ -152,8 +154,12 @@ export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId:
   validateStageInput(stage)
   const owners = input.ownerByTeam
   fail(teamsInRace.every(teamId => typeof owners[teamId] === 'string'), 'server-owned synthetic owner map is incomplete')
+  const resourceOpening=input.resourceOpeningByRider===undefined?undefined:validatePlayableTourResourceOpening(input.resourceOpeningByRider,selectedIds)
+  const supply=Object.fromEntries(selected.map(rider=>[rider.riderId,resourceOpening?playableTourSupplyUse(resourceOpening[rider.riderId].energyGelUnits,scenarioInfo.distanceKm).multiplier:1]))
   return {
     provenance, mode: COMBINED_FULL_SCALE_POLICY.id, physicalMode: 'bk3', topologyPolicy: COMBINED_FULL_SCALE_POLICY,
+    ...(resourceOpening?{playableTourState:{version:PLAYABLE_TOUR_RESOURCE_POLICY.version,provenance,
+      resourceOpeningByRider:resourceOpening}}:{}),
     stage,
     openingWeather: { authority: 'stage_weather_snapshot', source: provenance, condition: 'clear', summary: null,
       averageTemperatureC: 14, minimumTemperatureC: 13, maximumTemperatureC: 15, windSpeedKmh: 18, precipitationMm: 0,
@@ -166,7 +172,7 @@ export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId:
     roadGeometry: buildSegments(scenarioInfo.distanceKm, course.corners, false),
     wetnessIntervals: [{ id: 'playable-dry-road', fromSecond: 0, surface: 'dry' }, { id: 'playable-wet-road', fromSecond: course.wetFromSecond, surface: 'wet' }],
     descendingCapabilities: selected.map(rider => ({ riderId: rider.riderId, score: rider.attributes.climbing })),
-    supply: Object.fromEntries(selected.map(rider => [rider.riderId, 1])), policy: COMBINED_CROSSWIND_ECHELON_POLICY,
+    supply, policy: COMBINED_CROSSWIND_ECHELON_POLICY,
     crosswindPolicy: { provenance, minimumLateralWindKmh: 18, requiredExposureSeconds: 60, belowThresholdRecoverySecondsPerSecond: 1,
       minimumCapabilityGap: 8, minimumPaceDeficitKmh: .05, splitCooldownSeconds: 60, pursuitWindKmh: 8, maximumActiveGroups: 8 },
     echelon: { roadWidthSegments: buildSegments(scenarioInfo.distanceKm, course.corners, true), policy: { ...DEFAULT_ECHELON_REVIEW_POLICY, rotationDurationSeconds: 60 } },

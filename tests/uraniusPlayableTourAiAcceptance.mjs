@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { startPlayableSandboxServer } from '../scripts/uranius-playable-sandbox-server.mjs'
 import { verifyPlayableTourConditionCarryover } from '../scripts/uranius-playable-tour-condition.mjs'
+import { auditPlayableTourResourceCarryover, playableTourSupplyUse } from '../scripts/uranius-playable-tour-resources.mjs'
 
 const root=resolve(fileURLToPath(new URL('..',import.meta.url))),webRoot=join(root,'.uranius-local','web')
 const base=join(root,'.uranius-local',`tour-ai-acceptance-${randomUUID()}`)
@@ -58,7 +59,7 @@ try{
   for(let tickIndex=0;tickIndex<80;tickIndex++){
    running=(await request(address,'/api/state',{cookie:cookieA})).value
    const tick=await request(address,'/api/tick',{method:'POST',cookie:cookieA,body:{expectedStateVersion:running.snapshot.stateVersion}})
-   assert.equal(tick.status,200);completed=tick.value;if(completed.completed)break
+   assert.equal(tick.status,200,JSON.stringify(tick.value));completed=tick.value;if(completed.completed)break
   }
   assert.ok(completed?.completed,`stage ${stage} reaches its verified finish within the bounded loop`)
   if(stage<3)assert.equal(completed.nextStage.stageNumber,stage+1)
@@ -118,6 +119,12 @@ try{
    }
    assert.ok(active.evidence.stage.riders.some(rider=>rider.condition.startingEnergy!==95||rider.condition.fatigueBeforeStage!==10),
     'stage condition is carried instead of reset to the first-stage defaults')
+   for(const rider of active.evidence.stage.riders){
+    const opening=active.preparation.resourceOpeningByRider[rider.riderId]
+    assert.ok(opening,'each eligible next-stage rider has persistent consumable and equipment opening state')
+    assert.equal(active.evidence.supply[rider.riderId],playableTourSupplyUse(opening.energyGelUnits,active.schedule.distanceKm).multiplier,
+     'next-stage available consumables determine the audited BK6 supply energy multiplier')
+   }
    if(stage===2)globalThis.tourStage2Opening=active.evidence.stage.riders.map(rider=>({riderId:rider.riderId,
     energy:rider.condition.startingEnergy,fatigue:rider.condition.fatigueBeforeStage}))
   }
@@ -150,6 +157,18 @@ try{
     Number.isFinite(row.fatigueAfterStage)&&Number.isFinite(row.recoveryPoints)&&Number.isFinite(row.fatigueAtNextStart)&&Number.isFinite(row.energyAtNextStart)))
    assert.ok(carryover.rows.filter(row=>row.status!=='finished').every(row=>!row.eligibleNextStage),
     'physical DNF and accepted sporting OTL rows are never admitted to the next stage')
+   const resources=completed.preparation.resourceCarryover
+   assert.equal(resources.version,'uranius_playable_tour_resources_v1')
+   assert.equal(resources.rows.length,completed.evidence.stage.riders.length)
+   assert.ok(resources.rows.every(row=>row.energyGelUnitsUsed===1&&row.energyGelUnitsAfter===row.energyGelUnitsBefore-1),
+    'one consumed synthetic energy gel is deducted once per short stage')
+   assert.ok(resources.rows.every(row=>row.equipmentWearApplied>0&&Object.values(row.equipmentConditionAfter).every(value=>value<100)),
+    'equipment condition degrades according to recorded rider distance')
+   const next=aiTourServer.store.campaignsForTour(aiTourState.tour.tourId)[stage]
+   for(const row of resources.rows.filter(row=>row.eligibleNextStage)){
+    assert.equal(next.preparation.resourceOpeningByRider[row.riderId].energyGelUnits,row.energyGelUnitsAfter)
+    assert.deepEqual(next.preparation.resourceOpeningByRider[row.riderId].equipmentCondition,row.equipmentConditionAfter)
+   }
   }
   if(stage===1){
    await aiTourServer.close();aiTourServer=null
@@ -169,6 +188,19 @@ try{
  assert.ok(stageRows.every(row=>aiTourServer.store.commandHistory(row.raceId).some(command=>command.managerId==='00000000-0000-4000-8000-000000009002'&&command.status==='applied')),
   'AI tactical action remains active and audited on every tour stage')
  const firstStage=stageRows[0],secondStage=stageRows[1],firstSummary=aiTourServer.store.resultSummary(firstStage.raceId)
+ const firstResourcePacket=firstStage.preparation.resourceCarryover,forgedResources=structuredClone(firstResourcePacket)
+ forgedResources.rows[0].energyGelUnitsAfter=Math.max(0,forgedResources.rows[0].energyGelUnitsAfter-1)
+ const {sha256:_resourceHash,...resourceBody}=forgedResources
+ forgedResources.sha256=createHash('sha256').update(JSON.stringify(resourceBody),'utf8').digest('hex')
+ const firstStageResult=firstSummary.stageResults.map(row=>({riderId:row.rider_id,teamId:row.team_id,status:row.status,rank:row.rank,
+  elapsedSeconds:row.elapsed_seconds,penaltySeconds:row.penalty_seconds}))
+ assert.throws(()=>auditPlayableTourResourceCarryover({carryover:forgedResources,tourId:firstStage.schedule.tourId,
+  sourceSchedule:{...firstStage.schedule,raceId:firstStage.raceId,stageId:firstStage.stageId},
+  targetSchedule:{...secondStage.schedule,raceId:secondStage.raceId,stageId:secondStage.stageId},
+  sourceEvidence:firstStage.evidence,sourceEvidenceSha256:firstStage.evidenceSha256,sourceReceipt:firstStage.receipt,
+  sourceReceiptSha256:firstStage.receiptSha256,stageResults:firstStageResult,
+  resourceOpening:Object.fromEntries(firstStage.evidence.stage.riders.map(r=>[r.riderId,firstStage.preparation.resourceOpeningByRider[r.riderId]]))}),
+  /resource usage, equipment wear or carryover differs/,'a rehashed inventory forgery is independently rejected')
  const forged=structuredClone(firstStage.preparation.conditionCarryover)
  forged.rows[0].energyAtNextStart=Math.min(100,forged.rows[0].energyAtNextStart+0.125)
  const {sha256:_oldHash,...forgedBody}=forged

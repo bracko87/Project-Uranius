@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import type {StageInput,StageWeatherInput} from '../src/race-engine/domain/StageInput'
 import {COMBINED_INCIDENT_EQUIPMENT_POLICY,COMBINED_CROSSWIND_ECHELON_POLICY,
  auditCombinedIncidentEquipmentReceipt,runCombinedIncidentEquipmentPhysicalStage,
+ COMBINED_FULL_SCALE_POLICY,auditCombinedFullScaleReceipt,runCombinedFullScalePhysicalStage,
  type CombinedIncidentEquipmentEvidence} from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import {DEFAULT_CROSSWIND_REVIEW_POLICY} from '../scripts/uranius-crosswind-separation-review'
 import {DEFAULT_ECHELON_REVIEW_POLICY} from '../src/race-engine/simulation/echelonFormation'
@@ -69,6 +70,14 @@ assert.throws(()=>runCombinedIncidentEquipmentPhysicalStage({...evidence(true),e
 assert.throws(()=>runCombinedIncidentEquipmentPhysicalStage({...evidence(true),equipment:{...equipment(5),rows:equipment(5).rows.map((r,i)=>i? r:{...r,equipmentStagePerformancePct:21})}}),/complete equipment row/)
 assert.throws(()=>runCombinedIncidentEquipmentPhysicalStage({...evidence(true),incident:{...evidence(true).incident,repairSeconds:31}}),/tick-aligned controlled repair/)
 assert.throws(()=>runCombinedIncidentEquipmentPhysicalStage({...evidence(true),incident:{...evidence(true).incident,helperRiderId:riders[12].riderId}}),/same-team optional helper/)
+const playableBK4={...evidence(true),mode:COMBINED_FULL_SCALE_POLICY.id,physicalMode:'bk4',topologyPolicy:COMBINED_FULL_SCALE_POLICY,
+ crosswindPolicy:{...evidence(true).crosswindPolicy,maximumActiveGroups:COMBINED_FULL_SCALE_POLICY.maximumActiveGroups},
+ supply:Object.fromEntries(riders.map(r=>[r.riderId,.98])),playableTourState:{version:'uranius_playable_tour_resources_v1',
+  provenance:'synthetic_review_fixture',resourceOpeningByRider:Object.fromEntries(riders.map(r=>[r.riderId,{energyGelUnits:5,
+   equipmentCondition:Object.fromEntries(componentKinds.map(category=>[category,100]))}]))}} as any
+const playableBK4Receipt=runCombinedFullScalePhysicalStage(playableBK4)
+assert.equal(auditCombinedFullScaleReceipt(playableBK4,playableBK4Receipt),true,
+ 'BK4 incident/equipment verification accepts BK6 tour wrapper inventory without leaking it into the strict BK4 schema')
 console.log('PASS 1/4 explicit BK4 admission, complete 043AL equipment setup, bounded incident and same-team helper guards')
 
 const started=performance.now(),race=runCombinedIncidentEquipmentPhysicalStage(evidence(true,5)),runtimeMs=performance.now()-started

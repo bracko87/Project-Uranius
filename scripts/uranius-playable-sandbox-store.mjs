@@ -262,6 +262,13 @@ export function createPlayableSandboxStore(path) {
           condition.targetStageId !== targetSchedule.stageId || condition.sourceStageNumber !== sourceSchedule.stageNumber ||
           !/^[a-f0-9]{64}$/.test(condition.sha256) || !Array.isArray(condition.rows))
         throw new Error('Adjacent completed stage lacks the versioned rider-condition carryover')
+      const resources = prior.resourceCarryover
+      if (!resources || resources.version !== 'uranius_playable_tour_resources_v1' || resources.provenance !== 'synthetic_review_fixture' ||
+          resources.tourId !== sourceSchedule.tourId || resources.sourceRaceId !== sourceRaceId || resources.sourceStageId !== sourceSchedule.stageId ||
+          resources.targetStageId !== targetSchedule.stageId || resources.sourceStageNumber !== sourceSchedule.stageNumber ||
+          !/^[a-f0-9]{64}$/.test(resources.sha256) || digest(json(Object.fromEntries(Object.entries(resources).filter(([key])=>key!=='sha256')))) !== resources.sha256 ||
+          !Array.isArray(resources.rows))
+        throw new Error('Adjacent completed stage lacks the versioned resource/equipment carryover')
       const requiredTeamIds=targetSchedule.teamIds
       if(!Array.isArray(requiredTeamIds)||requiredTeamIds.length<1||requiredTeamIds.length>20||new Set(requiredTeamIds).size!==requiredTeamIds.length)
         throw new Error('Tour stage is missing valid frozen team identities')
@@ -271,6 +278,10 @@ export function createPlayableSandboxStore(path) {
       next.teamRiders ??= {}
       next.selections = {}
       next.conditionCarryover = condition
+      next.resourceCarryover = resources
+      next.resourceOpeningByRider = Object.fromEntries(resources.rows.filter(row=>row.eligibleNextStage).map(row=>[row.riderId,{
+        energyGelUnits:row.energyGelUnitsAfter,equipmentCondition:row.equipmentConditionAfter,
+      }]))
       for (const teamId of requiredTeamIds) {
         const priorRoster = prior.teamRiders?.[teamId] ?? []
         const eligible = priorRoster.filter(riderId => finishers.has(riderId))
@@ -506,7 +517,7 @@ export function createPlayableSandboxStore(path) {
   }
 
   function finalizeRace({ raceId, receiptSha256, result, policyVersion, stageResults = [], classifications, rankings, transactions, notifications,
-    tourConditionCarryover = null, now = Date.now() }) {
+    tourConditionCarryover = null, tourResourceCarryover = null, now = Date.now() }) {
     if (!uuid(raceId) || !/^[0-9a-f]{64}$/.test(receiptSha256) || typeof policyVersion !== 'string' || !policyVersion.startsWith('synthetic_')) throw new Error('Only a digest-bound synthetic sandbox finalization is admitted')
     return transaction(() => {
       const row = db.prepare('SELECT status,receipt_sha256,finalization_json,schedule_json,preparation_json FROM campaign WHERE race_id=?').get(raceId)
@@ -521,6 +532,15 @@ export function createPlayableSandboxStore(path) {
       } else if (schedule.tourId && schedule.stageNumber < schedule.totalStages) {
         throw new Error('Non-final tour stage finalization requires rider-condition carryover evidence')
       }
+      if (tourResourceCarryover !== null) {
+        const { sha256, ...body } = tourResourceCarryover
+        if (!schedule.tourId || tourResourceCarryover.tourId !== schedule.tourId || tourResourceCarryover.sourceRaceId !== raceId ||
+            tourResourceCarryover.sourceStageId !== schedule.stageId || tourResourceCarryover.sourceStageNumber !== schedule.stageNumber ||
+            typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256) || digest(json(body)) !== sha256)
+          throw new Error('Tour resource/equipment carryover does not match the finalized source receipt lifecycle')
+      } else if (schedule.tourId && schedule.stageNumber < schedule.totalStages) {
+        throw new Error('Non-final tour stage finalization requires resource/equipment carryover evidence')
+      }
       const prior = db.prepare('SELECT receipt_sha256,result_json FROM result_finalizations WHERE race_id=?').get(raceId)
       if (prior) {
         if (prior.receipt_sha256 !== receiptSha256 || prior.result_json !== json(result)) throw new Error('Conflicting finalized receipt refused')
@@ -530,6 +550,7 @@ export function createPlayableSandboxStore(path) {
             throw new Error('Conflicting tour condition carryover refused')
           if (!preparation.conditionCarryover) {
             preparation.conditionCarryover = tourConditionCarryover
+            preparation.resourceCarryover = tourResourceCarryover
             db.prepare('UPDATE campaign SET preparation_json=? WHERE race_id=?').run(json(preparation), raceId)
           }
         }
@@ -553,6 +574,7 @@ export function createPlayableSandboxStore(path) {
       if (tourConditionCarryover !== null) {
         const preparation = clone(row.preparation_json)
         preparation.conditionCarryover = tourConditionCarryover
+        preparation.resourceCarryover = tourResourceCarryover
         db.prepare('UPDATE campaign SET preparation_json=? WHERE race_id=?').run(json(preparation), raceId)
       }
       for (const value of classifications) db.prepare(`INSERT INTO classifications(race_id,classification,rank,participant_id,team_id,seconds,points)
