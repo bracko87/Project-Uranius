@@ -325,12 +325,16 @@ export function createPlayableSandboxStore(path) {
       return { raceId: row.race_id, workerId, epoch, expiresAt: until }
     })
   }
-  function assertWorker(worker, now = Date.now(), renewMs = 60_000) {
+  function renewWorkerFence(worker, now, renewMs, requireUnexpired) {
     const row = db.prepare('SELECT worker_id,worker_epoch,worker_lease_until FROM campaign WHERE race_id=?').get(worker.raceId)
-    if (!row || row.worker_id !== worker.workerId || row.worker_epoch !== worker.epoch || row.worker_lease_until <= now) throw new Error('Stale local worker or fencing token')
+    if (!row || row.worker_id !== worker.workerId || row.worker_epoch !== worker.epoch ||
+        (requireUnexpired && row.worker_lease_until <= now)) throw new Error('Stale local worker or fencing token')
     const until = now + renewMs
     db.prepare('UPDATE campaign SET worker_lease_until=?,updated_at=? WHERE race_id=? AND worker_id=? AND worker_epoch=?').run(until, now, worker.raceId, worker.workerId, worker.epoch)
     return until
+  }
+  function assertWorker(worker, now = Date.now(), renewMs = 60_000) {
+    return renewWorkerFence(worker,now,renewMs,true)
   }
   function releaseWorker(worker, now = Date.now()) {
     transaction(() => {
@@ -343,7 +347,12 @@ export function createPlayableSandboxStore(path) {
     now = Date.now(), workerLeaseMs = 60_000 }) {
     const transactionStarted = performance.now()
     const result = transaction(() => {
-      assertWorker(worker, now, workerLeaseMs)
+      // Tick execution and terminal BK6 audit/replay are synchronous and can
+      // outlive the lease while blocking this process's event loop. Permit the
+      // already-running transition to commit only if its worker id, fencing
+      // epoch and expected state version are still current under this write
+      // transaction. Any takeover increments the epoch and rejects this write.
+      renewWorkerFence(worker,now,workerLeaseMs,false)
       const current = db.prepare('SELECT state_version,race_id,checkpoint_json,checkpoint_sha256 FROM campaign WHERE race_id=?').get(worker.raceId)
       if (!current || current.state_version !== expectedVersion) throw new Error(`Stale state version; stored=${current?.state_version}`)
       const next = snapshot.stateVersion

@@ -186,7 +186,10 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     if (!cp) throw new Error('Running race has no BK6 checkpoint; resume is refused')
     const transitionEvents=runtime.hub.readEventsAfter(0)
     runtimeEventCursor=store.commandSequenceState(raceId).event-1
-    store.persistTransition({ worker:storeWorker,expectedVersion:campaign.stateVersion,snapshot:current,checkpoint:cp,
+    // The verified archive already points to the durable tick journal. The
+    // restored in-memory checkpoint contains expanded history for the BK6
+    // auditor, so do not write that expansion back as another full copy.
+    store.persistTransition({ worker:storeWorker,expectedVersion:campaign.stateVersion,snapshot:current,checkpoint:null,
       events:transitionEvents,commandUpdates:[],status:'running',now:now(),workerLeaseMs })
     campaign=store.campaign(raceId)
     log('Recovered a checkpointed local race under a new fenced worker epoch.')
@@ -339,9 +342,12 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     executionMetrics.ticks+=1
     const checkpointStarted=performance.now()
     const completedTick=runtime.owner.readSnapshot().simulationTick
-    const checkpoint=result.status==='running'?(completedTick%32===0
-      ?runtime.owner.checkpoint(runtime.lease,runtime.owner.readSnapshot().stateVersion)
-      :runtime.owner.checkpointForPersistence(runtime.lease,runtime.owner.readSnapshot().stateVersion)):null
+    // The full chronological evidence is already committed to the contiguous,
+    // SHA-256-verified tick journal in the same SQLite transaction below. Store
+    // a complete current-state checkpoint that references that journal instead
+    // of periodically embedding all prior movement ticks into another copy.
+    const checkpoint=result.status==='running'
+      ?runtime.owner.checkpointForPersistence(runtime.lease,runtime.owner.readSnapshot().stateVersion):null
     executionMetrics.checkpointGenerationMs+=performance.now()-checkpointStarted
     if(checkpoint)executionMetrics.maximumCheckpointBytes=Math.max(executionMetrics.maximumCheckpointBytes,Buffer.byteLength(JSON.stringify(checkpoint)))
     const snapshotStarted=performance.now()

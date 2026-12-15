@@ -87,6 +87,51 @@ test('checkpoint history keeps only the two latest committed recovery versions',
   } finally { rmSync(dir,{recursive:true,force:true}) }
 })
 
+test('a long in-flight transition may commit after lease expiry only while its fence and state version remain current', () => {
+  const { dir, path } = fixture()
+  try {
+    const store=createPlayableSandboxStore(path)
+    store.createManager({managerId:id(1),username:'manager-a',password:'Local-Playtest-A-2026!',teamId:id(11),displayName:'Manager A'})
+    store.saveCampaign({raceId:id(21),stageId:id(22),runId:id(23),status:'prepared',schedule:{stage:1},preparation:{}})
+    const first=store.claimWorker(id(21),'worker-1',1000,100)
+    store.persistTransition({worker:first,expectedVersion:0,snapshot:{raceId:id(21),stateVersion:1,status:'running'},
+      checkpoint:{tick:1},now:1200,workerLeaseMs:100,status:'running'})
+    assert.equal(store.campaign(id(21)).stateVersion,1)
+    const successor=store.claimWorker(id(21),'worker-2',1301,100)
+    assert.equal(successor.epoch,first.epoch+1)
+    assert.throws(()=>store.persistTransition({worker:first,expectedVersion:1,
+      snapshot:{raceId:id(21),stateVersion:2,status:'running'},checkpoint:{tick:2},now:1302,workerLeaseMs:100,status:'running'}),
+    /Stale local worker or fencing token/)
+    assert.equal(store.campaign(id(21)).stateVersion,1,'fenced old worker cannot overwrite the successor state')
+    store.close()
+  } finally { rmSync(dir,{recursive:true,force:true}) }
+})
+
+test('playable archive checkpoints retain complete tick evidence once in the ordered journal', () => {
+  const { dir, path } = fixture()
+  try {
+    const store=createPlayableSandboxStore(path)
+    store.createManager({managerId:id(1),username:'manager-a',password:'Local-Playtest-A-2026!',teamId:id(11),displayName:'Manager A'})
+    store.saveCampaign({raceId:id(21),stageId:id(22),runId:id(23),status:'prepared',schedule:{stage:1},preparation:{}})
+    const worker=store.claimWorker(id(21),'worker-1',1000,60_000)
+    for(let version=1;version<=40;version++){
+      const tick={raceSecond:(version-1)*30,elapsedSeconds:30,groups:[],separations:[],contacts:[]}
+      const checkpoint={storageVersion:'043BL6_tick_archive_checkpoint_v1',tickCount:version,
+        checkpoint:{checkpointVersion:'043BL3B_bk6_tick_checkpoint_v1',runtime:{ticks:[]}}}
+      store.persistTransition({worker,expectedVersion:version-1,
+        snapshot:{raceId:id(21),stateVersion:version,status:'running',simulationTick:version,state:{latestTick:tick}},
+        checkpoint,now:1000+version,status:'running'})
+    }
+    const campaign=store.campaign(id(21))
+    assert.equal(campaign.checkpoint.storageVersion,'043BL6_tick_archive_checkpoint_v1')
+    assert.equal(campaign.checkpoint.tickCount,40)
+    assert.deepEqual(campaign.checkpoint.checkpoint.runtime.ticks,[])
+    assert.equal(store.tickEvidence(id(21)).length,40)
+    assert.deepEqual(store.db.prepare('SELECT state_version FROM checkpoints WHERE race_id=? ORDER BY state_version').all(id(21)).map(row=>row.state_version),[40])
+    store.close()
+  } finally { rmSync(dir,{recursive:true,force:true}) }
+})
+
 test('playable store v1 to v3 persistence-contract migration preserves existing race state', () => {
   const { dir, path } = fixture()
   let store
