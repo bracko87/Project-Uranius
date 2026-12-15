@@ -349,7 +349,6 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     const checkpoint=result.status==='running'
       ?runtime.owner.checkpointForPersistence(runtime.lease,runtime.owner.readSnapshot().stateVersion):null
     executionMetrics.checkpointGenerationMs+=performance.now()-checkpointStarted
-    if(checkpoint)executionMetrics.maximumCheckpointBytes=Math.max(executionMetrics.maximumCheckpointBytes,Buffer.byteLength(JSON.stringify(checkpoint)))
     const snapshotStarted=performance.now()
     const finalSnapshot=runtime.owner.readSnapshot(),receipt=runtime.owner.readVerifiedReceipt()
     executionMetrics.snapshotProjectionMs+=performance.now()-snapshotStarted
@@ -366,6 +365,8 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
       const persistStarted=performance.now()
       store.persistTransition({worker:storeWorker,expectedVersion:campaign.stateVersion,snapshot:finalSnapshot,checkpoint,receipt,
         events:newEvents,commandUpdates,status:nextStatus,now:now(),workerLeaseMs})
+      if(checkpoint)executionMetrics.maximumCheckpointBytes=Math.max(executionMetrics.maximumCheckpointBytes,
+        store.persistenceDiagnostics().lastCheckpointBytes)
       executionMetrics.transitionPersistenceMs+=performance.now()-persistStarted
     } catch (error) {
       // Discard any undurable in-memory advancement and reopen the last committed checkpoint.

@@ -25,7 +25,7 @@ export function createPlayableSandboxStore(path) {
   mkdirSync(dirname(databasePath), { recursive: true })
   const db = new DatabaseSync(databasePath)
   const persistenceMetrics = { transitions: 0, snapshotSerializationMs: 0, snapshotBytes: 0, checkpointSerializationMs: 0,
-    checkpointHashMs: 0, checkpointBytes: 0, receiptSerializationMs: 0, receiptBytes: 0, eventSerializationMs: 0,
+    checkpointHashMs: 0, checkpointBytes: 0, lastCheckpointBytes: 0, receiptSerializationMs: 0, receiptBytes: 0, eventSerializationMs: 0,
     eventBytes: 0, sqliteTransactionMs: 0, campaignReads: 0, campaignReadMs: 0, campaignJsonBytesCloned: 0,
     tourReads: 0, tourReadMs: 0, tourJsonBytesCloned: 0 }
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;')
@@ -365,7 +365,9 @@ export function createPlayableSandboxStore(path) {
         const checkpointStarted = performance.now()
         cpJson = json(checkpoint)
         persistenceMetrics.checkpointSerializationMs += performance.now() - checkpointStarted
-        persistenceMetrics.checkpointBytes += Buffer.byteLength(cpJson, 'utf8')
+        const checkpointBytes=Buffer.byteLength(cpJson, 'utf8')
+        persistenceMetrics.checkpointBytes += checkpointBytes
+        persistenceMetrics.lastCheckpointBytes = checkpointBytes
         const hashStarted = performance.now()
         cpHash = digest(cpJson)
         persistenceMetrics.checkpointHashMs += performance.now() - hashStarted

@@ -114,10 +114,12 @@ test('playable archive checkpoints retain complete tick evidence once in the ord
     store.createManager({managerId:id(1),username:'manager-a',password:'Local-Playtest-A-2026!',teamId:id(11),displayName:'Manager A'})
     store.saveCampaign({raceId:id(21),stageId:id(22),runId:id(23),status:'prepared',schedule:{stage:1},preparation:{}})
     const worker=store.claimWorker(id(21),'worker-1',1000,60_000)
+    let finalCheckpointBytes=0
     for(let version=1;version<=40;version++){
       const tick={raceSecond:(version-1)*30,elapsedSeconds:30,groups:[],separations:[],contacts:[]}
       const checkpoint={storageVersion:'043BL6_tick_archive_checkpoint_v1',tickCount:version,
         checkpoint:{checkpointVersion:'043BL3B_bk6_tick_checkpoint_v1',runtime:{ticks:[]}}}
+      finalCheckpointBytes=Buffer.byteLength(JSON.stringify(checkpoint))
       store.persistTransition({worker,expectedVersion:version-1,
         snapshot:{raceId:id(21),stateVersion:version,status:'running',simulationTick:version,state:{latestTick:tick}},
         checkpoint,now:1000+version,status:'running'})
@@ -126,6 +128,8 @@ test('playable archive checkpoints retain complete tick evidence once in the ord
     assert.equal(campaign.checkpoint.storageVersion,'043BL6_tick_archive_checkpoint_v1')
     assert.equal(campaign.checkpoint.tickCount,40)
     assert.deepEqual(campaign.checkpoint.checkpoint.runtime.ticks,[])
+    assert.equal(store.persistenceDiagnostics().lastCheckpointBytes,finalCheckpointBytes,
+      'the exact durable JSON size is exposed from the serialization already required for persistence')
     assert.equal(store.tickEvidence(id(21)).length,40)
     assert.deepEqual(store.db.prepare('SELECT state_version FROM checkpoints WHERE race_id=? ORDER BY state_version').all(id(21)).map(row=>row.state_version),[40])
     store.close()
