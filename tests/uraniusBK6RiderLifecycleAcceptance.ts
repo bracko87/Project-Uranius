@@ -22,6 +22,9 @@ assert.throws(()=>applyBK6RiderLifecycleBoundary(opening,{tickIndex:1,raceSecond
 const finished=applyBK6RiderLifecycleBoundary(opening,{tickIndex:1,raceSecond:30,transitions:[
  {eventId:'finish-b-1',riderId:'rider-b',toStatus:'finished',reason:null}]})
 assert.equal(finished.statusByRider['rider-b'],'finished')
+const atInitialBoundary=applyBK6RiderLifecycleBoundary(opening,{tickIndex:1,raceSecond:0,transitions:[
+ {eventId:'withdraw-at-opening',riderId:'rider-a',toStatus:'withdrawn',reason:'voluntary'}]})
+assert.equal(validateBK6RiderLifecycle(atInitialBoundary),true,'the first deterministic boundary may be at race second zero')
 const simultaneous=applyBK6RiderLifecycleBoundary(opening,{tickIndex:1,raceSecond:30,transitions:[
  {eventId:'finish-a-sim',riderId:'rider-a',toStatus:'finished',reason:null},
  {eventId:'withdraw-b-sim',riderId:'rider-b',toStatus:'withdrawn',reason:'mechanical'}]})
@@ -31,4 +34,4 @@ assert.throws(()=>applyBK6RiderLifecycleBoundary(opening,{tickIndex:1,raceSecond
  {eventId:'finish-a-second',riderId:'rider-a',toStatus:'finished',reason:null}]}),/rider identity order/)
 const forged=structuredClone(withdrawn) as any;forged.statusByRider['rider-a']='active'
 assert.throws(()=>validateBK6RiderLifecycle(forged),/current status does not follow/)
-console.log('PASS AB-01 rider lifecycle: versioned boundary transitions, withdrawal reasons, finish, duplicate/invalid transitions, re-entry and digest validation')
+console.log('PASS AB-01 rider lifecycle: versioned zero/nonzero boundary transitions, withdrawal reasons, finish, duplicate/invalid transitions, re-entry and digest validation')

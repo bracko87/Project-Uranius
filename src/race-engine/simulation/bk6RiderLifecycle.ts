@@ -56,7 +56,7 @@ export function validateBK6RiderLifecycle(state:BK6RiderLifecycleState):true{
   fail(event&&exact(event,['sequence','eventId','riderId','tickIndex','raceSecond','fromStatus','toStatus','reason'])&&
    event.sequence===index+1&&validId(event.eventId)&&!eventIds.has(event.eventId)&&validId(event.riderId)&&ids.includes(event.riderId)&&
    Number.isSafeInteger(event.tickIndex)&&event.tickIndex>=priorTick&&Number.isFinite(event.raceSecond)&&
-   (event.tickIndex>priorTick?event.raceSecond>priorSecond:event.raceSecond===priorSecond&&event.riderId.localeCompare(priorRider)>0)&&
+   (event.tickIndex>priorTick?event.raceSecond>=priorSecond:event.raceSecond===priorSecond&&event.riderId.localeCompare(priorRider)>0)&&
    (event.toStatus==='finished'&&event.reason===null||event.toStatus==='withdrawn'&&reasons.includes(event.reason as BK6WithdrawalReason))&&
    event.fromStatus==='active'&&(event.tickIndex<state.tickIndex||event.tickIndex===state.tickIndex&&event.raceSecond<=state.raceSecond),
    `transition ${index} is malformed, duplicated or not at a monotonic tick boundary`)
@@ -83,7 +83,7 @@ export function applyBK6RiderLifecycleBoundary(state:BK6RiderLifecycleState,inpu
 }>):BK6RiderLifecycleState{
  validateBK6RiderLifecycle(state)
  fail(input&&exact(input,['tickIndex','raceSecond','transitions'])&&Number.isSafeInteger(input.tickIndex)&&
-  input.tickIndex===state.tickIndex+1&&Number.isFinite(input.raceSecond)&&input.raceSecond>state.raceSecond&&Array.isArray(input.transitions),
+  input.tickIndex===state.tickIndex+1&&Number.isFinite(input.raceSecond)&&input.raceSecond>=state.raceSecond&&Array.isArray(input.transitions),
   'transition must occur at the immediately following completed world-tick boundary')
  const transitions=input.transitions
  fail(transitions.every(row=>row&&exact(row,['eventId','riderId','toStatus','reason'])&&validId(row.eventId)&&validId(row.riderId)&&
