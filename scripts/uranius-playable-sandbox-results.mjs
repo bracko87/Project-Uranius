@@ -28,6 +28,18 @@ export function buildPlayableSandboxResults({ evidence, receipt, managerByTeam, 
   const { raceId, stageId, riders } = evidence.stage
   if (!uuid(raceId) || !uuid(stageId) || new Set(riders.map(r => r.riderId)).size !== riders.length) throw new Error('Frozen race identity or roster is invalid')
   const byId = new Map(riders.map(r => [r.riderId, r]))
+  const lifecycleEnabled=evidence.riderLifecycleVersion==='043AB01_bk6_rider_lifecycle_v1'
+  const withdrawals=receipt.withdrawalEvents??[]
+  if(!Array.isArray(withdrawals)||lifecycleEnabled&&(!receipt.riderLifecycle||receipt.riderLifecycle.version!==evidence.riderLifecycleVersion)||
+    !lifecycleEnabled&&(withdrawals.length||receipt.riderLifecycle!==undefined))throw new Error('Receipt rider lifecycle does not match the frozen sandbox opt-in')
+  const withdrawalByRider=new Map()
+  for(const event of withdrawals){
+    if(!event||!byId.has(event.riderId)||!['voluntary','medical','mechanical'].includes(event.reason)||withdrawalByRider.has(event.riderId)||
+      receipt.riderLifecycle.statusByRider?.[event.riderId]!=='withdrawn')throw new Error('Audited withdrawal history is malformed or inconsistent')
+    withdrawalByRider.set(event.riderId,event)
+  }
+  if(lifecycleEnabled&&riders.some(r=>((receipt.riderLifecycle.statusByRider[r.riderId]==='withdrawn')!==withdrawalByRider.has(r.riderId))))
+    throw new Error('Terminal withdrawn riders do not match the receipt withdrawal history')
   const physical = [...receipt.classification].sort((a,b) => a.rank-b.rank)
   if (new Set(physical.map(x => x.riderId)).size !== physical.length || physical.some((row,index) => !byId.has(row.riderId) || row.rank !== index+1 ||
       !Number.isFinite(row.finishTimeSeconds) || row.finishTimeSeconds < 0)) throw new Error('Physical classification is incomplete, duplicated, or outside the frozen roster')
@@ -62,12 +74,12 @@ export function buildPlayableSandboxResults({ evidence, receipt, managerByTeam, 
         ? { raceId, stageId, riderId: row.riderId, teamId: rider.teamId, riderName: rider.riderName, teamName: rider.teamName,
             status: 'otl', rank: null, elapsedSeconds: null, penaltySeconds: 0 }
       : { raceId, stageId, riderId: rider.riderId, teamId: rider.teamId, riderName: rider.riderName, teamName: rider.teamName,
-          status: 'dnf', rank: null, elapsedSeconds: null, penaltySeconds: 0 }
+          status: withdrawalByRider.has(rider.riderId)?'abandoned':'dnf', rank: null, elapsedSeconds: null, penaltySeconds: 0 }
   })
   // The source-aligned classification preview has no OTL row contract. Map
   // OTL to its non-classified DNF input there, retaining OTL in the sandbox
   // stage ledger and the physical receipt.
-  const classificationInputRows = resultRows.map(row => row.status === 'otl' ? { ...row, status: 'dnf' } : row)
+  const classificationInputRows = resultRows.map(row => row.status === 'otl'||row.status==='abandoned' ? { ...row, status: 'dnf' } : row)
   const pointId = deterministicUuid(`${raceId}:${stageId}:one-day-road-finish`)
   const pointRows = physical.flatMap(row => {
     const sporting = sportingById?.get(row.riderId)
@@ -133,5 +145,7 @@ export function buildPlayableSandboxResults({ evidence, receipt, managerByTeam, 
   return Object.freeze({ version: PLAYABLE_RESULTS_POLICY.version, provenance: PLAYABLE_RESULTS_POLICY.provenance,
     raceId, stageId, openingDate, authority: Object.freeze({ official: false, production: false, hosted: false }),
     sourcePhysicalReceiptHash: receipt.hash ?? null, classification, stageResults, awards, rankings, transactions, classifications, notifications,
+    abandonmentHistory:Object.freeze([...withdrawals].map(event=>Object.freeze({eventId:event.eventId,riderId:event.riderId,teamId:byId.get(event.riderId).teamId,
+      reason:event.reason,tickIndex:event.tickIndex,raceSecond:event.raceSecond}))),
     policy: PLAYABLE_RESULTS_POLICY })
 }

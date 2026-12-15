@@ -2812,7 +2812,10 @@ function auditBK6LifecycleEvidence(e:CombinedGroupPursuitEvidence,receipt:Combin
    bk2Fail(independently.statusByRider[event.riderId]==='active','lifecycle audit detected duplicate terminal state or rider re-entry')
    if(event.toStatus==='finished'){
     const prior=ticks[index-1],finish=prior?.groups.flatMap((row:any)=>row.finished?row.riders.filter((work:any)=>work.riderId===event.riderId).map((work:any)=>({row,work})):[])[0]
-    bk2Fail(!!finish&&close(finish.row.toSecond,event.raceSecond),'finished lifecycle transition has no matching prior physical finish')
+    const classified=receipt.classification.find((row:any)=>row.riderId===event.riderId)
+    bk2Fail(!!finish&&finish.row.riderIds.includes(event.riderId)&&close(finish.row.toKm,e.stage.distanceKm)&&
+     finish.row.toSecond<=event.raceSecond+1e-9&&classified&&close(finish.row.toSecond,classified.finishTimeSeconds),
+     'finished lifecycle transition has no matching prior fractional physical finish before its tick-boundary transition')
    }else{
     const witness=receipt.withdrawalEvents!.find((row:any)=>row.eventId===event.eventId)
     const prior=index===0?null:ticks[index-1]

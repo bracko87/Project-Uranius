@@ -18,6 +18,7 @@ import {
   type CombinedFullScaleArchivedCheckpoint,
 } from '../simulation/combinedSurfacePhysicalStage'
 import type { BK6TacticalCommandSubmission } from '../simulation/bk6TacticalCommandContract'
+import type { BK6WithdrawalReason } from '../simulation/bk6RiderLifecycle'
 import { deterministicHashValue } from '../simulation/canonicalSerialization'
 
 export const BL4A_EXECUTION_VERSION = '043BL4A_local_authoritative_execution_v1' as const
@@ -76,6 +77,9 @@ export interface AuthoritativeOfflineRaceSession {
   submitCommand(lease: BL4ALease, expectedStateVersion: number, command: BK6TacticalCommandSubmission): Readonly<{
     accepted: boolean; reason: string | null; revision: number
   }>
+  submitRiderWithdrawal(lease: BL4ALease, expectedStateVersion: number, request: Readonly<{
+    eventId: string; managerId: string; teamId: string; riderId: string; reason: BK6WithdrawalReason
+  }>): Readonly<{ accepted: boolean; reason: string | null; revision: number }>
   checkpoint(lease: BL4ALease, expectedStateVersion: number): CombinedFullScaleCheckpoint
   checkpointForPersistence(lease: BL4ALease, expectedStateVersion: number): CombinedFullScaleArchivedCheckpoint
   interrupt(lease: BL4ALease, expectedStateVersion: number): BL4Snapshot
@@ -218,6 +222,18 @@ export function createAuthoritativeOfflineRaceSession(config: BL4AConfig): Autho
       fail(command.raceId === evidence.stage.raceId && command.stageId === evidence.stage.stageId,
         'command race identity does not match the authoritative run')
       const result = session.submitTacticalCommand(command)
+      if (result.accepted) stateVersion += 1
+      return Object.freeze({ ...result })
+    },
+    submitRiderWithdrawal(lease: BL4ALease, expectedStateVersion: number, request) {
+      assertLease(lease); assertVersion(expectedStateVersion)
+      fail(status === 'running' && session !== null, 'withdrawal requests are closed outside a running race')
+      fail(evidence.physicalMode === 'bk3' && evidence.riderLifecycleVersion === '043AB01_bk6_rider_lifecycle_v1',
+        'versioned BK3 rider lifecycle is not enabled for this race')
+      fail(request && evidence.tacticalAuthority?.ownerByTeam[request.teamId] === request.managerId &&
+        evidence.stage.riders.some(rider => rider.riderId === request.riderId && rider.teamId === request.teamId),
+        'withdrawal rider is not owned by the authenticated race manager')
+      const result = session.submitRiderWithdrawal({ eventId: request.eventId, riderId: request.riderId, reason: request.reason })
       if (result.accepted) stateVersion += 1
       return Object.freeze({ ...result })
     },

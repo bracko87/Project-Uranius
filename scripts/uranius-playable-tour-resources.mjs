@@ -93,7 +93,7 @@ export function buildPlayableTourResourceCarryover({tourId,sourceSchedule,target
     Array.isArray(sourceReceipt.ticks)&&Array.isArray(sourceReceipt.classification),
     'source evidence or completed receipt digest is invalid')
   fail(Array.isArray(stageResults)&&stageResults.length===ids.length&&new Set(stageResults.map(x=>x.riderId)).size===ids.length&&
-    stageResults.every(x=>ids.includes(x.riderId)&&['finished','otl','dnf','dns'].includes(x.status)),
+    stageResults.every(x=>ids.includes(x.riderId)&&['finished','otl','dnf','dns','abandoned'].includes(x.status)),
     'sporting results do not exactly cover the physical starters')
   const resultById=new Map(stageResults.map(row=>[row.riderId,row]))
   const classifiedPhysical=new Set(sourceReceipt.classification.map(row=>row.riderId))

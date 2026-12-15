@@ -102,7 +102,7 @@ export function playableRoster(teamIds: readonly string[] = PLAYABLE_TEAM_POOL) 
 
 export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId: string; runId: string; ownerByTeam: Record<string,string>;
   selections: Record<string,readonly string[]>; scheduleDate: string; scenario?: string; distanceKm?: number; teamIds?: readonly string[];
-  physicalMode?:'bk3'|'bk4'; repairKitRiderId?:string;
+  physicalMode?:'bk3'|'bk4'; riderLifecycleEnabled?:boolean; repairKitRiderId?:string;
   incident?:Readonly<{incidentId:string;riderId:string;helperRiderId:string|null;onsetSecond:number;repairSeconds:number;energyLossPoints:number}>;
   conditionByRider?: Readonly<Record<string, Readonly<{ fatigueAtNextStart: number; energyAtNextStart: number }>>>;
   resourceOpeningByRider?: Readonly<Record<string, Readonly<{energyGelUnits:number;repairKitUnits?:number;equipmentCondition:Readonly<Record<string,number>>}>>> }>): CombinedFullScaleEvidence {
@@ -159,6 +159,8 @@ export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId:
   fail(teamsInRace.every(teamId => typeof owners[teamId] === 'string'), 'server-owned synthetic owner map is incomplete')
   const resourceOpening=input.resourceOpeningByRider===undefined?undefined:validatePlayableTourResourceOpening(input.resourceOpeningByRider,selectedIds)
   const physicalMode=input.physicalMode??'bk3'
+  fail(input.riderLifecycleEnabled===undefined||input.riderLifecycleEnabled===false||input.riderLifecycleEnabled===true&&physicalMode==='bk3',
+    'playable rider lifecycle is opt-in and supported only for BK3 stages')
   fail(physicalMode==='bk3'&&input.incident===undefined&&input.repairKitRiderId===undefined||
     physicalMode==='bk4'&&!!resourceOpening&&!!input.incident&&input.repairKitRiderId===input.incident.riderId&&
     Number.isInteger(resourceOpening[input.repairKitRiderId]?.repairKitUnits)&&resourceOpening[input.repairKitRiderId].repairKitUnits!>0,
@@ -172,6 +174,7 @@ export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId:
         components:equipmentCategories.map(category=>({category,resourceId:`${rider.riderId}-${category}`,conditionPercent:condition[category]}))}})}:undefined
   return {
     provenance, mode: COMBINED_FULL_SCALE_POLICY.id, physicalMode, topologyPolicy: COMBINED_FULL_SCALE_POLICY,
+    ...(input.riderLifecycleEnabled?{riderLifecycleVersion:'043AB01_bk6_rider_lifecycle_v1' as const}:{}),
     ...(resourceOpening?{playableTourState:{version:PLAYABLE_TOUR_RESOURCE_POLICY.version,provenance,
       equipmentPerformanceModel:PLAYABLE_TOUR_RESOURCE_POLICY.equipmentPerformanceModel,
       equipmentPerformancePenaltyPctPerLostConditionPoint:PLAYABLE_TOUR_RESOURCE_POLICY.equipmentPerformancePenaltyPctPerLostConditionPoint,

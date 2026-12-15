@@ -3,8 +3,8 @@ import { mkdirSync } from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-export const PLAYABLE_STORE_VERSION = 'uranius_local_playable_v3'
-const PREVIOUS_PLAYABLE_STORE_VERSIONS = ['uranius_local_playable_v1','uranius_local_playable_v2']
+export const PLAYABLE_STORE_VERSION = 'uranius_local_playable_v4'
+const PREVIOUS_PLAYABLE_STORE_VERSIONS = ['uranius_local_playable_v1','uranius_local_playable_v2','uranius_local_playable_v3']
 export const LOCAL_PROJECT_ID = 'uranius-local-sandbox'
 const digest = value => createHash('sha256').update(value, 'utf8').digest('hex')
 const json = value => JSON.stringify(value)
@@ -62,6 +62,12 @@ export function createPlayableSandboxStore(path) {
       kind TEXT NOT NULL, payload_json TEXT NOT NULL, event_sha256 TEXT NOT NULL,
       PRIMARY KEY(race_id,sequence)
     );
+    CREATE TABLE IF NOT EXISTS rider_withdrawal_requests (
+      race_id TEXT NOT NULL REFERENCES campaign(race_id), event_id TEXT NOT NULL, manager_id TEXT NOT NULL REFERENCES managers(manager_id),
+      team_id TEXT NOT NULL, rider_id TEXT NOT NULL, reason TEXT NOT NULL CHECK(reason IN ('voluntary','medical','mechanical')),
+      request_sha256 TEXT NOT NULL, application_tick INTEGER NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','applied')),
+      applied_tick INTEGER, PRIMARY KEY(race_id,event_id), UNIQUE(race_id,rider_id,application_tick)
+    );
     CREATE TABLE IF NOT EXISTS checkpoints (
       race_id TEXT NOT NULL REFERENCES campaign(race_id), state_version INTEGER NOT NULL,
       checkpoint_sha256 TEXT NOT NULL, checkpoint_json TEXT NOT NULL, created_at INTEGER NOT NULL,
@@ -84,7 +90,7 @@ export function createPlayableSandboxStore(path) {
     );
     CREATE TABLE IF NOT EXISTS stage_results (
       race_id TEXT NOT NULL REFERENCES campaign(race_id), stage_id TEXT NOT NULL, rider_id TEXT NOT NULL, team_id TEXT NOT NULL,
-      status TEXT NOT NULL CHECK(status IN ('finished','dnf','dns','otl')), rank INTEGER, elapsed_seconds INTEGER, penalty_seconds INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('finished','dnf','dns','otl','abandoned')), rank INTEGER, elapsed_seconds INTEGER, penalty_seconds INTEGER NOT NULL,
       PRIMARY KEY(race_id,stage_id,rider_id), UNIQUE(race_id,stage_id,rank)
     );
     CREATE TABLE IF NOT EXISTS ranking_awards (
@@ -117,8 +123,23 @@ export function createPlayableSandboxStore(path) {
     db.close(); throw new Error('Local database project identity or schema version mismatch; refusing to continue')
   }
   else if (prior.schema_version !== PLAYABLE_STORE_VERSION) {
-    // Additive JSON-contract migration only. Campaign, receipt, command and
-    // checkpoint rows are retained byte-for-byte; no historical data is reset.
+    // Additive lifecycle migration. Retain every existing ledger row while
+    // extending the stage-result status constraint for explicit abandonment.
+    const stageSql=db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='stage_results'").get()?.sql??''
+    if(!stageSql.includes("'abandoned'")){
+      db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;')
+      try{
+        db.exec(`ALTER TABLE stage_results RENAME TO stage_results_before_abandonment;
+          CREATE TABLE stage_results (
+            race_id TEXT NOT NULL REFERENCES campaign(race_id), stage_id TEXT NOT NULL, rider_id TEXT NOT NULL, team_id TEXT NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('finished','dnf','dns','otl','abandoned')), rank INTEGER, elapsed_seconds INTEGER, penalty_seconds INTEGER NOT NULL,
+            PRIMARY KEY(race_id,stage_id,rider_id), UNIQUE(race_id,stage_id,rank)
+          );
+          INSERT INTO stage_results SELECT race_id,stage_id,rider_id,team_id,status,rank,elapsed_seconds,penalty_seconds FROM stage_results_before_abandonment;
+          DROP TABLE stage_results_before_abandonment; COMMIT; PRAGMA foreign_keys=ON;`)
+      }catch(error){try{db.exec('ROLLBACK; PRAGMA foreign_keys=ON;')}catch{};db.close();throw error}
+    }
+    // Campaign, receipt, command and checkpoint rows are retained byte-for-byte.
     db.prepare('UPDATE project_identity SET schema_version=? WHERE singleton=1 AND project_id=? AND schema_version=?')
       .run(PLAYABLE_STORE_VERSION, LOCAL_PROJECT_ID, prior.schema_version)
   }
@@ -355,7 +376,7 @@ export function createPlayableSandboxStore(path) {
       if (result.changes !== 1) throw new Error('Stale local worker cannot release its lease')
     })
   }
-  function persistTransition({ worker, expectedVersion, snapshot, checkpoint = null, receipt = null, events = [], commandUpdates = [], status,
+  function persistTransition({ worker, expectedVersion, snapshot, checkpoint = null, receipt = null, events = [], commandUpdates = [], withdrawalRequests = [], withdrawalUpdates = [], status,
     now = Date.now(), workerLeaseMs = 60_000 }) {
     const transactionStarted = performance.now()
     const result = transaction(() => {
@@ -441,6 +462,19 @@ export function createPlayableSandboxStore(path) {
       }
       for (const update of commandUpdates) db.prepare('UPDATE commands SET status=?,acknowledgement_json=?,applied_tick=? WHERE command_id=? AND race_id=?')
         .run(update.status, json(update.acknowledgement), update.appliedTick, update.commandId, current.race_id)
+      for(const row of withdrawalRequests){
+        if(row.raceId!==current.race_id||!uuid(row.managerId)||!uuid(row.teamId)||!uuid(row.riderId)||!['voluntary','medical','mechanical'].includes(row.reason)||
+          !/^[A-Za-z0-9:_-]{1,128}$/.test(row.eventId)||!/^[a-f0-9]{64}$/.test(row.requestSha256)||!Number.isSafeInteger(row.applicationTick)||row.applicationTick<1)
+          throw new Error('Malformed persisted rider withdrawal request')
+        db.prepare(`INSERT INTO rider_withdrawal_requests(race_id,event_id,manager_id,team_id,rider_id,reason,request_sha256,application_tick,status)
+          VALUES(?,?,?,?,?,?,?,?, 'pending')`).run(current.race_id,row.eventId,row.managerId,row.teamId,row.riderId,row.reason,row.requestSha256,row.applicationTick)
+      }
+      for(const row of withdrawalUpdates){
+        if(!/^[A-Za-z0-9:_-]{1,128}$/.test(row.eventId)||!Number.isSafeInteger(row.appliedTick)||row.appliedTick<1)throw new Error('Malformed withdrawal application update')
+        const changed=db.prepare("UPDATE rider_withdrawal_requests SET status='applied',applied_tick=? WHERE race_id=? AND event_id=? AND status='pending'")
+          .run(row.appliedTick,current.race_id,row.eventId)
+        if(changed.changes!==1)throw new Error('Applied withdrawal lacks one durable pending request')
+      }
       return next
     })
     persistenceMetrics.transitions += 1
@@ -559,7 +593,7 @@ export function createPlayableSandboxStore(path) {
       }
       const unique = (rows, key) => new Set(rows.map(key)).size === rows.length
       if (!Array.isArray(stageResults) || !unique(stageResults, x => `${x.stageId}:${x.riderId}`) ||
-          stageResults.some(x=>!uuid(x.stageId)||!uuid(x.riderId)||!uuid(x.teamId)||!['finished','dnf','dns','otl'].includes(x.status)||
+          stageResults.some(x=>!uuid(x.stageId)||!uuid(x.riderId)||!uuid(x.teamId)||!['finished','dnf','dns','otl','abandoned'].includes(x.status)||
             !Number.isSafeInteger(x.penaltySeconds)||x.penaltySeconds<0||x.status==='finished'&&(!Number.isSafeInteger(x.rank)||x.rank<1||!Number.isSafeInteger(x.elapsedSeconds)||x.elapsedSeconds<0)||
             x.status!=='finished'&&(x.rank!==null||x.elapsedSeconds!==null)) ||
           !Array.isArray(classifications) || !unique(classifications, x => `${x.classification}:${x.participantId}`) ||
@@ -610,11 +644,16 @@ export function createPlayableSandboxStore(path) {
     return { receiptSha256: row.receipt_sha256, result: clone(row.result_json), policyVersion: row.policy_version,
       finalizedAt: row.finalized_at, stageResults, classifications, balances, ledger }
   }
+  function withdrawalRequest(raceId,eventId){
+    const row=db.prepare('SELECT * FROM rider_withdrawal_requests WHERE race_id=? AND event_id=?').get(raceId,eventId)
+    return row?{raceId:row.race_id,eventId:row.event_id,managerId:row.manager_id,teamId:row.team_id,riderId:row.rider_id,reason:row.reason,
+      requestSha256:row.request_sha256,applicationTick:row.application_tick,status:row.status,appliedTick:row.applied_tick}:null
+  }
 
   return Object.freeze({ db, path: databasePath, close: () => db.close(), transaction,
     createManager, createManagers, managerByUsername, managerById, managers, managerBalance, verifyPassword, createSession, sessionManager, deleteSession,
     saveCampaign, freezeCampaignEvidence, campaign, campaignsForTour, copyTourPreparation, updatePreparation, claimWorker, assertWorker, releaseWorker, persistTransition,
-    campaignControl, tourCampaignsForSummary, eventBounds, insertCommand, pendingCommands, commandsAtTick, commandsForManager, commandHistory, readEvents, tickEvidence, recordEvents, commandSequenceState, updateCommandAck, finalizeRace, resultSummary,
+    campaignControl, tourCampaignsForSummary, eventBounds, insertCommand, pendingCommands, commandsAtTick, commandsForManager, commandHistory, readEvents, tickEvidence, recordEvents, commandSequenceState, updateCommandAck, finalizeRace, resultSummary,withdrawalRequest,
     persistenceDiagnostics: () => ({ ...persistenceMetrics }) })
 }
 

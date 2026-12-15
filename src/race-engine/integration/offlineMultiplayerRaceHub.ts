@@ -158,6 +158,8 @@ export class OfflineMultiplayerRaceHub {
     const latest=state?.latestTick
     const latestEvents=[...(latest?.separations??[]).map((event:any)=>({kind:'split',raceSecond:event.raceSecond,kilometre:event.kilometre})),
       ...(latest?.contacts??[]).map((event:any)=>({kind:'contact',raceSecond:event.atSecond,kilometre:event.atKm})),
+      ...(latest?.withdrawalEvents??[]).map((event:any)=>({kind:'abandonment',raceSecond:event.raceSecond,kilometre:event.kilometre??null,
+        riderId:event.riderId,reason:event.reason})),
       ...(latest?.incidentEvents??[]).map((event:any)=>({kind:event.kind,raceSecond:event.raceSecond,kilometre:event.kilometre??null}))]
       .map((event,sourceOrder)=>({...event,sourceOrder}))
       .sort((left,right)=>left.raceSecond-right.raceSecond||left.sourceOrder-right.sourceOrder)
@@ -214,6 +216,8 @@ export class OfflineMultiplayerRaceHub {
     const rider=this.rosterById.get(request.riderId)
     if(!rider||!client!.teamIds.includes(rider.teamId))return this.reject(client!,request.commandId,'rider_not_owned_or_unknown')
     if(this.currentSnapshot.status!=='running')return this.reject(client!,request.commandId,'race_not_running')
+    if(!this.currentSnapshot.groups.some(group=>group.riders.some(row=>row.riderId===request.riderId)))
+      return this.reject(client!,request.commandId,'rider_not_active_in_physical_state')
     const tick=this.currentSnapshot.completedTicks
     const ack=Object.freeze({commandId:request.commandId,clientId,sequence:null,status:'queued' as const,reason:null,applicationTick:tick})
     this.pending.push({client:client!,request:clone(request),digest,applicationTick:tick})

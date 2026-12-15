@@ -53,7 +53,7 @@ export function buildPlayableTourConditionCarryover({ tourId, sourceSchedule, ta
     'physical finishers disagree with finalized finished/OTL stage results')
   const rows = riders.map(rider => {
     const result = results.get(rider.riderId)
-    fail(result && result.teamId === rider.teamId && ['finished', 'dnf', 'otl', 'dns'].includes(result.status),
+    fail(result && result.teamId === rider.teamId && ['finished', 'dnf', 'otl', 'dns', 'abandoned'].includes(result.status),
       'stage result identity or status is invalid')
     const physicalFinish = physical.get(rider.riderId)
     fail((result.status === 'finished' || result.status === 'otl') === !!physicalFinish,

@@ -136,18 +136,27 @@ test('playable archive checkpoints retain complete tick evidence once in the ord
   } finally { rmSync(dir,{recursive:true,force:true}) }
 })
 
-test('playable store v1 to v3 persistence-contract migration preserves existing race state', () => {
+test('playable store v1 to v4 lifecycle migration preserves existing race state and extends result statuses', () => {
   const { dir, path } = fixture()
   let store
   try {
     store=createPlayableSandboxStore(path)
     store.createManager({managerId:id(1),username:'manager-a',password:'Local-Playtest-A-2026!',teamId:id(11),displayName:'Manager A'})
     store.saveCampaign({raceId:id(21),stageId:id(22),runId:id(23),status:'prepared',schedule:{stage:1},preparation:{selections:{keep:[id(31)]}}})
-    store.db.prepare("UPDATE project_identity SET schema_version='uranius_local_playable_v1' WHERE singleton=1").run()
+    store.db.exec(`ALTER TABLE stage_results RENAME TO stage_results_new;
+      CREATE TABLE stage_results (race_id TEXT NOT NULL REFERENCES campaign(race_id),stage_id TEXT NOT NULL,rider_id TEXT NOT NULL,team_id TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('finished','dnf','dns','otl')),rank INTEGER,elapsed_seconds INTEGER,penalty_seconds INTEGER NOT NULL,
+        PRIMARY KEY(race_id,stage_id,rider_id),UNIQUE(race_id,stage_id,rank));
+      INSERT INTO stage_results SELECT race_id,stage_id,rider_id,team_id,status,rank,elapsed_seconds,penalty_seconds FROM stage_results_new;
+      DROP TABLE stage_results_new;`)
+    store.db.prepare('INSERT INTO stage_results VALUES(?,?,?,?,?,?,?,?)').run(id(21),id(22),id(31),id(11),'finished',1,100,0)
+    store.db.prepare("UPDATE project_identity SET schema_version='uranius_local_playable_v3' WHERE singleton=1").run()
     store.close();store=createPlayableSandboxStore(path)
-    assert.equal(store.db.prepare('SELECT schema_version FROM project_identity WHERE singleton=1').get().schema_version,'uranius_local_playable_v3')
+    assert.equal(store.db.prepare('SELECT schema_version FROM project_identity WHERE singleton=1').get().schema_version,'uranius_local_playable_v4')
     assert.deepEqual(store.campaign(id(21)).preparation,{selections:{keep:[id(31)]}})
     assert.equal(store.managers().length,1)
+    assert.equal(store.db.prepare('SELECT status FROM stage_results WHERE race_id=?').get(id(21)).status,'finished')
+    store.db.prepare('INSERT INTO stage_results VALUES(?,?,?,?,?,?,?,?)').run(id(21),id(22),id(32),id(11),'abandoned',null,null,0)
   } finally { store?.close();rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:100}) }
 })
 
