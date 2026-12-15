@@ -2698,3 +2698,11 @@ node .bk6-test-build\legacy-hashes.mjs
 node .uranius-local\compare-ts-for-review.mjs
 git diff --check
 ```
+
+## 2026-12-15 post-fix 100-rider acceptance rerun
+
+Because the archive-checkpoint and fenced in-flight transition changes affect the persistent race path, the 100-rider/150-km scenario was rerun on the fixed source with acceptance artifact retention enabled. It completed **713 ticks**, classified **100/100**, recorded **six splits**, and had zero contacts, incidents, OTLs or DNFs. The ordinary receipt passed independent BK6 audit and mandatory deterministic replay. Restart recovery at tick **352** took **8,096.4 ms**. AI tactical commands applied: **786**.
+
+Measured results: end-to-end generation/play **282,781.9 ms**; BK6 tick-call mean/peak **199.8 / 53,174.1 ms**; tick API peak **55,497.7 ms**; checkpoint generation **67,722.1 ms**; transition persistence **48,081.2 ms**; receipt **96,636,601 B**; complete tick journal **93,010,383 B**; final checkpoint **4,103,446 B**; SQLite+WAL **344,774,704 B**; sampled RSS/heap **2,234.5 / 1,603.6 MiB**. The report in the retained directory binds this run to completed receipt SHA-256 `ee443e403f9e220c358fcb9cc6ff3d45adf8578cad59d4aade67aaf89813ee89` and physical receipt hash `afb14bcf436615e0`.
+
+Raw local evidence is retained under `.uranius-local/professional-field-100-dc3a8b03-2af9-4130-bfb3-f53a6edec8d7/`, including SQLite/WAL, and `acceptance-result.json`; it is ignored local test data, not a production or hosted artifact. The prior 100-rider result is superseded for current source. The 150-rider run remains queued for post-fix revalidation; 200-rider evidence was already collected after the source persistence changes and is not being repeated.
