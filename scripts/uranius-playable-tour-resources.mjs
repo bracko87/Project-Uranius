@@ -96,7 +96,14 @@ export function buildPlayableTourResourceCarryover({tourId,sourceSchedule,target
     stageResults.every(x=>ids.includes(x.riderId)&&['finished','otl','dnf','dns','abandoned'].includes(x.status)),
     'sporting results do not exactly cover the physical starters')
   const resultById=new Map(stageResults.map(row=>[row.riderId,row]))
-  const classifiedPhysical=new Set(sourceReceipt.classification.map(row=>row.riderId))
+  if(sourceEvidence.individualTimeTrial){
+    const physicalStatus=new Map(sourceReceipt.classification.map(row=>[row.riderId,row.status]))
+    fail(physicalStatus.size===ids.length&&ids.every(id=>{
+      const status=physicalStatus.get(id),result=resultById.get(id)?.status
+      return status==='finished'&&result==='finished'||status==='withdrawn'&&result==='abandoned'||status==='dnf'&&result==='dnf'
+    }),'ITT finish, withdrawal and DNF states differ between audited receipt and stage ledger')
+  }
+  const classifiedPhysical=new Set(sourceReceipt.classification.filter(row=>!sourceEvidence.individualTimeTrial||row.status==='finished').map(row=>row.riderId))
   fail(sourceReceipt.classification.every(row=>ids.includes(row.riderId)),'physical classification contains an unknown rider')
   for(const id of ids) fail(classifiedPhysical.has(id)===(resultById.get(id).status==='finished'||resultById.get(id).status==='otl'),
     `physical and sporting completion differ for ${id}`)

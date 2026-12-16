@@ -5,6 +5,7 @@ import { validateStageInput } from '../src/race-engine/validation/validateStageI
 import { COMBINED_FULL_SCALE_POLICY, COMBINED_CROSSWIND_ECHELON_POLICY, expandCombinedFullScaleArchivedCheckpoint,
   type CombinedFullScaleEvidence, type CombinedFullScaleCheckpoint, type CombinedFullScaleArchivedCheckpoint } from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import { BK6_DEFAULT_EFFORT_MODEL } from '../src/race-engine/simulation/bk6TacticalCommandContract'
+import { createBK6ITTStartSchedule } from '../src/race-engine/simulation/bk6IndividualTimeTrialContract'
 import { DEFAULT_ECHELON_REVIEW_POLICY } from '../src/race-engine/simulation/echelonFormation'
 import { calculateStageProfileCategory } from '../src/race-engine/simulation/stageProfileCategory'
 import { createAuthoritativeOfflineRaceSession, type AuthoritativeOfflineRaceSession } from '../src/race-engine/integration/authoritativeOfflineRaceSession'
@@ -20,6 +21,7 @@ export const PLAYABLE_TEAM_POOL = Object.freeze(Array.from({ length: 20 }, (_, i
 export const PLAYABLE_MANAGERS = Object.freeze([id(9001), id(9002)])
 export const PLAYABLE_SCENARIOS = Object.freeze({
   quick: Object.freeze({ name: 'Quick mixed single-day playtest', distanceKm: 4, minimumDistanceKm: 4, maximumDistanceKm: 4 }),
+  itt: Object.freeze({ name: 'Short staggered individual time trial', distanceKm: 4, minimumDistanceKm: 4, maximumDistanceKm: 4 }),
   flat: Object.freeze({ name: 'Flat road race', distanceKm: 100, minimumDistanceKm: 100, maximumDistanceKm: 250 }),
   mountain: Object.freeze({ name: 'Mountain road race', distanceKm: 160, minimumDistanceKm: 100, maximumDistanceKm: 250 }),
   mixed: Object.freeze({ name: 'Mixed-terrain road race', distanceKm: 140, minimumDistanceKm: 100, maximumDistanceKm: 250 }),
@@ -39,9 +41,8 @@ export type PlayableScenario = keyof typeof PLAYABLE_SCENARIOS
 export function resolvePlayableScenario(value: string | undefined, requestedDistance: string | undefined) {
   const scenario = (value ?? 'quick') as PlayableScenario
   if (!Object.hasOwn(PLAYABLE_SCENARIOS, scenario)) {
-    if (value === 'itt') throw new Error('Individual time trials are not admitted: the current BK6 race path has no staggered-start time-trial contract.')
     if (value === 'multistage') throw new Error('Interactive multistage races are not admitted yet; use the verified offline three-stage accounting command.')
-    throw new Error('URANIUS_PLAYABLE_SCENARIO must be quick, flat, mountain, or mixed')
+    throw new Error('URANIUS_PLAYABLE_SCENARIO must be quick, itt, flat, mountain, or mixed')
   }
   const policy = PLAYABLE_SCENARIOS[scenario]
   const distanceKm = requestedDistance === undefined || requestedDistance === '' ? policy.distanceKm : Number(requestedDistance)
@@ -51,6 +52,10 @@ export function resolvePlayableScenario(value: string | undefined, requestedDist
 }
 
 function courseForScenario(scenario: PlayableScenario, distanceKm: number) {
+  if (scenario === 'itt') return {
+    profilePoints: [{ kilometre: 0, elevationMetres: 95 }, { kilometre: distanceKm, elevationMetres: 95 }],
+    materialSegments: [{ fromKm: 0, toKm: distanceKm, surface: 'asphalt' }], corners: [], wetFromSecond: 1800,
+  }
   if (scenario === 'quick') return {
     profilePoints: [{ kilometre: 0, elevationMetres: 120 }, { kilometre: 0.8, elevationMetres: 120 },
       { kilometre: 1.8, elevationMetres: 250 }, { kilometre: 2.8, elevationMetres: 70 },
@@ -103,6 +108,7 @@ export function playableRoster(teamIds: readonly string[] = PLAYABLE_TEAM_POOL) 
 export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId: string; runId: string; ownerByTeam: Record<string,string>;
   selections: Record<string,readonly string[]>; scheduleDate: string; scenario?: string; distanceKm?: number; teamIds?: readonly string[];
   physicalMode?:'bk3'|'bk4'; riderLifecycleEnabled?:boolean; repairKitRiderId?:string;
+  individualTimeTrial?:boolean;
   incident?:Readonly<{incidentId:string;riderId:string;helperRiderId:string|null;onsetSecond:number;repairSeconds:number;energyLossPoints:number}>;
   conditionByRider?: Readonly<Record<string, Readonly<{ fatigueAtNextStart: number; energyAtNextStart: number }>>>;
   resourceOpeningByRider?: Readonly<Record<string, Readonly<{energyGelUnits:number;repairKitUnits?:number;equipmentCondition:Readonly<Record<string,number>>}>>> }>): CombinedFullScaleEvidence {
@@ -184,6 +190,8 @@ export function buildPlayableEvidence(input: Readonly<{ raceId: string; stageId:
       helperRiderId:input.incident!.helperRiderId,onsetSecond:input.incident!.onsetSecond,repairSeconds:input.incident!.repairSeconds,
       energyLossPoints:input.incident!.energyLossPoints}}:{}),
     stage,
+    ...(input.individualTimeTrial ? { individualTimeTrial:createBK6ITTStartSchedule({riderIds:selected.map(rider=>rider.riderId),
+      startIntervalSeconds:30,tickSeconds:stage.settings.tickSeconds}) } : {}),
     openingWeather: { authority: 'stage_weather_snapshot', source: provenance, condition: 'clear', summary: null,
       averageTemperatureC: 14, minimumTemperatureC: 13, maximumTemperatureC: 15, windSpeedKmh: 18, precipitationMm: 0,
       hostCity: null, countryCode: null, directionalWind: { scope: 'synthetic_constant_bearing', courseBearingDegrees: 0, windFromDegrees: 90 },

@@ -8,7 +8,9 @@ test('playable course selection admits quick, flat, mountain and mixed road prof
   assert.deepEqual(runtime.resolvePlayableScenario(undefined,undefined),{
     scenario:'quick',distanceKm:4,name:'Quick mixed single-day playtest',
   })
-  assert.throws(()=>runtime.resolvePlayableScenario('itt',undefined),/no staggered-start time-trial contract/)
+  assert.deepEqual(runtime.resolvePlayableScenario('itt',undefined),{
+    scenario:'itt',distanceKm:4,name:'Short staggered individual time trial',
+  })
   assert.throws(()=>runtime.resolvePlayableScenario('multistage',undefined),/multistage races are not admitted/)
   assert.throws(()=>runtime.resolvePlayableScenario('__proto__',undefined),/URANIUS_PLAYABLE_SCENARIO must be/)
   assert.throws(()=>runtime.resolvePlayableScenario('flat','99'),/100\.\.250/)
@@ -16,10 +18,10 @@ test('playable course selection admits quick, flat, mountain and mixed road prof
   const selections=Object.fromEntries(runtime.PLAYABLE_TEAMS.map((team,index)=>[
     team,runtime.playableRoster().filter(row=>row.teamId===team).slice(0,2).map(row=>row.riderId),
   ]))
-  const cases=[['quick',4],['flat',100],['mountain',160],['mixed',140]]
+  const cases=[['quick',4],['flat',100],['mountain',160],['mixed',140],['itt',4]]
   for(const [scenario,distanceKm] of cases){
     const evidence=runtime.buildPlayableEvidence({raceId:id(9300),stageId:id(9301),runId:id(9399),ownerByTeam:owners,
-      selections,scheduleDate:'2026-12-13',scenario,distanceKm})
+      selections,scheduleDate:'2026-12-13',scenario,distanceKm,individualTimeTrial:scenario==='itt',riderLifecycleEnabled:scenario==='itt'})
     const stage=evidence.stage
     assert.equal(stage.stageFormat,'road_race')
     assert.equal(stage.distanceKm,distanceKm)
@@ -32,6 +34,8 @@ test('playable course selection admits quick, flat, mountain and mixed road prof
     assert.equal(evidence.echelon.roadWidthSegments[0].fromKm,0)
     assert.equal(evidence.echelon.roadWidthSegments.at(-1).toKm,distanceKm)
     assert.ok(evidence.weatherIntervals.length>=2)
+    assert.equal(!!evidence.individualTimeTrial,scenario==='itt')
+    if(scenario==='itt')assert.equal(evidence.individualTimeTrial.startIntervalSeconds,30)
     if(scenario==='quick') assert.deepEqual(stage.profilePoints.map(point=>point.elevationMetres),[120,120,250,70,70,85])
     if(scenario==='flat') assert.equal(new Set(stage.profilePoints.map(point=>point.elevationMetres)).size,1)
     if(scenario==='mountain') assert.ok(Math.max(...stage.profilePoints.map(point=>point.elevationMetres))-

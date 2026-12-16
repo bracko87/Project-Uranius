@@ -46,9 +46,21 @@ export function buildPlayableTourConditionCarryover({ tourId, sourceSchedule, ta
   fail(Array.isArray(riders) && riders.length >= 1 && Array.isArray(stageResults) &&
     stageResults.length === riders.length && new Set(stageResults.map(row => row.riderId)).size === riders.length,
     'stage result roster does not exactly match the frozen starters')
-  const physical = new Map(sourceReceipt.classification.map(row => [row.riderId, row]))
+  const individualTimeTrial=!!sourceEvidence.individualTimeTrial
+  // ITT receipt rows retain their native elapsed-time schema. Normalize only
+  // the local lookup used by this shared accounting formula; the bound source
+  // receipt and its digest remain untouched.
+  const physical = new Map(sourceReceipt.classification.filter(row=>!individualTimeTrial||row.status==='finished')
+    .map(row => [row.riderId, individualTimeTrial?{...row,finishTimeSeconds:row.elapsedSeconds}:row]))
+  if(individualTimeTrial){
+    const recorded=new Map(sourceReceipt.classification.map(row=>[row.riderId,row.status]))
+    fail(recorded.size===sourceReceipt.classification.length&&recorded.size===riders.length&&riders.every(r=>{
+      const status=recorded.get(r.riderId),result=stageResults.find(row=>row.riderId===r.riderId)?.status
+      return status==='finished'&&result==='finished'||status==='withdrawn'&&result==='abandoned'||status==='dnf'&&result==='dnf'
+    }),'ITT finish, withdrawal and DNF states differ between audited receipt and stage ledger')
+  }
   const results = new Map(stageResults.map(row => [row.riderId, row]))
-  fail(physical.size === sourceReceipt.classification.length && physical.size === riders.filter(r =>
+  fail(physical.size === (individualTimeTrial?sourceReceipt.classification.filter(row=>row.status==='finished').length:sourceReceipt.classification.length) && physical.size === riders.filter(r =>
     ['finished', 'otl'].includes(results.get(r.riderId)?.status)).length,
     'physical finishers disagree with finalized finished/OTL stage results')
   const rows = riders.map(rider => {

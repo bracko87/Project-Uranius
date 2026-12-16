@@ -40,7 +40,9 @@ export function buildPlayableSandboxResults({ evidence, receipt, managerByTeam, 
   }
   if(lifecycleEnabled&&riders.some(r=>((receipt.riderLifecycle.statusByRider[r.riderId]==='withdrawn')!==withdrawalByRider.has(r.riderId))))
     throw new Error('Terminal withdrawn riders do not match the receipt withdrawal history')
-  const physical = [...receipt.classification].sort((a,b) => a.rank-b.rank)
+  const physical = (evidence.individualTimeTrial
+    ? receipt.classification.filter(row=>row.status==='finished').map(row=>({...row,finishTimeSeconds:row.elapsedSeconds}))
+    : receipt.classification).slice().sort((a,b) => a.rank-b.rank)
   if (new Set(physical.map(x => x.riderId)).size !== physical.length || physical.some((row,index) => !byId.has(row.riderId) || row.rank !== index+1 ||
       !Number.isFinite(row.finishTimeSeconds) || row.finishTimeSeconds < 0)) throw new Error('Physical classification is incomplete, duplicated, or outside the frozen roster')
   let sportingById = null

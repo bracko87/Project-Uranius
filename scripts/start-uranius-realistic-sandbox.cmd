@@ -19,8 +19,9 @@ echo 9. Realistic mixed-distance AI field-scale race
 echo 10. Realistic 400 km three-stage tour versus deterministic AI (100/160/140 km)
 echo 11. Quick three-stage tour versus AI with an audited BK4 incident and repair
 echo 12. Quick three-stage tour versus AI with player-controlled audited abandonment
-echo Individual time trials are not yet admitted.
-set /p "URANIUS_SCENARIO_CHOICE=Choose 1-12:"
+echo 13. Short standalone individual time trial versus AI
+echo 14. Three-stage AI tour with a staggered individual time-trial stage
+set /p "URANIUS_SCENARIO_CHOICE=Choose 1-14:"
 
 if "%URANIUS_SCENARIO_CHOICE%"=="1" set URANIUS_PLAYABLE_SCENARIO=flat
 if "%URANIUS_SCENARIO_CHOICE%"=="2" set URANIUS_PLAYABLE_SCENARIO=mountain
@@ -34,6 +35,8 @@ if "%URANIUS_SCENARIO_CHOICE%"=="9" set URANIUS_PLAYABLE_SCENARIO=mixed
 if "%URANIUS_SCENARIO_CHOICE%"=="10" set URANIUS_PLAYABLE_SCENARIO=tour3-realistic
 if "%URANIUS_SCENARIO_CHOICE%"=="11" set URANIUS_PLAYABLE_SCENARIO=tour3-incident
 if "%URANIUS_SCENARIO_CHOICE%"=="12" set URANIUS_PLAYABLE_SCENARIO=tour3-abandon
+if "%URANIUS_SCENARIO_CHOICE%"=="13" set URANIUS_PLAYABLE_SCENARIO=itt
+if "%URANIUS_SCENARIO_CHOICE%"=="14" set URANIUS_PLAYABLE_SCENARIO=tour3-itt
 set URANIUS_PLAYABLE_OPPONENT_MODE=managers
 if "%URANIUS_SCENARIO_CHOICE%"=="5" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
 if "%URANIUS_SCENARIO_CHOICE%"=="7" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
@@ -42,6 +45,8 @@ if "%URANIUS_SCENARIO_CHOICE%"=="9" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
 if "%URANIUS_SCENARIO_CHOICE%"=="10" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
 if "%URANIUS_SCENARIO_CHOICE%"=="11" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
 if "%URANIUS_SCENARIO_CHOICE%"=="12" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
+if "%URANIUS_SCENARIO_CHOICE%"=="13" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
+if "%URANIUS_SCENARIO_CHOICE%"=="14" set URANIUS_PLAYABLE_OPPONENT_MODE=ai
 if not defined URANIUS_PLAYABLE_SCENARIO (
   echo Invalid choice. No server started.
   exit /b 2
