@@ -25,7 +25,7 @@ export function createPlayableSandboxStore(path) {
   mkdirSync(dirname(databasePath), { recursive: true })
   const db = new DatabaseSync(databasePath)
   const persistenceMetrics = { transitions: 0, snapshotSerializationMs: 0, snapshotBytes: 0, checkpointSerializationMs: 0,
-    checkpointHashMs: 0, checkpointBytes: 0, lastCheckpointBytes: 0, receiptSerializationMs: 0, receiptBytes: 0, eventSerializationMs: 0,
+    checkpointHashMs: 0, checkpointBytes: 0, lastCheckpointBytes: 0, receiptSerializationMs: 0, receiptHashMs:0, receiptBytes: 0, eventSerializationMs: 0,
     eventBytes: 0, sqliteTransactionMs: 0, campaignReads: 0, campaignReadMs: 0, campaignJsonBytesCloned: 0,
     tourReads: 0, tourReadMs: 0, tourJsonBytesCloned: 0 }
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;')
@@ -442,7 +442,9 @@ export function createPlayableSandboxStore(path) {
         receiptJson = json(receipt)
         persistenceMetrics.receiptSerializationMs += performance.now() - receiptStarted
         persistenceMetrics.receiptBytes += Buffer.byteLength(receiptJson, 'utf8')
+        const receiptHashStarted=performance.now()
         receiptHash = digest(receiptJson)
+        persistenceMetrics.receiptHashMs+=performance.now()-receiptHashStarted
       }
       db.prepare(`UPDATE campaign SET status=?,state_version=?,snapshot_json=?,checkpoint_json=COALESCE(?,checkpoint_json),
         checkpoint_sha256=COALESCE(?,checkpoint_sha256),receipt_json=COALESCE(?,receipt_json),receipt_sha256=COALESCE(?,receipt_sha256),updated_at=? WHERE race_id=?`)
@@ -458,8 +460,12 @@ export function createPlayableSandboxStore(path) {
         if(typeof verificationCandidate.receipt?.evidenceSha256!=='string')invalid.push('physical_evidence_digest')
         if(!/^[0-9a-f]{16}$/.test(verificationCandidate.receipt?.hash??''))invalid.push('physical_receipt_hash')
         if(invalid.length)throw new Error(`Deferred verification candidate is not bound to the completed frozen race (${invalid.join(',')})`)
-        const receiptText=json(verificationCandidate.receipt)
-        const receiptSha256=digest(receiptText),jobId=`${current.race_id}:${receiptSha256}`
+        const receiptStarted=performance.now(),receiptText=json(verificationCandidate.receipt)
+        persistenceMetrics.receiptSerializationMs+=performance.now()-receiptStarted
+        persistenceMetrics.receiptBytes+=Buffer.byteLength(receiptText,'utf8')
+        const receiptHashStarted=performance.now(),receiptSha256=digest(receiptText)
+        persistenceMetrics.receiptHashMs+=performance.now()-receiptHashStarted
+        const jobId=`${current.race_id}:${receiptSha256}`
         const priorJob=db.prepare('SELECT job_id,candidate_receipt_sha256 FROM verification_jobs WHERE race_id=?').get(current.race_id)
         if(priorJob&&(priorJob.job_id!==jobId||priorJob.candidate_receipt_sha256!==receiptSha256))
           throw new Error('Conflicting final verification job already exists')

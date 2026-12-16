@@ -196,6 +196,7 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   let runtime = null, storeWorker = null, runtimeEventCursor = 0
   const verificationWorkers=new Map()
   const verificationRescheduleRequested=new Set()
+  const verificationMetrics=new Map()
   let stopping=false
   const executionMetrics = { ticks: 0, physicalTickMs: 0, checkpointGenerationMs: 0, snapshotProjectionMs: 0,
     transitionPersistenceMs: 0, maximumCheckpointBytes: 0, maximumPhysicalTickMs: 0, maximumTickApiMs: 0 }
@@ -258,7 +259,7 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   function scheduleVerification(raceIdForJob) {
     if(verificationWorkers.has(raceIdForJob)){verificationRescheduleRequested.add(raceIdForJob);return verificationWorkers.get(raceIdForJob)}
     const source=`const {parentPort,workerData}=require('node:worker_threads');
-      (async()=>{let store=null,job=null,phase='worker_start';try{
+      (async()=>{let store=null,job=null,phase='worker_start',auditDurationMs=null;try{
         const {createPlayableSandboxStore}=await import(workerData.storeModuleUrl);
         store=createPlayableSandboxStore(workerData.databasePath);
         phase='claim';
@@ -268,11 +269,13 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
         if(workerData.failFirstAttempt&&job.attempts===1){phase='runtime_load';throw new Error('Injected local acceptance runtime-load fault')}
         const runtime=await import(workerData.runtimeUrl);
         phase='audit';
+        const auditStarted=require('node:perf_hooks').performance.now();
         runtime.auditPlayablePhysicalReceipt(job.evidence,job.receipt);
+        auditDurationMs=require('node:perf_hooks').performance.now()-auditStarted;
         phase='publish';
         store.completeVerificationJob({raceId:job.raceId,jobId:job.jobId,receiptSha256:job.receiptSha256,
           evidenceSha256:job.evidenceSha256,receiptHash:job.expectedReceiptHash});
-        parentPort.postMessage({kind:'verified'});
+        parentPort.postMessage({kind:'verified',auditDurationMs});
       }catch(error){
         const integrity=phase==='claim'&&error instanceof Error&&error.message.includes('Persisted verification inputs failed integrity checks');
         const failureClass=phase==='audit'||integrity?'evidence_rejected':'technical_retryable';
@@ -280,7 +283,7 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
         let persisted=false;
         try{if(store&&job){store.failVerificationJob({raceId:job.raceId,jobId:job.jobId,errorCode,failureClass});persisted=true}
           else if(store){store.failQueuedVerificationJob({raceId:workerData.raceId,errorCode,failureClass});persisted=true}}catch{}
-        parentPort.postMessage({kind:'failed',failureClass,persisted});
+        parentPort.postMessage({kind:'failed',failureClass,persisted,auditDurationMs});
       }
       finally{store?.close()}})();`
     const worker=new Worker(source,{eval:true,workerData:{databasePath,raceId:raceIdForJob,
@@ -289,8 +292,10 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
       failFirstAttempt:verificationWorkerFailFirstAttemptForAcceptance}})
     verificationWorkers.set(raceIdForJob,worker)
     worker.on('message',message=>{
-      if(message?.kind==='verified')void afterVerification(raceIdForJob).catch(()=>log('Verified receipt finalization is queued for safe local recovery.'))
+      if(message?.kind==='verified'){verificationMetrics.set(raceIdForJob,{auditAndReplayMs:message.auditDurationMs});
+        void afterVerification(raceIdForJob).catch(()=>log('Verified receipt finalization is queued for safe local recovery.'))}
       else if(message?.kind==='failed'){
+        if(Number.isFinite(message.auditDurationMs))verificationMetrics.set(raceIdForJob,{auditAndReplayMs:message.auditDurationMs})
         if(!message.persisted){try{const job=store.verificationJob(raceIdForJob);if(job?.status==='running')store.failVerificationJob({raceId:raceIdForJob,
           jobId:job.jobId,errorCode:'verification_worker_failed',failureClass:message.failureClass==='evidence_rejected'?'evidence_rejected':'technical_retryable'})}catch{}}
         log(message.failureClass==='evidence_rejected'
@@ -811,7 +816,8 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   }
   return Object.freeze({server,store,address:`http://127.0.0.1:${actualPort}`,credentials:Object.freeze(initialCredentials),
     scenario:Object.freeze({name:scenarioName,distanceKm,playbackIntervalMs}),
-    diagnostics:()=>({execution:{...executionMetrics},persistence:store.persistenceDiagnostics()}),
+    diagnostics:()=>({execution:{...executionMetrics},persistence:store.persistenceDiagnostics(),
+      verification:Object.fromEntries(verificationMetrics)}),
     readCampaign:()=>store.campaign(raceId),readRuntime:()=>runtime?Object.freeze({...runtime,owner:Object.freeze({...runtime.owner,
       readVerifiedReceipt:()=>{const current=store.campaign(raceId);return current?.verificationJob?.status==='verified'?current.receipt:runtime.owner.readVerifiedReceipt()}})}):null,
     close})

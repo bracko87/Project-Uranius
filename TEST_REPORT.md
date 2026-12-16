@@ -2817,4 +2817,14 @@ SQLite schema v6 records a constrained failure class. Worker startup, runtime lo
 
 Focused acceptance: async, HTTP and store suites **14/14**; the test includes an injected first-attempt runtime-load failure, restart before retry, retry authorization, repeated requests, second full audit/replay, and no duplicate ledger/balance effects. Rehashed altered classification evidence remains permanently rejected and its retry request returns 409. The v5-to-v6 migration preserves legacy race/result rows and classifies old failures conservatively. Playable AI/OTL tour, BK4 incident tour, standalone/multistage ITT, abandonment and concurrent-session tests passed. Sandbox runtime/UI bundle build passed. Full 37-suite matrix, professional-distance ITT and final full-distance benchmark matrix remain outstanding; no full-distance race or Grand Tour was repeated. Owner acceptance remains **338/338**; checklist remains **49/60**.
 
-FV-04 profile remains open: receipt serialization and terminal SQLite commit are synchronous; independent audit/replay runs off-thread. The local worker is recoverable across server restart, but not a distributed worker guarantee. Synthetic rewards remain disclosed; original financial policy is not implemented.
+FV-04 profile, all values from the same serial 4 km quick-AI acceptance on this worktree (20/50/100/150/200 riders; each completed physical race, independent audit and mandatory replay):
+
+| Riders | Final tick HTTP | Terminal SQLite/persist | Receipt JSON serialization | Worker audit + replay | Slowest state poll | Sampled peak RSS | Receipt / DB+WAL |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 20 | 74.59 ms | 9.25 ms | 2.37 ms | 250.11 ms | 6.41 ms | 127.3 MiB | 796,022 / 5,574,328 B |
+| 50 | 135.93 ms | 15.26 ms | 4.93 ms | 714.30 ms | 11.04 ms | 185.2 MiB | 1,822,974 / 14,298,488 B |
+| 100 | 383.70 ms | 41.33 ms | 9.03 ms | 1,734.55 ms | 100.72 ms | 273.1 MiB | 3,349,580 / 22,675,488 B |
+| 150 | 415.98 ms | 69.36 ms | 11.66 ms | 3,863.10 ms | 111.03 ms | 374.4 MiB | 4,981,225 / 28,738,096 B |
+| 200 | 423.30 ms | 63.57 ms | 13.04 ms | 6,004.56 ms | 84.61 ms | 430.0 MiB | 6,657,729 / 45,032,192 B |
+
+The audit column is measured inside the worker around `auditCombinedFullScaleReceipt`, which includes deterministic replay; terminal response-to-verified wall time was 6.43 seconds at 200 riders. Terminal receipt serialization, SHA-256 and SQLite commit remain on the tick request thread. The measurements show no material pause for this short fixture, so no speculative storage redesign was made. They do **not** close realistic-distance 100–200 rider responsiveness: the 200-rider/180 km historical run's terminal audit was over nine minutes before offloading, and the new architecture has not yet been profiled on that full receipt. The full 20/50/100/150/200 quick-field matrix and 50-rider three-stage quick tour passed with this version; all 45 continuing GC riders were classified after 5 actual OTL exclusions in this run. Local worker recovery is not a distributed durability claim.
