@@ -3,8 +3,8 @@ import { mkdirSync } from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-export const PLAYABLE_STORE_VERSION = 'uranius_local_playable_v5'
-const PREVIOUS_PLAYABLE_STORE_VERSIONS = ['uranius_local_playable_v1','uranius_local_playable_v2','uranius_local_playable_v3','uranius_local_playable_v4']
+export const PLAYABLE_STORE_VERSION = 'uranius_local_playable_v6'
+const PREVIOUS_PLAYABLE_STORE_VERSIONS = ['uranius_local_playable_v1','uranius_local_playable_v2','uranius_local_playable_v3','uranius_local_playable_v4','uranius_local_playable_v5']
 export const LOCAL_PROJECT_ID = 'uranius-local-sandbox'
 const digest = value => createHash('sha256').update(value, 'utf8').digest('hex')
 const json = value => JSON.stringify(value)
@@ -89,6 +89,7 @@ export function createPlayableSandboxStore(path) {
       candidate_receipt_json TEXT NOT NULL, candidate_receipt_sha256 TEXT NOT NULL,
       expected_receipt_hash TEXT NOT NULL, evidence_sha256 TEXT NOT NULL,
       attempts INTEGER NOT NULL DEFAULT 0, phase TEXT NOT NULL, error_code TEXT,
+      failure_class TEXT CHECK(failure_class IS NULL OR failure_class IN ('technical_retryable','evidence_rejected')),
       updated_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS commands_race_tick_idx ON commands(race_id,submitted_tick);
@@ -151,6 +152,13 @@ export function createPlayableSandboxStore(path) {
           INSERT INTO stage_results SELECT race_id,stage_id,rider_id,team_id,status,rank,elapsed_seconds,penalty_seconds FROM stage_results_before_abandonment;
           DROP TABLE stage_results_before_abandonment; COMMIT; PRAGMA foreign_keys=ON;`)
       }catch(error){try{db.exec('ROLLBACK; PRAGMA foreign_keys=ON;')}catch{};db.close();throw error}
+    }
+    const verificationColumns=db.prepare('PRAGMA table_info(verification_jobs)').all().map(row=>row.name)
+    if(!verificationColumns.includes('failure_class')){
+      db.exec("ALTER TABLE verification_jobs ADD COLUMN failure_class TEXT CHECK(failure_class IS NULL OR failure_class IN ('technical_retryable','evidence_rejected'))")
+      // Old failures were not classified. Treat them conservatively as evidence
+      // failures so a schema upgrade never makes previously rejected evidence retryable.
+      db.exec("UPDATE verification_jobs SET failure_class='evidence_rejected' WHERE status='failed'")
     }
     // Campaign, receipt, command and checkpoint rows are retained byte-for-byte.
     db.prepare('UPDATE project_identity SET schema_version=? WHERE singleton=1 AND project_id=? AND schema_version=?')
@@ -237,9 +245,9 @@ export function createPlayableSandboxStore(path) {
     })
   }
   function verificationJob(raceId) {
-    const row=db.prepare('SELECT job_id,status,candidate_receipt_sha256,evidence_sha256,attempts,phase,error_code,updated_at FROM verification_jobs WHERE race_id=?').get(raceId)
+    const row=db.prepare('SELECT job_id,status,candidate_receipt_sha256,evidence_sha256,attempts,phase,error_code,failure_class,updated_at FROM verification_jobs WHERE race_id=?').get(raceId)
     return row?{jobId:row.job_id,status:row.status,receiptSha256:row.candidate_receipt_sha256,evidenceSha256:row.evidence_sha256,
-      attempts:row.attempts,phase:row.phase,errorCode:row.error_code,updatedAt:row.updated_at}:null
+      attempts:row.attempts,phase:row.phase,errorCode:row.error_code,failureClass:row.failure_class,updatedAt:row.updated_at}:null
   }
   function campaign(raceId = null) {
     const started = performance.now()
@@ -715,9 +723,9 @@ export function createPlayableSandboxStore(path) {
       const campaignRow=db.prepare('SELECT status,evidence_json,evidence_sha256 FROM campaign WHERE race_id=?').get(raceId)
       if(!campaignRow||campaignRow.status!=='completed'||!campaignRow.evidence_json||digest(campaignRow.evidence_json)!==campaignRow.evidence_sha256||
         digest(job.candidate_receipt_json)!==job.candidate_receipt_sha256)throw new Error('Persisted verification inputs failed integrity checks')
-      const changed=db.prepare("UPDATE verification_jobs SET status='running',phase='independent_audit_and_replay',attempts=attempts+1,error_code=NULL,updated_at=? WHERE race_id=? AND status='queued'").run(now,raceId)
+      const changed=db.prepare("UPDATE verification_jobs SET status='running',phase='independent_audit_and_replay',attempts=attempts+1,error_code=NULL,failure_class=NULL,updated_at=? WHERE race_id=? AND status='queued'").run(now,raceId)
       if(changed.changes!==1)return null
-      return {jobId:job.job_id,raceId,receiptSha256:job.candidate_receipt_sha256,expectedReceiptHash:job.expected_receipt_hash,
+      return {jobId:job.job_id,raceId,attempts:job.attempts+1,receiptSha256:job.candidate_receipt_sha256,expectedReceiptHash:job.expected_receipt_hash,
         evidenceSha256:job.evidence_sha256,evidence:clone(campaignRow.evidence_json),receipt:clone(job.candidate_receipt_json)}
     })
   }
@@ -729,7 +737,7 @@ export function createPlayableSandboxStore(path) {
         job.candidate_receipt_sha256!==receiptSha256||job.evidence_sha256!==evidenceSha256||campaignRow.evidence_sha256!==evidenceSha256||
         job.expected_receipt_hash!==receiptHash||digest(job.candidate_receipt_json)!==receiptSha256)
         throw new Error('Independent verification attestation does not match the durable job inputs')
-      const updated=db.prepare("UPDATE verification_jobs SET status='verified',phase='complete',error_code=NULL,updated_at=? WHERE race_id=? AND job_id=? AND status='running'").run(now,raceId,jobId)
+      const updated=db.prepare("UPDATE verification_jobs SET status='verified',phase='complete',error_code=NULL,failure_class=NULL,updated_at=? WHERE race_id=? AND job_id=? AND status='running'").run(now,raceId,jobId)
       if(updated.changes!==1)throw new Error('Verification job completion lost its durable claim')
       const saved=db.prepare('UPDATE campaign SET receipt_json=?,receipt_sha256=?,updated_at=? WHERE race_id=? AND receipt_json IS NULL')
         .run(job.candidate_receipt_json,receiptSha256,now,raceId)
@@ -737,22 +745,43 @@ export function createPlayableSandboxStore(path) {
       return verificationJob(raceId)
     })
   }
-  function failVerificationJob({raceId,jobId,errorCode='independent_verification_failed',now=Date.now()}) {
+  function failVerificationJob({raceId,jobId,errorCode='verification_worker_failed',failureClass='technical_retryable',now=Date.now()}) {
     if(!/^[a-z0-9_]{1,64}$/.test(errorCode))errorCode='independent_verification_failed'
+    if(!['technical_retryable','evidence_rejected'].includes(failureClass))throw new Error('Verification failure class is invalid')
     return transaction(()=>{
-      const changed=db.prepare("UPDATE verification_jobs SET status='failed',phase='failed',error_code=?,updated_at=? WHERE race_id=? AND job_id=? AND status='running'")
-        .run(errorCode,now,raceId,jobId)
+      const changed=db.prepare("UPDATE verification_jobs SET status='failed',phase='failed',error_code=?,failure_class=?,updated_at=? WHERE race_id=? AND job_id=? AND status='running'")
+        .run(errorCode,failureClass,now,raceId,jobId)
       if(changed.changes!==1)throw new Error('Only the active durable verification job may fail')
       return verificationJob(raceId)
     })
   }
-  function failQueuedVerificationJob({raceId,errorCode='verification_worker_failed',now=Date.now()}) {
+  function failQueuedVerificationJob({raceId,errorCode='verification_worker_failed',failureClass='technical_retryable',now=Date.now()}) {
     if(!/^[a-z0-9_]{1,64}$/.test(errorCode))errorCode='verification_worker_failed'
+    if(!['technical_retryable','evidence_rejected'].includes(failureClass))throw new Error('Verification failure class is invalid')
     return transaction(()=>{
-      const changed=db.prepare("UPDATE verification_jobs SET status='failed',phase='failed',error_code=?,updated_at=? WHERE race_id=? AND status='queued'")
-        .run(errorCode,now,raceId)
+      const changed=db.prepare("UPDATE verification_jobs SET status='failed',phase='failed',error_code=?,failure_class=?,updated_at=? WHERE race_id=? AND status='queued'")
+        .run(errorCode,failureClass,now,raceId)
       if(changed.changes!==1)throw new Error('Only a queued durable verification job may be failed before claim')
       return verificationJob(raceId)
+    })
+  }
+  function retryVerificationJob({raceId,expectedJobId,now=Date.now()}) {
+    return transaction(()=>{
+      const row=db.prepare('SELECT job_id,status,candidate_receipt_json,candidate_receipt_sha256,expected_receipt_hash,evidence_sha256,failure_class FROM verification_jobs WHERE race_id=?').get(raceId)
+      if(!row)throw new Error('Race has no durable verification job')
+      if(expectedJobId!==row.job_id)throw new Error('Verification retry references a stale job identity')
+      if(['queued','running','verified'].includes(row.status))return {...verificationJob(raceId),duplicate:true}
+      if(row.status!=='failed'||row.failure_class!=='technical_retryable')throw new Error('Evidence-rejected verification cannot be retried')
+      if(digest(row.candidate_receipt_json)!==row.candidate_receipt_sha256)
+        throw new Error('Failed verification candidate receipt digest is invalid')
+      const campaignRow=db.prepare('SELECT status,evidence_json,evidence_sha256,receipt_json FROM campaign WHERE race_id=?').get(raceId)
+      if(!campaignRow||campaignRow.status!=='completed'||campaignRow.receipt_json!==null||!campaignRow.evidence_json||
+        digest(campaignRow.evidence_json)!==campaignRow.evidence_sha256||campaignRow.evidence_sha256!==row.evidence_sha256)
+        throw new Error('Failed verification frozen evidence is invalid or already published')
+      const changed=db.prepare("UPDATE verification_jobs SET status='queued',phase='retry_queued',error_code=NULL,failure_class=NULL,updated_at=? WHERE race_id=? AND job_id=? AND status='failed' AND failure_class='technical_retryable'")
+        .run(now,raceId,row.job_id)
+      if(changed.changes!==1)throw new Error('Verification retry lost its durable state transition')
+      return {...verificationJob(raceId),duplicate:false}
     })
   }
   function queuedVerificationJobs(){return db.prepare("SELECT race_id FROM verification_jobs WHERE status='queued' ORDER BY updated_at,race_id").all().map(row=>row.race_id)}
@@ -766,7 +795,7 @@ export function createPlayableSandboxStore(path) {
     createManager, createManagers, managerByUsername, managerById, managers, managerBalance, verifyPassword, createSession, sessionManager, deleteSession,
     saveCampaign, freezeCampaignEvidence, campaign, campaignsForTour, copyTourPreparation, updatePreparation, claimWorker, assertWorker, releaseWorker, persistTransition,
     campaignControl, tourCampaignsForSummary, eventBounds, insertCommand, pendingCommands, commandsAtTick, commandsForManager, commandHistory, readEvents, tickEvidence, recordEvents, commandSequenceState, updateCommandAck, aiDecisionTrace,
-    verificationJob, recoverVerificationJobs, claimVerificationJob, completeVerificationJob, failVerificationJob, failQueuedVerificationJob,
+    verificationJob, recoverVerificationJobs, claimVerificationJob, completeVerificationJob, failVerificationJob, failQueuedVerificationJob, retryVerificationJob,
     queuedVerificationJobs, finalizeRace, resultSummary,withdrawalRequest,
     persistenceDiagnostics: () => ({ ...persistenceMetrics }) })
 }

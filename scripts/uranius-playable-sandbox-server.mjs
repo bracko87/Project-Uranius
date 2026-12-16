@@ -65,6 +65,7 @@ function assertEnvironment() {
 export async function startPlayableSandboxServer({ port=4179, databasePath=join(root,'.uranius-local','sandbox.sqlite'), webRoot=join(root,'.uranius-local','web'),
   log=console.log, now=()=>Date.now(), workerLeaseMs=120_000, scenarioName=process.env.URANIUS_PLAYABLE_SCENARIO??'quick',
   requestedDistance=process.env.URANIUS_PLAYABLE_DISTANCE_KM, playbackIntervalMs=0, verificationWorkerTestDelayMs=0,
+  verificationWorkerFailFirstAttemptForAcceptance=false,
   opponentMode=process.env.URANIUS_PLAYABLE_OPPONENT_MODE??(scenarioName==='quick-ai'?'ai':'managers'),
   tourTimeLimitPercent=process.env.URANIUS_PLAYABLE_TOUR_TIME_LIMIT_PERCENT===undefined?5:Number(process.env.URANIUS_PLAYABLE_TOUR_TIME_LIMIT_PERCENT),
   fieldSize=process.env.URANIUS_PLAYABLE_FIELD_SIZE===''?undefined:(process.env.URANIUS_PLAYABLE_FIELD_SIZE===undefined?undefined:Number(process.env.URANIUS_PLAYABLE_FIELD_SIZE)) }={}) {
@@ -98,6 +99,7 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     throw new Error('URANIUS_PLAYABLE_AUTOPLAY_MS must be 0 (manual) or 250..10000 milliseconds')
   if(!Number.isSafeInteger(verificationWorkerTestDelayMs)||verificationWorkerTestDelayMs<0||verificationWorkerTestDelayMs>5_000)
     throw new Error('Verification worker acceptance delay must be within 0..5000 milliseconds')
+  if(typeof verificationWorkerFailFirstAttemptForAcceptance!=='boolean')throw new Error('Verification worker acceptance failure flag must be boolean')
   const legacyRaceId=`00000000-0000-4000-8000-${String(9300+scenarioPolicy.index*10).padStart(12,'0')}`
   const isTour=scenarioName==='tour3'||scenarioName==='tour3-itt'||scenarioName==='tour3-abandon'||scenarioName==='tour3-incident'||scenarioName==='tour3-realistic'
   const baseRaceId=fieldSize===undefined?legacyRaceId:`00000000-0000-4000-8000-${String(isTour?23000+scenarioPolicy.index*100+fieldSize:10000+scenarioPolicy.index*300+fieldSize).padStart(12,'0')}`
@@ -193,6 +195,7 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
 
   let runtime = null, storeWorker = null, runtimeEventCursor = 0
   const verificationWorkers=new Map()
+  const verificationRescheduleRequested=new Set()
   let stopping=false
   const executionMetrics = { ticks: 0, physicalTickMs: 0, checkpointGenerationMs: 0, snapshotProjectionMs: 0,
     transitionPersistenceMs: 0, maximumCheckpointBytes: 0, maximumPhysicalTickMs: 0, maximumTickApiMs: 0 }
@@ -253,38 +256,57 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     }
   }
   function scheduleVerification(raceIdForJob) {
-    if(verificationWorkers.has(raceIdForJob))return verificationWorkers.get(raceIdForJob)
+    if(verificationWorkers.has(raceIdForJob)){verificationRescheduleRequested.add(raceIdForJob);return verificationWorkers.get(raceIdForJob)}
     const source=`const {parentPort,workerData}=require('node:worker_threads');
-      (async()=>{let store=null,job=null;try{
+      (async()=>{let store=null,job=null,phase='worker_start';try{
         const {createPlayableSandboxStore}=await import(workerData.storeModuleUrl);
         store=createPlayableSandboxStore(workerData.databasePath);
+        phase='claim';
         job=store.claimVerificationJob(workerData.raceId);
         if(!job){parentPort.postMessage({kind:'no_job'});return}
         if(workerData.delayMs)await new Promise(resolve=>setTimeout(resolve,workerData.delayMs));
+        if(workerData.failFirstAttempt&&job.attempts===1){phase='runtime_load';throw new Error('Injected local acceptance runtime-load fault')}
         const runtime=await import(workerData.runtimeUrl);
+        phase='audit';
         runtime.auditPlayablePhysicalReceipt(job.evidence,job.receipt);
+        phase='publish';
         store.completeVerificationJob({raceId:job.raceId,jobId:job.jobId,receiptSha256:job.receiptSha256,
           evidenceSha256:job.evidenceSha256,receiptHash:job.expectedReceiptHash});
         parentPort.postMessage({kind:'verified'});
       }catch(error){
-        try{if(store&&job)store.failVerificationJob({raceId:job.raceId,jobId:job.jobId,errorCode:'independent_audit_rejected'});
-          else if(store)store.failQueuedVerificationJob({raceId:workerData.raceId,errorCode:'verification_worker_failed'})}catch{}
-        parentPort.postMessage({kind:'failed'});
+        const integrity=phase==='claim'&&error instanceof Error&&error.message.includes('Persisted verification inputs failed integrity checks');
+        const failureClass=phase==='audit'||integrity?'evidence_rejected':'technical_retryable';
+        const errorCode=phase==='audit'?'independent_audit_rejected':integrity?'verification_input_integrity_rejected':'verification_worker_failed';
+        let persisted=false;
+        try{if(store&&job){store.failVerificationJob({raceId:job.raceId,jobId:job.jobId,errorCode,failureClass});persisted=true}
+          else if(store){store.failQueuedVerificationJob({raceId:workerData.raceId,errorCode,failureClass});persisted=true}}catch{}
+        parentPort.postMessage({kind:'failed',failureClass,persisted});
       }
       finally{store?.close()}})();`
     const worker=new Worker(source,{eval:true,workerData:{databasePath,raceId:raceIdForJob,
       storeModuleUrl:new URL('./uranius-playable-sandbox-store.mjs',import.meta.url).href,
-      runtimeUrl:new URL('../.uranius-local/runtime.mjs',import.meta.url).href,delayMs:verificationWorkerTestDelayMs}})
+      runtimeUrl:new URL('../.uranius-local/runtime.mjs',import.meta.url).href,delayMs:verificationWorkerTestDelayMs,
+      failFirstAttempt:verificationWorkerFailFirstAttemptForAcceptance}})
     verificationWorkers.set(raceIdForJob,worker)
     worker.on('message',message=>{
       if(message?.kind==='verified')void afterVerification(raceIdForJob).catch(()=>log('Verified receipt finalization is queued for safe local recovery.'))
-      else if(message?.kind==='failed')log('Independent physical verification failed; no results or settlement were published.')
+      else if(message?.kind==='failed'){
+        if(!message.persisted){try{const job=store.verificationJob(raceIdForJob);if(job?.status==='running')store.failVerificationJob({raceId:raceIdForJob,
+          jobId:job.jobId,errorCode:'verification_worker_failed',failureClass:message.failureClass==='evidence_rejected'?'evidence_rejected':'technical_retryable'})}catch{}}
+        log(message.failureClass==='evidence_rejected'
+          ?'Independent physical evidence was rejected; the job is not retryable and no results or settlement were published.'
+          :'Verification infrastructure failed; retry is available for this race and no results or settlement were published.')
+      }
     })
     worker.on('error',()=>log('Independent physical verification worker failed; final results remain blocked.'))
     worker.on('exit',code=>{
       verificationWorkers.delete(raceIdForJob)
       if(code!==0&&!stopping){try{const job=store.verificationJob(raceIdForJob);if(job?.status==='running')store.failVerificationJob({raceId:raceIdForJob,
-        jobId:job.jobId,errorCode:'verification_worker_interrupted'})}catch{}}
+        jobId:job.jobId,errorCode:'verification_worker_interrupted',failureClass:'technical_retryable'})}catch{}}
+      const current=store.verificationJob(raceIdForJob)
+      if(!stopping&&(verificationRescheduleRequested.has(raceIdForJob)||current?.status==='queued')){
+        verificationRescheduleRequested.delete(raceIdForJob);scheduleVerification(raceIdForJob)
+      }
     })
     return worker
   }
@@ -531,6 +553,18 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
       }
       const manager=store.sessionManager(parseCookie(request.headers.cookie),now())
       if (!manager) return json(response,401,{error:'local_login_required'})
+      if(method==='POST'&&url.pathname==='/api/verification/retry'){
+        const body=await bodyJson(request)
+        if(!exact(body,['expectedJobId'])||typeof body.expectedJobId!=='string')return json(response,400,{accepted:false,error:'invalid_verification_retry_request'})
+        if(!humanTeamsFor().includes(manager.teamId))return json(response,403,{accepted:false,error:'manager_not_authorized_for_race'})
+        let retried
+        try{retried=store.retryVerificationJob({raceId,expectedJobId:body.expectedJobId,now:now()})}
+        catch(error){const message=error instanceof Error?error.message:'retry_rejected'
+          const evidenceRejected=message.includes('Evidence-rejected')
+          return json(response,evidenceRejected?409:400,{accepted:false,error:evidenceRejected?'evidence_rejected':'verification_retry_rejected'})}
+        if(retried.status==='queued')scheduleVerification(raceId)
+        return json(response,200,{accepted:true,duplicate:retried.duplicate===true,verification:retried})
+      }
       if (method==='GET' && (url.pathname==='/api/state' || url.pathname==='/api/me')) {
         campaign=store.campaignControl(raceId)
         const prepared=campaign.preparation.selections??{},result=campaign.status==='completed'?store.resultSummary(raceId):null

@@ -136,7 +136,7 @@ test('playable archive checkpoints retain complete tick evidence once in the ord
   } finally { rmSync(dir,{recursive:true,force:true}) }
 })
 
-test('playable store v3 to v5 verification-job migration preserves existing race state and extends result statuses', () => {
+test('playable store v3 to v6 verification-job migration preserves existing race state and extends result statuses', () => {
   const { dir, path } = fixture()
   let store
   try {
@@ -152,11 +152,21 @@ test('playable store v3 to v5 verification-job migration preserves existing race
     store.db.prepare('INSERT INTO stage_results VALUES(?,?,?,?,?,?,?,?)').run(id(21),id(22),id(31),id(11),'finished',1,100,0)
     store.db.prepare("UPDATE project_identity SET schema_version='uranius_local_playable_v3' WHERE singleton=1").run()
     store.close();store=createPlayableSandboxStore(path)
-    assert.equal(store.db.prepare('SELECT schema_version FROM project_identity WHERE singleton=1').get().schema_version,'uranius_local_playable_v5')
+    assert.equal(store.db.prepare('SELECT schema_version FROM project_identity WHERE singleton=1').get().schema_version,'uranius_local_playable_v6')
     assert.deepEqual(store.campaign(id(21)).preparation,{selections:{keep:[id(31)]}})
     assert.equal(store.managers().length,1)
     assert.equal(store.db.prepare('SELECT status FROM stage_results WHERE race_id=?').get(id(21)).status,'finished')
     store.db.prepare('INSERT INTO stage_results VALUES(?,?,?,?,?,?,?,?)').run(id(21),id(22),id(32),id(11),'abandoned',null,null,0)
+    store.db.exec('ALTER TABLE verification_jobs DROP COLUMN failure_class')
+    const oldReceipt='{}',oldReceiptHash=createHash('sha256').update(oldReceipt,'utf8').digest('hex')
+    store.db.prepare(`INSERT INTO verification_jobs(race_id,job_id,status,candidate_receipt_json,candidate_receipt_sha256,
+      expected_receipt_hash,evidence_sha256,attempts,phase,error_code,updated_at) VALUES(?,?,'failed',?,?,?,?,1,'failed','independent_audit_rejected',1000)`)
+      .run(id(21),'legacy-v5-job',oldReceipt,oldReceiptHash,'1234567890abcdef','a'.repeat(64))
+    store.db.prepare("UPDATE project_identity SET schema_version='uranius_local_playable_v5' WHERE singleton=1").run()
+    store.close();store=createPlayableSandboxStore(path)
+    assert.equal(store.db.prepare('SELECT schema_version FROM project_identity WHERE singleton=1').get().schema_version,'uranius_local_playable_v6')
+    assert.equal(store.verificationJob(id(21)).failureClass,'evidence_rejected',
+      'unclassified legacy failures migrate conservatively and cannot become retryable')
   } finally { store?.close();rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:100}) }
 })
 
