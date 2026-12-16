@@ -426,7 +426,7 @@ export type CombinedFullScaleSessionState=Readonly<{
   waitingRiderIds:readonly string[];finishedRiderIds:readonly string[];withdrawnRiderIds:readonly string[]}>
 }>
 export type CombinedFullScaleCheckpoint=Readonly<{
- checkpointVersion:'043BL3B_bk6_tick_checkpoint_v1'|'043BL3C_bk6_tactical_checkpoint_v2'|'043AB03_bk6_lifecycle_checkpoint_v3'|'043AB03_bk6_lifecycle_tactical_checkpoint_v4';raceId:string;stageId:string;evidenceSha256:string
+ checkpointVersion:'043BL3B_bk6_tick_checkpoint_v1'|'043BL3C_bk6_tactical_checkpoint_v2'|'043AB03_bk6_lifecycle_checkpoint_v3'|'043AB03_bk6_lifecycle_tactical_checkpoint_v4'|'043ITT03_bk6_itt_checkpoint_v1'|'043ITT03_bk6_itt_tactical_checkpoint_v1';raceId:string;stageId:string;evidenceSha256:string
  completedTicks:number;nextTickSecond:number;runtime:Readonly<any>;checkpointSha256:string
 }>
 /** Local-store checkpoint envelope. Finalized tick evidence is held in the
@@ -519,7 +519,7 @@ type BK2Group={groupId:string;riderIds:string[];position:number;energy:Record<st
  crosswindExposure?:Record<string,number>;targetGroupId:string|null;pursuitEligibility?:BK2PursuitEligibility;finished:boolean}
 type BK6CoreResumeState={groups:BK2Group[];crosswindCooldown:[string,number][];finishedAt:Record<string,number>;
  terminalEnergy:Record<string,number>;usedIds:string[];ticks:any[];second:number;guard:number;incident:BK4Runtime|null;
- tacticalRuntime?:BK6TacticalRuntime;lifecycleRuntime?:BK6LifecycleRuntime}
+ tacticalRuntime?:BK6TacticalRuntime;lifecycleRuntime?:BK6LifecycleRuntime;startedRiderIds?:string[]}
 type BK2Slice=CombinedSlice&{groupId:string;riderIds:readonly string[];raceSecond:number}
 type BK3Context={readonly roadWidths:readonly RoadWidthSegment[];readonly echelonPolicy:EchelonReviewPolicy;readonly crosswindPolicy:CrosswindReviewPolicy;
  readonly equipmentAdjustments?:Readonly<Record<string,number>>;readonly tacticalRuntime?:BK6TacticalRuntime}
@@ -746,7 +746,7 @@ function crosswindCapabilityScores(e:CombinedMovementEvidence,ids:readonly strin
  return Object.fromEntries(pace.riderContributions.map(row=>[row.riderId,row.capabilityScore]))
 }
 function bk2Movement(e:CombinedMovementEvidence,caps:ReadonlyMap<string,number>,group:BK2Group,weather:DynamicRaceWeather,combined:DynamicRaceWeather,
-second:number,duration:number,boundaries:readonly number[],context?:BK3Context,extension?:BK4Runtime,compactWorkloadRefs=false){
+second:number,duration:number,boundaries:readonly number[],context?:BK3Context,extension?:BK4Runtime,compactWorkloadRefs=false,disableShelter=false){
  const roster=group.riderIds.slice().sort(),opening={...group.energy}
  const role=extension?.started&&extension.phase!=='complete'&&group.groupId===extension.affectedGroupId?'affected':
   extension?.started&&extension.phase!=='complete'&&group.groupId===extension.helperGroupId?'helper':undefined
@@ -768,7 +768,7 @@ second:number,duration:number,boundaries:readonly number[],context?:BK3Context,e
   }
   movement={slices:parked as any,nextDistanceKm:group.position,elapsedSeconds:duration,finished:false,averageSpeedKmh:0}
  }
- const slices=bk2Enrich(e,caps,roster,opening,movement.slices,weather,context,group.groupId,!!role&&group.riderIds.length===1)
+ const slices=bk2Enrich(e,caps,roster,opening,movement.slices,weather,context,group.groupId,disableShelter||!!role&&group.riderIds.length===1)
   const work=bk2Work(e,caps,roster,opening,slices,compactWorkloadRefs)
  return {movement:{...movement,slices},work,opening}
 }
@@ -1183,7 +1183,7 @@ function* iterateCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context
   const usedIds=new Set<string>(resume?.usedIds??groups.map(group=>group.groupId)),finishedAt:Record<string,number>=resume?{...resume.finishedAt}:{},
    terminalEnergy:Record<string,number>=resume?{...resume.terminalEnergy}:Object.fromEntries(ids.map(id=>[id,initial.riders[id].energy])),
    ticks:any[]=resume?structuredClone(resume.ticks):[];let second=resume?.second??0,guard=resume?.guard??0
- const startedRiderIds=new Set<string>(resume?(resume as any).startedRiderIds??groups.flatMap(group=>group.riderIds):firstITTEntries.map(entry=>entry.riderId))
+ const startedRiderIds=new Set<string>(resume?resume.startedRiderIds??groups.flatMap(group=>group.riderIds):firstITTEntries.map(entry=>entry.riderId))
  const hasUnstartedITTEntrants=()=>!!individualTimeTrial&&startedRiderIds.size<individualTimeTrial.entries.length
  const maximumTicks=extension?Math.ceil(e.stage.distanceKm*3600/e.stage.settings.minimumSpeedKmh/e.stage.settings.tickSeconds)+
   Math.ceil((extension.card.onsetSecond+extension.card.repairSeconds)/e.stage.settings.tickSeconds)+100:
@@ -1317,7 +1317,8 @@ function* iterateCombinedGroupPursuitCore(e:CombinedGroupPursuitEvidence,context
   const active=groups.filter(g=>!g.finished)
   const cooldownAtOpening=new Map(active.map(group=>[group.groupId,crosswindCooldown.get(group.groupId)??0]))
   if(context)for(const group of active)group.pursuitEligibility=pursuitEligibilityAt(base,weather,active,group,second,context)
-   const pre=active.map(g=>({group:g,...bk2Movement(base,caps,g,weather,combined,second,e.stage.settings.tickSeconds,boundaries,context,extension,compactWorkloadRefs)}))
+   const pre=active.map(g=>({group:g,...bk2Movement(base,caps,g,weather,combined,second,e.stage.settings.tickSeconds,boundaries,context,extension,compactWorkloadRefs,
+    !!individualTimeTrial)}))
    const schedule=individualTimeTrial?{processed:[],finalPaths:[],aliases:new Map<string,string>(),chained:false}:
     scheduleChronologicalContactPairs(pre,{base,caps,weather,combined,tickSecond:second,tickSeconds:e.stage.settings.tickSeconds,boundaries,
     context,extension,compactWorkloadRefs,usedIds,terminalEnergy,finishedAt,tickIncidentEvents,maximumContacts:topology.maximumContactsPerTick,
@@ -1862,7 +1863,6 @@ function createCombinedFullScalePhysicsSessionInternal(input:CombinedFullScaleEv
   return structuredClone(finalReceipt)
  }
    const checkpointValue=(includeHistory:boolean):CombinedFullScaleCheckpoint=>{
-   bk2Fail(!validated.individualTimeTrial,'ITT checkpoints are not yet supported; ITT-03 recovery auditing is required')
    bk2Fail(core===null,'a completed race does not need a resumable checkpoint')
    const snap=currentCapture?currentCapture(includeHistory):captured??openingState
    const incident=snap.incident?{...snap.incident,teams:[...snap.incident.teams.entries()]}:null
@@ -1871,8 +1871,10 @@ function createCombinedFullScalePhysicsSessionInternal(input:CombinedFullScaleEv
      decisions:tacticalRuntime!.decisions,appliedIds:[...tacticalRuntime!.appliedIds],sequenceIds:[...tacticalRuntime!.sequenceIds],riderTickKeys:[...tacticalRuntime!.riderTickKeys]}:undefined
     const runtimeState=checkpointJsonValue({groups:snap.groups,crosswindCooldown:snap.crosswindCooldown,finishedAt:snap.finishedAt,terminalEnergy:snap.terminalEnergy,
      usedIds:snap.usedIds,ticks:includeHistory?(snap.ticks??[]):[],guard:snap.guard??completedTicks,incident,randomState:{algorithm:'none' as const,version:1 as const},
-     ...(commandState?{tacticalCommands:commandState}:{}),...(lifecycleRuntime?{lifecycleRuntime}: {})})
-    const checkpointVersion:CombinedFullScaleCheckpoint['checkpointVersion']=lifecycleRuntime?
+     ...(commandState?{tacticalCommands:commandState}:{}),...(lifecycleRuntime?{lifecycleRuntime}: {}),
+     ...(validated.individualTimeTrial?{individualTimeTrial:{startedRiderIds:[...(snap.startedRiderIds??[...started])].sort()}}:{})})
+    const checkpointVersion:CombinedFullScaleCheckpoint['checkpointVersion']=validated.individualTimeTrial?
+     hasTacticalHistory?'043ITT03_bk6_itt_tactical_checkpoint_v1':'043ITT03_bk6_itt_checkpoint_v1':lifecycleRuntime?
      hasTacticalHistory?'043AB03_bk6_lifecycle_tactical_checkpoint_v4':'043AB03_bk6_lifecycle_checkpoint_v3':
      hasTacticalHistory?'043BL3C_bk6_tactical_checkpoint_v2':'043BL3B_bk6_tick_checkpoint_v1'
     const body={checkpointVersion,
@@ -1937,23 +1939,128 @@ function createCombinedFullScalePhysicsSessionInternal(input:CombinedFullScaleEv
 export function createCombinedFullScalePhysicsSession(input:CombinedFullScaleEvidence):CombinedFullScalePhysicsSession{
  return createCombinedFullScalePhysicsSessionInternal(input)
 }
+type BK6ITTAuditState=Readonly<{groups:BK2Group[];startedRiderIds:string[];finishedAt:Record<string,number>;
+ terminalEnergy:Record<string,number>;usedIds:string[];nextSecond:number;lifecycle?:BK6RiderLifecycleState;
+ terminalLifecycleEvents:readonly any[];withdrawalEvents:readonly any[]}>
+/** Independently rebuilds every staggered singleton path from frozen BK6 inputs.
+ * It does not invoke the race iterator or contact scheduler. */
+function auditBK6ITTChronology(e:CombinedFullScaleEvidence,ticks:readonly any[],withdrawalEvents:readonly any[],
+ terminalLifecycleEvents?:readonly any[],tacticalRecords:readonly BK6TacticalCommandRecord[]=[]):BK6ITTAuditState{
+ const validated=validateFullScale(e),schedule=validated.individualTimeTrial
+ bk2Fail(!!schedule&&e.physicalMode==='bk3'&&validated.context,'ITT chronology requires the frozen BK3 start schedule')
+ const v=validateBK2(bk3AsBK2(validated.base),BK6_TOPOLOGY),base=v.base,weather=v.weather,caps=v.caps,initial=v.initial,
+  context=validated.context!,combined=combineTimelines(base,weather,context.echelonPolicy.rotationDurationSeconds,2048),
+  ids=schedule!.entries.map(row=>row.riderId),started=new Set<string>(),finishedAt:Record<string,number>={},
+  terminalEnergy:Record<string,number>=Object.fromEntries(ids.map(id=>[id,initial.riders[id].energy])),positions:Record<string,number>={},
+  exposure:Record<string,number>={},crosswindExposure:Record<string,number>={},groups:BK2Group[]=[],usedIds=new Set<string>()
+ let lifecycle:BK6RiderLifecycleState|undefined=e.riderLifecycleVersion?createBK6RiderLifecycle(ids):undefined
+ let second=0
+ for(let index=0;index<ticks.length;index++){
+  const tick=ticks[index],tickStart=schedule!.entries.filter(row=>row.startRaceSecond===second&&!started.has(row.riderId)).map(row=>({
+   version:BK6_ITT_START_SCHEDULE_VERSION,riderId:row.riderId,startOrder:row.startOrder,raceSecond:second,positionKm:0,groupId:`itt:${row.riderId}`}))
+  const tickKeys=['contacts','elapsedSeconds','groups','individualStartEvents','raceSecond','separations',
+   ...(tick?.tacticalCommandIds?['tacticalCommandIds']:[]),...(tick?.lifecycleEvents?['lifecycleEvents']:[]),...(tick?.withdrawalEvents?['withdrawalEvents']:[])].sort()
+  bk2Fail(tick&&Object.keys(tick).sort().join(',')===tickKeys.join(',')&&tick.raceSecond===second&&Array.isArray(tick.groups)&&Array.isArray(tick.separations)&&tick.separations.length===0&&
+   Array.isArray(tick.contacts)&&tick.contacts.length===0&&eq(tick.individualStartEvents,tickStart),
+   `ITT tick ${index} has a missing, reordered or fabricated scheduled start/contact event`)
+  for(const entry of schedule!.entries.filter(row=>row.startRaceSecond===second&&!started.has(row.riderId))){
+   started.add(entry.riderId);const groupId=`itt:${entry.riderId}`;usedIds.add(groupId);positions[entry.riderId]=0;exposure[entry.riderId]=0;
+   crosswindExposure[entry.riderId]=0;groups.push({groupId,riderIds:[entry.riderId],position:0,energy:{[entry.riderId]:terminalEnergy[entry.riderId]},
+    exposure:{[entry.riderId]:0},crosswindExposure:{[entry.riderId]:0},targetGroupId:null,finished:false})
+  }
+  const withdrawals=(tick.withdrawalEvents??[]).slice()
+  bk2Fail(Array.isArray(tick.withdrawalEvents??[])&&withdrawals.every((event:any)=>event&&Object.keys(event).sort().join(',')===
+   'energy,eventId,groupId,positionKm,raceSecond,reason,riderId,teamId,tickIndex'&&event.tickIndex===index+1&&event.raceSecond===second&&
+   started.has(event.riderId)&&['voluntary','medical','mechanical'].includes(event.reason))&&
+   new Set(withdrawals.map((row:any)=>row.riderId)).size===withdrawals.length,'ITT withdrawal evidence is malformed or duplicated')
+  const lifecycleEvents=tick.lifecycleEvents??[]
+  if(lifecycle){
+   const expectedFinish=Object.keys(finishedAt).filter(id=>lifecycle!.statusByRider[id]==='active').sort(),expectedTransitions=[
+    ...expectedFinish.map(riderId=>({eventId:`finish-${e.stage.raceId}-${riderId}-${index+1}`,riderId,toStatus:'finished' as const,reason:null})),
+    ...withdrawals.map((row:any)=>({eventId:row.eventId,riderId:row.riderId,toStatus:'withdrawn' as const,reason:row.reason}))]
+    .sort((a,b)=>a.riderId.localeCompare(b.riderId))
+   const priorLength=lifecycle.events.length
+   lifecycle=applyBK6RiderLifecycleBoundary(lifecycle,{tickIndex:index+1,raceSecond:second,transitions:expectedTransitions})
+   const emitted=lifecycle.events.slice(priorLength)
+   bk2Fail(eq(lifecycleEvents,emitted),`ITT lifecycle boundary ${index+1} differs from independently reconstructed finish/withdrawal state`)
+  }else bk2Fail(!lifecycleEvents.length&&!withdrawals.length,'ITT withdrawal requires the versioned rider lifecycle contract')
+  for(const event of withdrawals){
+   const rider=e.stage.riders.find(row=>row.riderId===event.riderId),group=groups.find(row=>row.groupId===`itt:${event.riderId}`&&!row.finished)
+   bk2Fail(group&&event.groupId===group.groupId&&event.teamId===rider?.teamId&&event.positionKm===positions[event.riderId]&&
+    event.energy===terminalEnergy[event.riderId]&&event.eventId.length>0,
+    `ITT withdrawal ${event.riderId} is not supported by its physical opening state`)
+   groups.splice(groups.indexOf(group),1);delete positions[event.riderId];delete exposure[event.riderId];delete crosswindExposure[event.riderId]
+  }
+  const active=groups.filter(group=>!group.finished).slice().sort((a,b)=>a.groupId.localeCompare(b.groupId)),expectedRows:any[]=[]
+  bk2Fail(Array.isArray(tick.tacticalCommandIds??[])&&new Set(tick.tacticalCommandIds??[]).size===(tick.tacticalCommandIds??[]).length,
+   'ITT tick tactical command references are duplicated')
+  const effortByRider:Record<string,number>={}
+  const expectedCommandIds=tacticalRecords.filter(row=>row.applicationTick===index&&row.outcome.status==='applied').map(row=>row.commandId)
+  bk2Fail(eq(tick.tacticalCommandIds??[],expectedCommandIds),'ITT tick command references do not match independently validated applied commands')
+  for(const record of tacticalRecords.filter(row=>row.applicationTick===index&&row.outcome.status==='applied')){
+   effortByRider[record.riderId]=e.tacticalModel!.multiplier
+  }
+  for(const group of active){
+   const id=group.riderIds[0],opening={...group.energy},movementInput={...group,position:positions[id],energy:{[id]:terminalEnergy[id]},
+    exposure:{[id]:exposure[id]},crosswindExposure:{[id]:crosswindExposure[id]},targetGroupId:null,finished:false}
+   const localContext={...context,tacticalRuntime:{activeEffortByRider:effortByRider} as BK6TacticalRuntime}
+   movementInput.pursuitEligibility=pursuitEligibilityAt(base,weather,active,movementInput,second,localContext)
+   group.pursuitEligibility=movementInput.pursuitEligibility
+   const m=bk2Movement(base,caps,movementInput,weather,combined,second,e.stage.settings.tickSeconds,allSpatialBoundaries(base,context.roadWidths),localContext,
+    undefined,true,true),w=m.work,updatedExposure={...exposure},updatedCrosswind={...crosswindExposure}
+   for(const slice of m.movement.slices){updatedExposure[id]=slice.materialSurface==='asphalt'?0:(updatedExposure[id]??0)+slice.seconds
+    updatedCrosswind[id]=crosswindExposureStep(localContext,slice as BK2Slice,id,updatedCrosswind[id]??0)}
+   const toSecond=second+m.movement.elapsedSeconds,expected={groupId:group.groupId,riderIds:[id],pursuitTargetGroupId:null,fromSecond:second,toSecond,
+    fromKm:positions[id],toKm:m.movement.nextDistanceKm,slices:m.movement.slices,riders:w.rows,finished:m.movement.finished,splitAfter:null,
+    pursuitEligibility:movementInput.pursuitEligibility,crosswindCooldownUntilSecond:0,crosswindExposureAfterByRider:{[id]:updatedCrosswind[id]}}
+   expectedRows.push(expected)
+   const observed=tick.groups.find((row:any)=>row.groupId===group.groupId)
+   bk2Fail(observed&&eq(observed,expected),`ITT movement/workload row differs from independent BK6 movement reconstruction (${id}, tick ${index})`)
+   positions[id]=m.movement.nextDistanceKm;terminalEnergy[id]=w.after[id];group.position=positions[id];group.energy={[id]:terminalEnergy[id]};
+   group.exposure={[id]:updatedExposure[id]};group.crosswindExposure={[id]:updatedCrosswind[id]}
+   exposure[id]=updatedExposure[id];crosswindExposure[id]=updatedCrosswind[id]
+   if(m.movement.finished){group.finished=true;finishedAt[id]=toSecond}
+  }
+  bk2Fail(tick.groups.length===expectedRows.length,'ITT tick has missing, duplicated, merged or unknown rider movement rows')
+  const waiting=schedule!.entries.some(row=>!started.has(row.riderId)),elapsed=waiting?e.stage.settings.tickSeconds:
+   expectedRows.length?Math.max(...expectedRows.map(row=>row.toSecond-second)):e.stage.settings.tickSeconds
+  bk2Fail(tick.elapsedSeconds===elapsed&&elapsed>0,'ITT world tick elapsed time does not match scheduled starters and physical paths')
+  second+=elapsed
+ }
+ const actualWithdrawalEvents=ticks.flatMap((tick:any)=>tick.withdrawalEvents??[])
+ bk2Fail(eq(actualWithdrawalEvents,withdrawalEvents),'ITT withdrawal wrapper transcript differs from ordered tick evidence')
+ if(lifecycle&&terminalLifecycleEvents!==undefined){
+  const pendingFinish=Object.keys(finishedAt).filter(id=>lifecycle!.statusByRider[id]==='active').sort(),transitions=pendingFinish.map(riderId=>({
+   eventId:`finish-${e.stage.raceId}-${riderId}-${lifecycle!.tickIndex+1}`,riderId,toStatus:'finished' as const,reason:null}))
+  if(transitions.length)lifecycle=applyBK6RiderLifecycleBoundary(lifecycle,{tickIndex:lifecycle.tickIndex+1,raceSecond:second,transitions})
+  const expectedTerminal=lifecycle.events.filter(event=>event.tickIndex>ticks.length)
+  bk2Fail(eq(expectedTerminal,terminalLifecycleEvents),'ITT terminal lifecycle finish evidence is incorrect')
+ }
+ return {groups,startedRiderIds:[...started].sort(),finishedAt,terminalEnergy,usedIds:[...usedIds].sort(),nextSecond:second,lifecycle,
+  terminalLifecycleEvents:lifecycle?.events.filter(event=>event.tickIndex>ticks.length)??[],withdrawalEvents:actualWithdrawalEvents}
+}
 function validateCombinedFullScaleCheckpoint(e:CombinedFullScaleEvidence,checkpoint:CombinedFullScaleCheckpoint):BK6CoreResumeState{
- bk2Fail(!e.individualTimeTrial,'ITT checkpoint restoration requires the ITT-03 state validator')
  const rootKeys='checkpointSha256,checkpointVersion,completedTicks,evidenceSha256,nextTickSecond,raceId,runtime,stageId'
   bk2Fail(checkpoint&&Object.keys(checkpoint).sort().join(',')===rootKeys&&
    ['043BL3B_bk6_tick_checkpoint_v1','043BL3C_bk6_tactical_checkpoint_v2','043AB03_bk6_lifecycle_checkpoint_v3',
-    '043AB03_bk6_lifecycle_tactical_checkpoint_v4'].includes(checkpoint.checkpointVersion)&&
-   (!!e.riderLifecycleVersion===['043AB03_bk6_lifecycle_checkpoint_v3','043AB03_bk6_lifecycle_tactical_checkpoint_v4'].includes(checkpoint.checkpointVersion))&&
-   (checkpoint.checkpointVersion!=='043BL3C_bk6_tactical_checkpoint_v2'&&checkpoint.checkpointVersion!=='043AB03_bk6_lifecycle_tactical_checkpoint_v4'||!!e.tacticalAuthority),
+    '043AB03_bk6_lifecycle_tactical_checkpoint_v4','043ITT03_bk6_itt_checkpoint_v1','043ITT03_bk6_itt_tactical_checkpoint_v1'].includes(checkpoint.checkpointVersion)&&
+   (!!e.riderLifecycleVersion===['043AB03_bk6_lifecycle_checkpoint_v3','043AB03_bk6_lifecycle_tactical_checkpoint_v4',
+    '043ITT03_bk6_itt_checkpoint_v1','043ITT03_bk6_itt_tactical_checkpoint_v1'].includes(checkpoint.checkpointVersion))&&
+   (checkpoint.checkpointVersion!=='043BL3C_bk6_tactical_checkpoint_v2'&&checkpoint.checkpointVersion!=='043AB03_bk6_lifecycle_tactical_checkpoint_v4'&&
+    checkpoint.checkpointVersion!=='043ITT03_bk6_itt_tactical_checkpoint_v1'||!!e.tacticalAuthority)&&
+   (!!e.individualTimeTrial===['043ITT03_bk6_itt_checkpoint_v1','043ITT03_bk6_itt_tactical_checkpoint_v1'].includes(checkpoint.checkpointVersion)),
   'unsupported, incomplete or incompatible BK6 checkpoint envelope')
  const {checkpointSha256,...body}=checkpoint as any
  bk2Fail(checkpointSha256===deterministicHashValue(body),'BK6 checkpoint integrity digest does not match its contents')
  bk2Fail(checkpoint.raceId===e.stage.raceId&&checkpoint.stageId===e.stage.stageId&&
   checkpoint.evidenceSha256===deterministicHashValue(e),'BK6 checkpoint race/stage/input identity is incompatible')
   const runtime=checkpoint.runtime as any,baseRuntimeKeys=['crosswindCooldown','finishedAt','groups','guard','incident','randomState','terminalEnergy','ticks','usedIds'],
-  hasLifecycleCheckpoint=['043AB03_bk6_lifecycle_checkpoint_v3','043AB03_bk6_lifecycle_tactical_checkpoint_v4'].includes(checkpoint.checkpointVersion),
-  hasTacticalCheckpoint=['043BL3C_bk6_tactical_checkpoint_v2','043AB03_bk6_lifecycle_tactical_checkpoint_v4'].includes(checkpoint.checkpointVersion),
-  expectedRuntimeKeys=([...baseRuntimeKeys,...(hasTacticalCheckpoint?['tacticalCommands']:[]),...(hasLifecycleCheckpoint?['lifecycleRuntime']:[])]).sort().join(',')
+  hasLifecycleCheckpoint=['043AB03_bk6_lifecycle_checkpoint_v3','043AB03_bk6_lifecycle_tactical_checkpoint_v4',
+   '043ITT03_bk6_itt_checkpoint_v1','043ITT03_bk6_itt_tactical_checkpoint_v1'].includes(checkpoint.checkpointVersion),
+  hasTacticalCheckpoint=['043BL3C_bk6_tactical_checkpoint_v2','043AB03_bk6_lifecycle_tactical_checkpoint_v4','043ITT03_bk6_itt_tactical_checkpoint_v1'].includes(checkpoint.checkpointVersion),
+  isITTCheckpoint=['043ITT03_bk6_itt_checkpoint_v1','043ITT03_bk6_itt_tactical_checkpoint_v1'].includes(checkpoint.checkpointVersion),
+  expectedRuntimeKeys=([...baseRuntimeKeys,...(hasTacticalCheckpoint?['tacticalCommands']:[]),...(hasLifecycleCheckpoint?['lifecycleRuntime']:[]),
+   ...(isITTCheckpoint?['individualTimeTrial']:[])]).sort().join(',')
  bk2Fail(runtime&&Object.keys(runtime).sort().join(',')===expectedRuntimeKeys&&runtime.randomState?.algorithm==='none'&&
   runtime.randomState?.version===1,'BK6 checkpoint runtime state is incomplete or has unsupported random state')
  const ids=e.stage.riders.map(r=>r.riderId).sort(),idSet=new Set(ids)
@@ -2000,7 +2107,7 @@ function validateCombinedFullScaleCheckpoint(e:CombinedFullScaleEvidence,checkpo
      .sort((a:any,b:any)=>b.row.toSecond-a.row.toSecond)[0]
     const expectedPosition=index===0?0:previous?.row.toKm,expectedEnergy=index===0?
      e.stage.riders.find(rider=>rider.riderId===event.riderId)?.condition?.startingEnergy:previous?.work.tickTerminalEnergy??previous?.work.energy
-    bk2Fail(witness&&witness.groupId===(index===0?'g0':previous?.row.groupId)&&witness.raceSecond===tick.raceSecond&&
+    bk2Fail(witness&&witness.groupId===(e.individualTimeTrial?`itt:${event.riderId}`:index===0?'g0':previous?.row.groupId)&&witness.raceSecond===tick.raceSecond&&
      close(witness.positionKm,expectedPosition)&&close(witness.energy,expectedEnergy)&&(!previous||close(previous.row.toSecond,tick.raceSecond)),
      'BK6 checkpoint withdrawal is not supported by the preceding finalized physical boundary')
    }
@@ -2010,7 +2117,8 @@ function validateCombinedFullScaleCheckpoint(e:CombinedFullScaleEvidence,checkpo
   bk2Fail(eq(rebuilt,saved.state),'BK6 checkpoint lifecycle snapshot is not independently reconstructed from its finalized transition journal')
   checkpointLifecycle=structuredClone(saved)
  }
- bk2Fail(Array.isArray(runtime.groups)&&runtime.groups.length>0,'BK6 checkpoint has no authoritative topology')
+ bk2Fail(Array.isArray(runtime.groups)&&(runtime.groups.length>0||isITTCheckpoint&&runtime.individualTimeTrial?.startedRiderIds?.length>0),
+  'BK6 checkpoint has no authoritative topology')
  const groupIds=new Set<string>(),members:string[]=[],groupFinished:string[]=[]
  for(const group of runtime.groups){
   const groupKeys=Object.keys(group??{}).sort(),requiredGroupKeys='energy,exposure,finished,groupId,position,riderIds,targetGroupId'
@@ -2035,9 +2143,10 @@ function validateCombinedFullScaleCheckpoint(e:CombinedFullScaleEvidence,checkpo
  const finishedIds=runtime.finishedAt&&Object.keys(runtime.finishedAt),finishedSet=new Set<string>(finishedIds??[])
  const activeMembers=runtime.groups.filter((group:any)=>!group.finished).flatMap((group:any)=>group.riderIds)
  const withdrawnSet=new Set<string>(checkpointLifecycle?.state.events.filter(row=>row.toStatus==='withdrawn').map(row=>row.riderId)??[])
- const expectedActive=ids.filter((id:string)=>!finishedSet.has(id)&&!withdrawnSet.has(id))
+ const expectedActive=ids.filter((id:string)=>!finishedSet.has(id)&&!withdrawnSet.has(id)&&
+  (!isITTCheckpoint||runtime.individualTimeTrial.startedRiderIds.includes(id)))
  if(checkpointLifecycle){const pendingFinish=finishedIds.filter((id:string)=>checkpointLifecycle!.state.statusByRider[id]==='active'&&
-   close(runtime.finishedAt[id],checkpoint.nextTickSecond))
+   (isITTCheckpoint?runtime.finishedAt[id]<=checkpoint.nextTickSecond:close(runtime.finishedAt[id],checkpoint.nextTickSecond)))
   bk2Fail(eq(finishedIds.filter((id:string)=>!pendingFinish.includes(id)).sort(),Object.keys(checkpointLifecycle.state.statusByRider).filter(id=>
   checkpointLifecycle!.state.statusByRider[id]==='finished').sort())&&
   eq([...withdrawnSet].sort(),Object.keys(checkpointLifecycle.state.statusByRider).filter(id=>checkpointLifecycle!.state.statusByRider[id]==='withdrawn').sort()),
@@ -2046,7 +2155,8 @@ function validateCombinedFullScaleCheckpoint(e:CombinedFullScaleEvidence,checkpo
   eq(activeMembers.slice().sort(),expectedActive)&&new Set(members).size===members.length,
   `BK6 checkpoint active/finished topology does not conserve the frozen rider roster (active=${activeMembers.length}, expected=${expectedActive.length})`)
  bk2Fail(runtime.groups.filter((group:any)=>!group.finished).length<=COMBINED_FULL_SCALE_POLICY.maximumActiveGroups&&
-  runtime.groups.some((group:any)=>!group.finished),'BK6 checkpoint active topology is complete or exceeds its bound')
+  (runtime.groups.some((group:any)=>!group.finished)||isITTCheckpoint&&runtime.individualTimeTrial.startedRiderIds.length<ids.length),
+  'BK6 checkpoint active topology is complete or exceeds its bound')
  bk2Fail(runtime.finishedAt&&finishedIds.every((id:string)=>Number.isFinite(runtime.finishedAt[id])&&runtime.finishedAt[id]>0&&runtime.finishedAt[id]<=nextSecond),
   'BK6 checkpoint finish timestamps do not match finished group membership')
   bk2Fail(runtime.terminalEnergy&&Object.keys(runtime.terminalEnergy).sort().join(',')===ids.join(',')&&
@@ -2075,8 +2185,9 @@ function validateCombinedFullScaleCheckpoint(e:CombinedFullScaleEvidence,checkpo
   for(const event of tick.contacts??[])bk2Fail(runtime.usedIds.includes(event.followerGroupId)&&runtime.usedIds.includes(event.targetGroupId)&&
    runtime.usedIds.includes(event.mergedGroupId),'BK6 checkpoint contact history names an unknown group identity')
  }
-  const reconstructedUsedIds=new Set<string>(['g0'])
+  const reconstructedUsedIds=new Set<string>(isITTCheckpoint?[]:['g0'])
   for(const tick of runtime.ticks){
+   for(const event of tick.individualStartEvents??[])reconstructedUsedIds.add(event.groupId)
    for(const row of tick.groups??[]){reconstructedUsedIds.add(row.groupId);if(row.pursuitTargetGroupId)reconstructedUsedIds.add(row.pursuitTargetGroupId)}
    for(const event of tick.separations??[]){reconstructedUsedIds.add(event.sourceGroupId);reconstructedUsedIds.add(event.droppedGroupId)}
    for(const event of tick.contacts??[]){reconstructedUsedIds.add(event.followerGroupId);reconstructedUsedIds.add(event.targetGroupId);reconstructedUsedIds.add(event.mergedGroupId)}
@@ -2090,6 +2201,20 @@ function validateCombinedFullScaleCheckpoint(e:CombinedFullScaleEvidence,checkpo
   new Set(runtime.crosswindCooldown.map((entry:any)=>entry[0])).size===runtime.crosswindCooldown.length,
   'BK6 checkpoint crosswind cooldown ledger is malformed')
  const validated=validateFullScale(e)
+ let startedRiderIds:string[]|undefined
+ if(isITTCheckpoint){
+  const savedITT=runtime.individualTimeTrial
+  bk2Fail(savedITT&&Object.keys(savedITT).sort().join(',')==='startedRiderIds'&&Array.isArray(savedITT.startedRiderIds)&&
+   new Set(savedITT.startedRiderIds).size===savedITT.startedRiderIds.length&&savedITT.startedRiderIds.every((id:string)=>idSet.has(id)),
+   'ITT checkpoint starter activation ledger is malformed')
+  const audit=auditBK6ITTChronology(e,runtime.ticks,runtime.lifecycleRuntime?.events??[],undefined,runtime.tacticalCommands?.records??[])
+  bk2Fail(audit.nextSecond===checkpoint.nextTickSecond&&eq(audit.startedRiderIds,savedITT.startedRiderIds.slice().sort())&&
+   eq(audit.finishedAt,runtime.finishedAt)&&eq(audit.terminalEnergy,runtime.terminalEnergy)&&eq(audit.usedIds,runtime.usedIds.slice().sort())&&
+   eq(audit.groups.slice().sort((a,b)=>a.groupId.localeCompare(b.groupId)),runtime.groups.slice().sort((a:any,b:any)=>a.groupId.localeCompare(b.groupId)))&&
+   eq(audit.lifecycle,checkpointLifecycle?.state)&&runtime.crosswindCooldown.length===0,
+   'ITT checkpoint runtime state differs from independently reconstructed start, movement, lifecycle or energy history')
+  startedRiderIds=audit.startedRiderIds
+ }
  if(e.physicalMode==='bk3')bk2Fail(runtime.incident===null,'BK3 checkpoint cannot contain BK4 incident runtime')
  else bk2Fail(runtime.incident&&validated.runtime&&Array.isArray(runtime.incident.teams)&&eq(runtime.incident.card,validated.runtime.card)&&
   eq(runtime.incident.adjustments,validated.runtime.adjustments)&&
@@ -2165,7 +2290,8 @@ function validateCombinedFullScaleCheckpoint(e:CombinedFullScaleEvidence,checkpo
  }
  return structuredClone({groups:runtime.groups,crosswindCooldown:runtime.crosswindCooldown,finishedAt:runtime.finishedAt,
   terminalEnergy:runtime.terminalEnergy,usedIds:runtime.usedIds,ticks:runtime.ticks,second:checkpoint.nextTickSecond,guard:runtime.guard,
-  incident,...(tacticalRuntime?{tacticalRuntime}:{}),...(checkpointLifecycle?{lifecycleRuntime:checkpointLifecycle}:{})})
+  incident,...(tacticalRuntime?{tacticalRuntime}:{}),...(checkpointLifecycle?{lifecycleRuntime:checkpointLifecycle}:{}),
+  ...(startedRiderIds?{startedRiderIds}:{})})
 }
 export function restoreCombinedFullScalePhysicsSession(evidence:CombinedFullScaleEvidence,checkpoint:CombinedFullScaleCheckpoint):CombinedFullScalePhysicsSession{
  const frozen=structuredClone(evidence),resume=validateCombinedFullScaleCheckpoint(frozen,checkpoint)
@@ -4128,9 +4254,42 @@ export function auditCombinedIncidentEquipmentReceipt(e:CombinedIncidentEquipmen
 export function verifyCombinedIncidentEquipmentReplay(e:CombinedIncidentEquipmentEvidence,r:CombinedIncidentEquipmentReceipt){
   try{auditCombinedIncidentEquipmentReceipt(e,r);return eq(r,runCombinedIncidentEquipmentPhysicalStage(e))}catch{return false}
 }
+function auditCombinedFullScaleITTReceipt(e:CombinedFullScaleEvidence,r:CombinedFullScaleReceipt):true{
+ const validated=validateFullScale(e),base=validated.base
+ bk2Fail(e.individualTimeTrial&&e.physicalMode==='bk3'&&r&&r.receiptVersion==='043BK6_ITT_physical_receipt_v1',
+  'versioned BK6 ITT evidence and receipt are required')
+ const receiptKeys=['accountingAllowed','classification','classificationSha256','echelonTicks','evidence','evidenceSha256','hash','hostedWriteAllowed',
+  'official','physicalMode','receiptVersion','sportingAllowed','terminalEnergy','ticks','riderLifecycle','terminalLifecycleEvents','withdrawalEvents',
+  ...(r?.tacticalCommands?['tacticalCommands']:[])].sort()
+ bk2Fail(Object.keys(r).sort().join(',')===receiptKeys.join(',')&&r.physicalMode==='bk3'&&r.official===false&&r.hostedWriteAllowed===false&&
+  r.sportingAllowed===false&&r.accountingAllowed===false&&eq(r.evidence,e)&&r.evidenceSha256===deterministicHashValue(e)&&
+  r.hash===deterministicHashValue({receiptVersion:r.receiptVersion,evidenceSha256:r.evidenceSha256,physicalMode:r.physicalMode,ticks:r.ticks,
+   classification:r.classification,classificationSha256:r.classificationSha256,terminalEnergy:r.terminalEnergy,echelonTicks:r.echelonTicks,
+   ...(r.tacticalCommands?{tacticalCommands:r.tacticalCommands}:{}),riderLifecycle:r.riderLifecycle,
+   withdrawalEvents:r.withdrawalEvents,terminalLifecycleEvents:r.terminalLifecycleEvents,official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}),
+  'BK6 ITT receipt envelope, evidence binding, authority or digest is invalid')
+ bk2Fail(Array.isArray(r.ticks)&&r.ticks.length>0&&eq(r.echelonTicks,bk6EchelonReferences(r.ticks)),
+  'BK6 ITT receipt omits physical ticks or has invalid compact formation references')
+ if(r.tacticalCommands)auditTacticalRecords(e,r.tacticalCommands.records,r.ticks.length)
+ else bk2Fail(r.ticks.every((tick:any)=>!(tick.tacticalCommandIds?.length)),
+  'ITT tick refers to tactical commands but the receipt omits its command transcript')
+ const audit=auditBK6ITTChronology(e,r.ticks,r.withdrawalEvents??[],r.terminalLifecycleEvents??[],r.tacticalCommands?.records??[])
+ bk2Fail(eq(r.terminalEnergy,audit.terminalEnergy)&&eq(r.riderLifecycle,audit.lifecycle)&&
+  eq(r.withdrawalEvents,audit.withdrawalEvents)&&eq(r.terminalLifecycleEvents,audit.terminalLifecycleEvents),
+  'BK6 ITT receipt terminal energy or lifecycle ledger differs from independent reconstruction')
+ const finishes=Object.keys(audit.finishedAt).map(riderId=>({riderId,finishRaceSecond:audit.finishedAt[riderId]}))
+ const classification=buildBK6ITTClassification(e.individualTimeTrial!,finishes).map(row=>({...row,
+  status:audit.lifecycle?.statusByRider[row.riderId]==='withdrawn'?'withdrawn':row.status,energy:audit.terminalEnergy[row.riderId]}))
+ bk2Fail(eq(r.classification,classification)&&r.classificationSha256===deterministicHashValue(classification),
+  'BK6 ITT elapsed-time classification differs from audited physical finishes and scheduled starts')
+ const commands=r.tacticalCommands?.records.map(({outcome:_,...command}:any)=>({...command,expectedRevision:command.requested.expectedRevision}))??[]
+ const replay=replayCombinedFullScaleSession(e,commands,r.withdrawalEvents??[])
+ bk2Fail(eq(r,replay),'independent BK6 ITT audit passed but mandatory deterministic replay differs')
+ return true
+}
 export function auditCombinedFullScaleReceipt(e:CombinedFullScaleEvidence,r:CombinedFullScaleReceipt):true{
+ if(e?.individualTimeTrial)return auditCombinedFullScaleITTReceipt(e,r)
  const validated=validateFullScale(e)
- bk2Fail(!e.individualTimeTrial,'ITT physical receipts require the independent ITT-03 auditor')
  const receiptKeys=['accountingAllowed','classification','classificationSha256','echelonTicks','evidence','evidenceSha256','hash','hostedWriteAllowed',
   'official','physicalMode','receiptVersion','sportingAllowed','terminalEnergy','ticks',...(e.physicalMode==='bk4'?['equipmentAdjustments','incidentEvents']:[]),
   ...(r?.tacticalCommands?['tacticalCommands']:[]),...(e.riderLifecycleVersion?['riderLifecycle','terminalLifecycleEvents','withdrawalEvents']:[])].sort()

@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import type {StageInput,StageWeatherInput} from '../src/race-engine/domain/StageInput'
 import {BK6_DEFAULT_EFFORT_MODEL,type BK6TacticalCommandSubmission} from '../src/race-engine/simulation/bk6TacticalCommandContract'
 import {COMBINED_CROSSWIND_ECHELON_POLICY,COMBINED_FULL_SCALE_POLICY,auditCombinedFullScaleReceipt,
- createCombinedFullScalePhysicsSession,runCombinedFullScalePhysicalStage,type CombinedFullScaleEvidence} from
+ createCombinedFullScalePhysicsSession,restoreCombinedFullScalePhysicsSession,runCombinedFullScalePhysicalStage,type CombinedFullScaleEvidence} from
  '../src/race-engine/simulation/combinedSurfacePhysicalStage'
+import {deterministicHashValue} from '../src/race-engine/simulation/canonicalSerialization'
 import {createBK6ITTStartSchedule} from '../src/race-engine/simulation/bk6IndividualTimeTrialContract'
 import {DEFAULT_CROSSWIND_REVIEW_POLICY} from '../scripts/uranius-crosswind-separation-review'
 import {DEFAULT_ECHELON_REVIEW_POLICY} from '../src/race-engine/simulation/echelonFormation'
@@ -94,19 +95,76 @@ for(const rider of riders){
 const deterministicReceipt=runCombinedFullScalePhysicalStage(evidence,[command])
 assert.deepEqual(receipt,deterministicReceipt)
 assert.equal(receipt.ticks[0].tacticalCommandIds.length,1)
-assert.throws(()=>session.createCheckpoint(),/ITT-03/)
-assert.throws(()=>auditCombinedFullScaleReceipt(evidence,receipt),/independent ITT-03 auditor/)
+assert.equal(auditCombinedFullScaleReceipt(evidence,receipt),true)
+const checkpointSession=createCombinedFullScalePhysicsSession(evidence)
+assert.deepEqual(checkpointSession.submitTacticalCommand(command),{accepted:true,reason:null,revision:0})
+checkpointSession.advanceTicks(2)
+const midITTCheckpoint=checkpointSession.createCheckpoint()
+assert.equal(midITTCheckpoint.checkpointVersion,'043ITT03_bk6_itt_tactical_checkpoint_v1')
+assert.deepEqual(midITTCheckpoint.runtime.individualTimeTrial.startedRiderIds,[riders[0].riderId,riders[1].riderId].sort())
+const restoredITT=restoreCombinedFullScalePhysicsSession(evidence,midITTCheckpoint)
+while(!restoredITT.isComplete())restoredITT.advanceTicks(4)
+assert.deepEqual(restoredITT.finalize(),deterministicReceipt)
+const plainCheckpointSession=createCombinedFullScalePhysicsSession(evidence)
+plainCheckpointSession.advanceTicks(1)
+const plainCheckpoint=plainCheckpointSession.createCheckpoint()
+assert.equal(plainCheckpoint.checkpointVersion,'043ITT03_bk6_itt_checkpoint_v1')
+assert.throws(()=>restoreCombinedFullScalePhysicsSession(evidence,{...plainCheckpoint,nextTickSecond:plainCheckpoint.nextTickSecond+30}),/integrity digest/)
+const finishedCheckpointSession=createCombinedFullScalePhysicsSession(evidence)
+finishedCheckpointSession.advanceTicks(8)
+assert.ok(finishedCheckpointSession.createCheckpoint().runtime.groups.some((group:any)=>group.finished))
+const finishedCheckpoint=finishedCheckpointSession.createCheckpoint(),finishedRestored=restoreCombinedFullScalePhysicsSession(evidence,finishedCheckpoint)
+while(!finishedRestored.isComplete())finishedRestored.advanceTicks(5)
+while(!finishedCheckpointSession.isComplete())finishedCheckpointSession.advanceTicks(5)
+assert.deepEqual(finishedRestored.finalize(),finishedCheckpointSession.finalize())
+const forgedCheckpointBody=structuredClone(plainCheckpoint) as any
+forgedCheckpointBody.runtime.individualTimeTrial.startedRiderIds.push(riders[2].riderId)
+const {checkpointSha256:_oldCheckpointDigest,...forgedCheckpointUnsigned}=forgedCheckpointBody
+const forgedCheckpoint={...forgedCheckpointUnsigned,checkpointSha256:deterministicHashValue(forgedCheckpointUnsigned)}
+assert.throws(()=>restoreCombinedFullScalePhysicsSession(evidence,forgedCheckpoint),/independently reconstructed|start|starter|topology/i)
+const pendingBeforeRestore=createCombinedFullScalePhysicsSession(evidence)
+pendingBeforeRestore.advanceTicks(1)
+const nextBoundaryCommand={...command,commandId:'itt-effort-after-checkpoint',sequence:2,submittedTick:1,applicationTick:1,expectedRevision:1,
+ requested:{...command.requested,expectedRevision:1,requestedTick:1}}
+assert.deepEqual(pendingBeforeRestore.submitTacticalCommand(nextBoundaryCommand),{accepted:true,reason:null,revision:1})
+const pendingITTCheckpoint=pendingBeforeRestore.createCheckpoint()
+const pendingRestored=restoreCombinedFullScalePhysicsSession(evidence,pendingITTCheckpoint)
+while(!pendingRestored.isComplete())pendingRestored.advanceTicks(3)
+while(!pendingBeforeRestore.isComplete())pendingBeforeRestore.advanceTicks(3)
+assert.deepEqual(pendingRestored.finalize(),pendingBeforeRestore.finalize())
+const rehash=(value:any)=>{
+ const {hash:_hash,evidence:_evidence,...receiptBody}=value
+ const digest={receiptVersion:receiptBody.receiptVersion,evidenceSha256:receiptBody.evidenceSha256,physicalMode:receiptBody.physicalMode,
+  ticks:receiptBody.ticks,classification:receiptBody.classification,classificationSha256:receiptBody.classificationSha256,
+  terminalEnergy:receiptBody.terminalEnergy,echelonTicks:receiptBody.echelonTicks,
+  ...(receiptBody.tacticalCommands?{tacticalCommands:receiptBody.tacticalCommands}:{}),riderLifecycle:receiptBody.riderLifecycle,
+  withdrawalEvents:receiptBody.withdrawalEvents,terminalLifecycleEvents:receiptBody.terminalLifecycleEvents,
+  official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
+ return {...receiptBody,evidence:_evidence,hash:deterministicHashValue(digest)}
+}
+const badStart=structuredClone(receipt) as any
+badStart.ticks[1].individualStartEvents[0].raceSecond=29
+assert.throws(()=>auditCombinedFullScaleReceipt(evidence,rehash(badStart)),/scheduled start|receipt|start event/i)
+const badMovement=structuredClone(receipt) as any
+badMovement.ticks[1].groups[0].toKm+=.01
+assert.throws(()=>auditCombinedFullScaleReceipt(evidence,rehash(badMovement)),/movement\/workload row|receipt|replay/i)
+const badEnergy=structuredClone(receipt) as any
+badEnergy.ticks[1].groups[0].riders[0].energy+=1
+assert.throws(()=>auditCombinedFullScaleReceipt(evidence,rehash(badEnergy)),/movement\/workload row|receipt|replay/i)
 
 const withdrawalSession=createCombinedFullScalePhysicsSession(evidence)
 withdrawalSession.advanceTicks(1)
 const withdrawal=withdrawalSession.submitRiderWithdrawal({eventId:'itt-withdraw-a',riderId:riders[0].riderId,reason:'voluntary'})
 assert.equal(withdrawal.accepted,true)
 withdrawalSession.advanceTicks(1)
+const withdrawnCheckpoint=withdrawalSession.createCheckpoint(),withdrawnRestored=restoreCombinedFullScalePhysicsSession(evidence,withdrawnCheckpoint)
 let withdrawalState=withdrawalSession.getCurrentState()
-while(!withdrawalSession.isComplete()){withdrawalSession.advanceTicks(8);withdrawalState=withdrawalSession.getCurrentState()}
-const withdrawalReceipt=withdrawalSession.finalize(),withdrawnRow=withdrawalReceipt.classification.find((row:any)=>row.riderId===riders[0].riderId)
+while(!withdrawalSession.isComplete()){withdrawalSession.advanceTicks(8);withdrawnRestored.advanceTicks(8);withdrawalState=withdrawalSession.getCurrentState()}
+const withdrawalReceipt=withdrawalSession.finalize(),restoredWithdrawalReceipt=withdrawnRestored.finalize(),withdrawnRow=withdrawalReceipt.classification.find((row:any)=>row.riderId===riders[0].riderId)
+assert.deepEqual(restoredWithdrawalReceipt,withdrawalReceipt)
 assert.equal(withdrawnRow.status,'withdrawn')
 assert.ok(withdrawalReceipt.ticks.slice(1).every((tick:any)=>tick.groups.every((row:any)=>!row.riderIds.includes(riders[0].riderId))))
 assert.equal(withdrawalReceipt.terminalEnergy[riders[0].riderId],withdrawalReceipt.withdrawalEvents?.[0]?.energy)
 assert.ok(withdrawalState.individualTimeTrial?.finishedRiderIds.length>=0)
-console.log('PASS ITT-02 canonical physical integration: staggered activation, isolated movement, elapsed classification, effort and withdrawal')
+assert.equal(auditCombinedFullScaleReceipt(evidence,withdrawalReceipt),true)
+console.log('PASS ITT-03 independent ITT audit, adversarial receipts, checkpoint restoration, tactical continuity and withdrawal recovery')
