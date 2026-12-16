@@ -318,33 +318,43 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   }
   function submitDeterministicAiCommand(opening){
     const aiTeams=aiTeamsFor()
-    if(!aiTeams.length||opening.simulationTick%8!==5)return null
+    if(!aiTeams.length||opening.simulationTick%8!==5)return {traces:[]}
     const owners=campaign.schedule.ownerByTeam??managerByTeam(),snapshot=runtime?.hub.readSnapshot()
-    if(!snapshot)return null
-    const acknowledgements=[]
+    if(!snapshot)return {traces:[]}
+    const traces=[]
     for(const aiTeam of aiTeams){
       const ownerId=owners[aiTeam],clientId=runtime?.clientByManager.get(ownerId),selected=new Set(campaign.preparation.selections?.[aiTeam]??[])
-      if(!ownerId||!clientId)continue
-      const rider=snapshot.groups.flatMap(group=>group.riders)
-        .filter(row=>row.teamId===aiTeam&&selected.has(row.riderId)&&row.energy!==null&&row.energy>35)
+      const evaluatedRiders=snapshot.groups.flatMap(group=>group.riders.map(row=>({...row,physicalGroupId:group.groupId,groupSize:group.riders.length})))
+        .filter(row=>row.teamId===aiTeam&&selected.has(row.riderId))
+        .map(row=>({riderId:row.riderId,energy:row.energy,groupId:row.physicalGroupId,groupSize:row.groupSize,distanceKm:row.distanceKm}))
+        .sort((a,b)=>a.riderId.localeCompare(b.riderId))
+      const eligible=evaluatedRiders.filter(row=>row.energy!==null&&row.energy>35)
+      const trace={version:'uranius_local_ai_decision_v1',raceId,stageId:campaign.stageId,teamId:aiTeam,ownerId:ownerId??null,
+        simulationTick:opening.simulationTick,energyEligibilityThreshold:35,evaluatedRiders,
+        opportunities:['effort_increase'],candidateCommand:null,decision:'rejected',rejectionReason:null,submission:null}
+      if(!ownerId||!clientId){trace.rejectionReason='synthetic_ai_owner_client_unavailable';traces.push(trace);continue}
+      const rider=eligible
         .sort((a,b)=>a.riderId.localeCompare(b.riderId))[0]
-      if(!rider)continue
+      if(!rider){trace.rejectionReason=evaluatedRiders.length?'all_active_selected_riders_at_or_below_energy_threshold':'no_selected_rider_active';traces.push(trace);continue}
       // Increased effort is valid even when physical separation has left the
       // chosen rider alone. An attack would be rejected by the BK6 group-size
       // rule in that state, so the deterministic AI uses the admitted effort
       // command rather than retrying or fabricating a group.
       const commandId=`ai-effort-${raceId}-${opening.simulationTick}-${aiTeam}-${rider.riderId}`
+      trace.candidateCommand={commandId,riderId:rider.riderId,kind:'effort',payload:{level:'increased'}}
       const queuedAck={commandId,clientId,sequence:null,status:'queued',reason:null,applicationTick:opening.simulationTick}
       const prior=store.insertCommand({commandId,raceId,managerId:ownerId,teamId:aiTeam,riderId:rider.riderId,kind:'effort',payload:{level:'increased'},
         tick:opening.simulationTick,acknowledgement:queuedAck})
-      if(prior.duplicate){acknowledgements.push(prior.acknowledgement);continue}
-      const acknowledgement=runtime.hub.submitCommand(clientId,{commandId,riderId:rider.riderId,kind:'effort',payload:{level:'increased'}})
-      store.updateCommandAck(commandId,acknowledgement,acknowledgement.status==='rejected'?'rejected':'queued',null)
-      acknowledgements.push(acknowledgement)
+      const acknowledgement=prior.duplicate?prior.acknowledgement:runtime.hub.submitCommand(clientId,{commandId,riderId:rider.riderId,kind:'effort',payload:{level:'increased'}})
+      if(!prior.duplicate)store.updateCommandAck(commandId,acknowledgement,acknowledgement.status==='rejected'?'rejected':'queued',null)
+      trace.decision=acknowledgement.status==='rejected'?'rejected':'command_queued'
+      trace.rejectionReason=acknowledgement.status==='rejected'?acknowledgement.reason:null
+      trace.submission={status:acknowledgement.status,reason:acknowledgement.reason,sequence:acknowledgement.sequence??null}
+      traces.push(trace)
     }
     const events=runtime.hub.readEventsAfter(runtimeEventCursor)
     store.recordEvents(raceId,events);runtimeEventCursor=events.at(-1)?.sequence??runtimeEventCursor
-    return acknowledgements
+    return {traces}
   }
 
   async function executeTick(expectedVersion) {
@@ -357,7 +367,7 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
       return { status:409, body:{error:'stale_tick_request',currentStateVersion:campaign.stateVersion} }
     store.assertWorker(storeWorker,now(),workerLeaseMs)
     runtime.renew(opening.stateVersion)
-    submitDeterministicAiCommand(opening)
+    const aiDecision=submitDeterministicAiCommand(opening)
     const physicalStarted=performance.now()
     const result=runtime.hub.executeTick(runtime.lease,opening.stateVersion)
     const physicalDuration=performance.now()-physicalStarted
@@ -384,11 +394,15 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
       if (status!==row.status || JSON.stringify(ack)!==JSON.stringify(row.acknowledgement)) commandUpdates.push({commandId:row.commandId,status,
         acknowledgement:ack,appliedTick:status==='applied'?ack.applicationTick:null})
     }
+    const aiDecisionTraces=aiDecision.traces.map(trace=>{
+      const ack=trace.candidateCommand?runtime.hub.readAcknowledgement(trace.candidateCommand.commandId):null
+      return {...trace,execution:ack?{status:ack.status,reason:ack.reason,applicationTick:ack.applicationTick??null}:null}
+    })
     const nextStatus=result.status==='completed'?'completed':'running'
     try {
       const persistStarted=performance.now()
       store.persistTransition({worker:storeWorker,expectedVersion:campaign.stateVersion,snapshot:finalSnapshot,checkpoint,receipt,
-        events:newEvents,commandUpdates,withdrawalUpdates:(finalSnapshot.state?.latestTick?.withdrawalEvents??[]).map(event=>({eventId:event.eventId,
+        events:newEvents,commandUpdates,aiDecisionTraces,withdrawalUpdates:(finalSnapshot.state?.latestTick?.withdrawalEvents??[]).map(event=>({eventId:event.eventId,
           appliedTick:event.tickIndex})),status:nextStatus,now:now(),workerLeaseMs})
       if(checkpoint)executionMetrics.maximumCheckpointBytes=Math.max(executionMetrics.maximumCheckpointBytes,
         store.persistenceDiagnostics().lastCheckpointBytes)
@@ -497,7 +511,7 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
             tacticalCommandsSupported:(campaign.schedule.physicalMode??'bk3')==='bk3',riderLifecycleEnabled:!!campaign.schedule.riderLifecycleEnabled,
             stageNumber:campaign.schedule.stageNumber??1,totalStages:campaign.schedule.totalStages??1,
             continuationBlocked:!!campaign.schedule.tourId&&campaign.schedule.stageNumber>1&&raceTeamsFor().length===0},
-          selectedRiders:prepared[managerTeam]??[],snapshot:latest,itt:ittLive,cursor:cursorState.event-1,acknowledgements,finalResults:result,tour }
+          selectedRiders:prepared[managerTeam]??[],snapshot:latest,itt:ittLive,aiDecisionTrace:store.aiDecisionTrace(raceId,20),cursor:cursorState.event-1,acknowledgements,finalResults:result,tour }
         return json(response,200,responseBody)
       }
       if (method==='GET' && url.pathname==='/api/poll') {

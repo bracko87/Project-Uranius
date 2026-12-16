@@ -78,6 +78,11 @@ export function createPlayableSandboxStore(path) {
       tick_sha256 TEXT NOT NULL, tick_json TEXT NOT NULL, created_at INTEGER NOT NULL,
       PRIMARY KEY(race_id,simulation_tick)
     );
+    CREATE TABLE IF NOT EXISTS ai_decision_trace (
+      race_id TEXT NOT NULL REFERENCES campaign(race_id), simulation_tick INTEGER NOT NULL, team_id TEXT NOT NULL,
+      trace_json TEXT NOT NULL, trace_sha256 TEXT NOT NULL, created_at INTEGER NOT NULL,
+      PRIMARY KEY(race_id,simulation_tick,team_id)
+    );
     CREATE INDEX IF NOT EXISTS commands_race_tick_idx ON commands(race_id,submitted_tick);
     CREATE TABLE IF NOT EXISTS result_finalizations (
       race_id TEXT PRIMARY KEY REFERENCES campaign(race_id), receipt_sha256 TEXT NOT NULL,
@@ -376,7 +381,7 @@ export function createPlayableSandboxStore(path) {
       if (result.changes !== 1) throw new Error('Stale local worker cannot release its lease')
     })
   }
-  function persistTransition({ worker, expectedVersion, snapshot, checkpoint = null, receipt = null, events = [], commandUpdates = [], withdrawalRequests = [], withdrawalUpdates = [], status,
+  function persistTransition({ worker, expectedVersion, snapshot, checkpoint = null, receipt = null, events = [], commandUpdates = [], aiDecisionTraces = [], withdrawalRequests = [], withdrawalUpdates = [], status,
     now = Date.now(), workerLeaseMs = 60_000 }) {
     const transactionStarted = performance.now()
     const result = transaction(() => {
@@ -462,6 +467,16 @@ export function createPlayableSandboxStore(path) {
       }
       for (const update of commandUpdates) db.prepare('UPDATE commands SET status=?,acknowledgement_json=?,applied_tick=? WHERE command_id=? AND race_id=?')
         .run(update.status, json(update.acknowledgement), update.appliedTick, update.commandId, current.race_id)
+      for(const trace of aiDecisionTraces){
+        if(trace.raceId!==current.race_id||!uuid(trace.teamId)||!Number.isSafeInteger(trace.simulationTick)||trace.simulationTick!==snapshot.simulationTick-1||
+          trace.version!=='uranius_local_ai_decision_v1'||!Array.isArray(trace.evaluatedRiders)||typeof trace.decision!=='string')
+          throw new Error('Malformed deterministic AI decision trace')
+        const traceJson=json(trace),traceHash=digest(traceJson),priorTrace=db.prepare('SELECT trace_sha256 FROM ai_decision_trace WHERE race_id=? AND simulation_tick=? AND team_id=?')
+          .get(current.race_id,trace.simulationTick,trace.teamId)
+        if(priorTrace&&priorTrace.trace_sha256!==traceHash)throw new Error('AI decision trace identity conflicts with an already committed tick')
+        db.prepare('INSERT OR IGNORE INTO ai_decision_trace(race_id,simulation_tick,team_id,trace_json,trace_sha256,created_at) VALUES(?,?,?,?,?,?)')
+          .run(current.race_id,trace.simulationTick,trace.teamId,traceJson,traceHash,now)
+      }
       for(const row of withdrawalRequests){
         if(row.raceId!==current.race_id||!uuid(row.managerId)||!uuid(row.teamId)||!uuid(row.riderId)||!['voluntary','medical','mechanical'].includes(row.reason)||
           !/^[A-Za-z0-9:_-]{1,128}$/.test(row.eventId)||!/^[a-f0-9]{64}$/.test(row.requestSha256)||!Number.isSafeInteger(row.applicationTick)||row.applicationTick<1)
@@ -520,6 +535,11 @@ export function createPlayableSandboxStore(path) {
     return db.prepare('SELECT sequence,state_version,kind,payload_json,event_sha256 FROM race_events WHERE race_id=? AND sequence>? ORDER BY sequence')
       .all(raceId, afterSequence).map(row => ({ eventId: `${raceId}:${row.sequence}`, sequence: row.sequence,
         stateVersion: row.state_version, kind: row.kind, payload: clone(row.payload_json), sha256: row.event_sha256 }))
+  }
+  function aiDecisionTrace(raceId,limit=30){
+    if(!Number.isSafeInteger(limit)||limit<1||limit>200)throw new Error('AI trace page size must be 1..200')
+    return db.prepare('SELECT trace_json,trace_sha256 FROM ai_decision_trace WHERE race_id=? ORDER BY simulation_tick DESC,team_id LIMIT ?')
+      .all(raceId,limit).reverse().map(row=>{if(digest(row.trace_json)!==row.trace_sha256)throw new Error('Persisted AI decision trace digest mismatch');return clone(row.trace_json)})
   }
   function tickEvidence(raceId, throughTick = Number.MAX_SAFE_INTEGER) {
     const rows=db.prepare('SELECT simulation_tick,tick_sha256,tick_json FROM race_tick_evidence WHERE race_id=? AND simulation_tick<=? ORDER BY simulation_tick')
@@ -653,7 +673,7 @@ export function createPlayableSandboxStore(path) {
   return Object.freeze({ db, path: databasePath, close: () => db.close(), transaction,
     createManager, createManagers, managerByUsername, managerById, managers, managerBalance, verifyPassword, createSession, sessionManager, deleteSession,
     saveCampaign, freezeCampaignEvidence, campaign, campaignsForTour, copyTourPreparation, updatePreparation, claimWorker, assertWorker, releaseWorker, persistTransition,
-    campaignControl, tourCampaignsForSummary, eventBounds, insertCommand, pendingCommands, commandsAtTick, commandsForManager, commandHistory, readEvents, tickEvidence, recordEvents, commandSequenceState, updateCommandAck, finalizeRace, resultSummary,withdrawalRequest,
+    campaignControl, tourCampaignsForSummary, eventBounds, insertCommand, pendingCommands, commandsAtTick, commandsForManager, commandHistory, readEvents, tickEvidence, recordEvents, commandSequenceState, updateCommandAck, aiDecisionTrace, finalizeRace, resultSummary,withdrawalRequest,
     persistenceDiagnostics: () => ({ ...persistenceMetrics }) })
 }
 

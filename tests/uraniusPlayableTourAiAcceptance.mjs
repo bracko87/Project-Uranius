@@ -185,6 +185,14 @@ try{
  assert.equal(aiTourState.tour.complete,true);assert.ok(aiTourState.tour.general.length>=3)
  const stageRows=aiTourServer.store.campaignsForTour(aiTourState.tour.tourId)
  assert.equal(stageRows.length,3);assert.ok(stageRows.every(row=>row.preparation.selections['00000000-0000-4000-8000-000000009102'].length>=2))
+ const thirdStageTrace=aiTourServer.store.aiDecisionTrace(stageRows[2].raceId,200)
+ assert.ok(thirdStageTrace.length>0,'the third stage records actual AI decision opportunities')
+ assert.ok(thirdStageTrace.every(row=>row.version==='uranius_local_ai_decision_v1'&&row.energyEligibilityThreshold===35&&
+  Array.isArray(row.evaluatedRiders)&&typeof row.decision==='string'&&row.execution!==undefined),
+  'third-stage AI trace includes evaluations, threshold, decision and executed acknowledgement state')
+ console.log('AI_STAGE3_TRACE='+JSON.stringify(thirdStageTrace.map(row=>({tick:row.simulationTick,evaluated:row.evaluatedRiders.length,
+  eligible:row.evaluatedRiders.filter(r=>r.energy!==null&&r.energy>row.energyEligibilityThreshold).length,
+  decision:row.decision,rejectionReason:row.rejectionReason,execution:row.execution?.status??null}))))
  assert.ok(stageRows.every(row=>aiTourServer.store.commandHistory(row.raceId).some(command=>command.managerId==='00000000-0000-4000-8000-000000009002'&&command.status==='applied')),
   'AI tactical action remains active and audited on every tour stage')
  const firstStage=stageRows[0],secondStage=stageRows[1],firstSummary=aiTourServer.store.resultSummary(firstStage.raceId)
