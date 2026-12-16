@@ -14,6 +14,10 @@ const request=async(address,path,{method='GET',cookie,body}={})=>{
  return {status:response.status,value:await response.json(),cookie:response.headers.get('set-cookie')?.split(';')[0]??null}
 }
 const login=async(address,username,password)=>{const row=await request(address,'/api/login',{method:'POST',body:{username,password}});assert.equal(row.status,200);return row.cookie}
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+async function waitForState(address,cookie,predicate){const deadline=Date.now()+15_000;let value
+ while(Date.now()<deadline){value=(await request(address,'/api/state',{cookie})).value;if(predicate(value))return value;await pause(20)}
+ assert.fail(`timed out waiting for completed verification/stage transition: ${JSON.stringify(value?.race)}`)}
 let server
 try{
  server=await startPlayableSandboxServer({port:0,databasePath:join(base,'sandbox.sqlite'),webRoot,scenarioName:'tour3-abandon',opponentMode:'ai',playbackIntervalMs:0,log:()=>{}})
@@ -53,6 +57,7 @@ try{
   }
  }
  assert.equal(done?.value.completed,true,'the remaining riders continue and finish the stage')
+ state=await waitForState(address,cookie,value=>value.race.stageNumber===2&&value.race.status==='prepared')
  const first=server.store.campaignsForTour(state.tour.tourId)[0],firstResult=server.store.resultSummary(first.raceId)
  assert.equal(firstResult.stageResults.find(row=>row.rider_id===abandoned).status,'abandoned')
  assert.equal(firstResult.result.abandonmentHistory.length,1);assert.equal(firstResult.result.abandonmentHistory[0].reason,'voluntary')
@@ -77,6 +82,8 @@ try{
    assert.equal(done.status,200,JSON.stringify(done.value));if(done.value.completed)break
   }
   assert.equal(done?.value.completed,true,`tour stage ${stage} completes with the remaining team`)
+  if(stage<3)state=await waitForState(address,cookie,value=>value.race.stageNumber===stage+1)
+  else state=await waitForState(address,cookie,value=>value.tour.complete)
  }
  const summary=(await request(address,'/api/state',{cookie})).value
  assert.equal(summary.tour.complete,true);assert.equal(summary.tour.stageResults[0].nonFinishers.find(row=>row.riderId===abandoned).status,'abandoned')

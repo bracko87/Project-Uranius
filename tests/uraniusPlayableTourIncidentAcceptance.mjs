@@ -18,6 +18,10 @@ const login=async(address,username,password)=>{
  const result=await request(address,'/api/login',{method:'POST',body:{username,password}})
  assert.equal(result.status,200);return result.cookie
 }
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+async function waitForState(address,cookie,predicate){const deadline=Date.now()+15_000;let value
+ while(Date.now()<deadline){value=(await request(address,'/api/state',{cookie})).value;if(predicate(value))return value;await pause(20)}
+ assert.fail(`timed out waiting for final verification/tour progression: ${JSON.stringify(value?.race)}`)}
 let server
 try{
  const databasePath=join(base,'sandbox.sqlite')
@@ -69,6 +73,8 @@ try{
    if(completed.completed)break
   }
   assert.ok(completed?.completed,`incident tour stage ${stage} independently verifies and completes`)
+  if(stage<3)state=await waitForState(address,cookie,value=>value.race.stageNumber===stage+1)
+  else state=await waitForState(address,cookie,value=>value.tour.complete)
  }
  const final=(await request(address,'/api/state',{cookie})).value
  assert.equal(final.tour.complete,true)
@@ -78,7 +84,7 @@ try{
  assert.equal(receipt.physicalMode,'bk4')
  assert.ok(receipt.incidentEvents.some(row=>row.kind==='incident_onset'))
  assert.ok(receipt.incidentEvents.some(row=>row.kind==='repair_complete'))
- assert.ok(server.readRuntime().owner.readVerifiedReceipt(),'terminal stage result remains behind the ordinary verified BK6 receipt path')
+ assert.equal(server.readCampaign().verificationJob.status,'verified','terminal stage has passed independent background audit and replay')
  const damageId=stage2.evidence.playableTourState.repairKitRiderId
  const damage=stage2.preparation.resourceCarryover.rows.find(row=>row.riderId===damageId)
  assert.equal(damage.repairKitUnitsBefore,1);assert.equal(damage.repairKitUnitsUsed,1);assert.equal(damage.repairKitUnitsAfter,0)

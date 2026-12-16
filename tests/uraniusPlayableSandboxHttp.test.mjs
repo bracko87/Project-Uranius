@@ -77,9 +77,13 @@ test('two-manager race is private, resumable, audited and transactionally finali
       frozenRiders:running.readCampaign().evidence?.stage?.riders?.length,
       classification:running.readCampaign().receipt?.classification}));ticks++}
   assert.equal(last.data.completed,true,`race did not finish in ${ticks} ticks`)
+  assert.equal(last.data.finalResults,false,'physical completion must not publish classification before asynchronous verification')
   stateA=(await request(resumedBase,'/api/state',{cookie:cookieA})).data
+  const verificationDeadline=Date.now()+15_000
+  while(!stateA.finalResults&&Date.now()<verificationDeadline){await new Promise(resolve=>setTimeout(resolve,25));stateA=(await request(resumedBase,'/api/state',{cookie:cookieA})).data}
   stateB=(await request(resumedBase,'/api/state',{cookie:cookieB})).data
   assert.equal(stateA.race.status,'completed');assert.ok(stateA.finalResults)
+  assert.equal(stateA.verification.status,'verified')
   assert.deepEqual(stateA.finalResults,stateB.finalResults)
   assert.equal(stateA.finalResults.result.classification.general.length,4)
   assert.equal(stateA.finalResults.stageResults.length,4)

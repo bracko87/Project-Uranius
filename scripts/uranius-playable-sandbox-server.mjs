@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Worker } from 'node:worker_threads'
 import { createPlayableSandboxStore, playableStoreDigest } from './uranius-playable-sandbox-store.mjs'
 import { buildPlayableSandboxResults, PLAYABLE_RESULTS_POLICY } from './uranius-playable-sandbox-results.mjs'
 import { buildPlayableTourConditionCarryover, verifyPlayableTourConditionCarryover } from './uranius-playable-tour-condition.mjs'
@@ -63,7 +64,7 @@ function assertEnvironment() {
 
 export async function startPlayableSandboxServer({ port=4179, databasePath=join(root,'.uranius-local','sandbox.sqlite'), webRoot=join(root,'.uranius-local','web'),
   log=console.log, now=()=>Date.now(), workerLeaseMs=120_000, scenarioName=process.env.URANIUS_PLAYABLE_SCENARIO??'quick',
-  requestedDistance=process.env.URANIUS_PLAYABLE_DISTANCE_KM, playbackIntervalMs=0,
+  requestedDistance=process.env.URANIUS_PLAYABLE_DISTANCE_KM, playbackIntervalMs=0, verificationWorkerTestDelayMs=0,
   opponentMode=process.env.URANIUS_PLAYABLE_OPPONENT_MODE??(scenarioName==='quick-ai'?'ai':'managers'),
   tourTimeLimitPercent=process.env.URANIUS_PLAYABLE_TOUR_TIME_LIMIT_PERCENT===undefined?5:Number(process.env.URANIUS_PLAYABLE_TOUR_TIME_LIMIT_PERCENT),
   fieldSize=process.env.URANIUS_PLAYABLE_FIELD_SIZE===''?undefined:(process.env.URANIUS_PLAYABLE_FIELD_SIZE===undefined?undefined:Number(process.env.URANIUS_PLAYABLE_FIELD_SIZE)) }={}) {
@@ -95,6 +96,8 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     throw new Error(`${scenarioName} distance must be ${minDistance}..250 km${['quick','quick-ai','tour3'].includes(scenarioName)?' (fixed at 4 km)':scenarioName==='tour3-realistic'?' (fixed 100/160/140 km stage profile)':''}`)
   if(!Number.isSafeInteger(playbackIntervalMs)||playbackIntervalMs<0||(playbackIntervalMs!==0&&(playbackIntervalMs<250||playbackIntervalMs>10_000)))
     throw new Error('URANIUS_PLAYABLE_AUTOPLAY_MS must be 0 (manual) or 250..10000 milliseconds')
+  if(!Number.isSafeInteger(verificationWorkerTestDelayMs)||verificationWorkerTestDelayMs<0||verificationWorkerTestDelayMs>5_000)
+    throw new Error('Verification worker acceptance delay must be within 0..5000 milliseconds')
   const legacyRaceId=`00000000-0000-4000-8000-${String(9300+scenarioPolicy.index*10).padStart(12,'0')}`
   const isTour=scenarioName==='tour3'||scenarioName==='tour3-itt'||scenarioName==='tour3-abandon'||scenarioName==='tour3-incident'||scenarioName==='tour3-realistic'
   const baseRaceId=fieldSize===undefined?legacyRaceId:`00000000-0000-4000-8000-${String(isTour?23000+scenarioPolicy.index*100+fieldSize:10000+scenarioPolicy.index*300+fieldSize).padStart(12,'0')}`
@@ -189,6 +192,8 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     throw new Error('Saved race opponent mode/field size differs; choose its original launch option or use the safe local reset')
 
   let runtime = null, storeWorker = null, runtimeEventCursor = 0
+  const verificationWorkers=new Map()
+  let stopping=false
   const executionMetrics = { ticks: 0, physicalTickMs: 0, checkpointGenerationMs: 0, snapshotProjectionMs: 0,
     transitionPersistenceMs: 0, maximumCheckpointBytes: 0, maximumPhysicalTickMs: 0, maximumTickApiMs: 0 }
   if (campaign.status==='running' || campaign.status==='interrupted') {
@@ -233,6 +238,56 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     if (!bundledRuntime) bundledRuntime=await import(new URL('../.uranius-local/runtime.mjs',import.meta.url).href)
     return bundledRuntime
   }
+  async function afterVerification(raceIdForJob) {
+    const completed=store.campaign(raceIdForJob)
+    const finalized=await ensureFinalized(completed)
+    if(!finalized)return
+    if(completed.schedule.tourId){
+      const rows=store.tourCampaignsForSummary(completed.schedule.tourId)
+      const next=rows.find(row=>row.schedule.stageNumber===completed.schedule.stageNumber+1)
+      if(next){
+        store.copyTourPreparation(completed.raceId,next.raceId)
+        if(raceId===completed.raceId){raceId=next.raceId;stageId=next.stageId;campaign=store.campaignControl(raceId)
+          runtime=null;storeWorker=null;runtimeEventCursor=0}
+      }
+    }
+  }
+  function scheduleVerification(raceIdForJob) {
+    if(verificationWorkers.has(raceIdForJob))return verificationWorkers.get(raceIdForJob)
+    const source=`const {parentPort,workerData}=require('node:worker_threads');
+      (async()=>{let store=null,job=null;try{
+        const {createPlayableSandboxStore}=await import(workerData.storeModuleUrl);
+        store=createPlayableSandboxStore(workerData.databasePath);
+        job=store.claimVerificationJob(workerData.raceId);
+        if(!job){parentPort.postMessage({kind:'no_job'});return}
+        if(workerData.delayMs)await new Promise(resolve=>setTimeout(resolve,workerData.delayMs));
+        const runtime=await import(workerData.runtimeUrl);
+        runtime.auditPlayablePhysicalReceipt(job.evidence,job.receipt);
+        store.completeVerificationJob({raceId:job.raceId,jobId:job.jobId,receiptSha256:job.receiptSha256,
+          evidenceSha256:job.evidenceSha256,receiptHash:job.expectedReceiptHash});
+        parentPort.postMessage({kind:'verified'});
+      }catch(error){
+        try{if(store&&job)store.failVerificationJob({raceId:job.raceId,jobId:job.jobId,errorCode:'independent_audit_rejected'});
+          else if(store)store.failQueuedVerificationJob({raceId:workerData.raceId,errorCode:'verification_worker_failed'})}catch{}
+        parentPort.postMessage({kind:'failed'});
+      }
+      finally{store?.close()}})();`
+    const worker=new Worker(source,{eval:true,workerData:{databasePath,raceId:raceIdForJob,
+      storeModuleUrl:new URL('./uranius-playable-sandbox-store.mjs',import.meta.url).href,
+      runtimeUrl:new URL('../.uranius-local/runtime.mjs',import.meta.url).href,delayMs:verificationWorkerTestDelayMs}})
+    verificationWorkers.set(raceIdForJob,worker)
+    worker.on('message',message=>{
+      if(message?.kind==='verified')void afterVerification(raceIdForJob).catch(()=>log('Verified receipt finalization is queued for safe local recovery.'))
+      else if(message?.kind==='failed')log('Independent physical verification failed; no results or settlement were published.')
+    })
+    worker.on('error',()=>log('Independent physical verification worker failed; final results remain blocked.'))
+    worker.on('exit',code=>{
+      verificationWorkers.delete(raceIdForJob)
+      if(code!==0&&!stopping){try{const job=store.verificationJob(raceIdForJob);if(job?.status==='running')store.failVerificationJob({raceId:raceIdForJob,
+        jobId:job.jobId,errorCode:'verification_worker_interrupted'})}catch{}}
+    })
+    return worker
+  }
   async function openRuntime(row,worker) {
     const module=await runtimeModule(), cursors=store.commandSequenceState(row.raceId)
     let checkpoint=row.checkpoint
@@ -240,9 +295,12 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
       checkpoint=module.expandPlayableArchivedCheckpoint(checkpoint,store.tickEvidence(row.raceId,checkpoint.tickCount))
     return module.openPlayableRuntime({ evidence:row.evidence,runId:row.runId,scheduledStartMs:row.schedule.scheduledStartMs,
       workerId:worker.workerId,restore:checkpoint?{checkpoint,stateVersion:row.stateVersion,fencingToken:worker.epoch}:undefined,
+      deferCompletionAudit:true,
       initialEventSequence:cursors.event,initialCommandSequence:cursors.command,pending:store.pendingCommands(row.raceId) })
   }
   async function ensureFinalized(row) {
+    const verification=store.verificationJob(row.raceId)
+    if(verification&&verification.status!=='verified')return null
     const existing=store.resultSummary(row.raceId)
     if (existing&&(!row.schedule.tourId||row.schedule.stageNumber>=row.schedule.totalStages||row.preparation.conditionCarryover)) return existing
     const receipt=row.receipt
@@ -276,14 +334,14 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     const rows=store.tourCampaignsForSummary(campaign.schedule.tourId),priorSummary=rows.find(row=>row.schedule.stageNumber===campaign.schedule.stageNumber-1)
     if(priorSummary?.status==='completed'){
       const prior=store.campaign(priorSummary.raceId)
-      await ensureFinalized(prior)
-      store.copyTourPreparation(prior.raceId,campaign.raceId)
-      campaign=store.campaign(raceId)
+      const priorResult=await ensureFinalized(prior)
+      if(priorResult){store.copyTourPreparation(prior.raceId,campaign.raceId);campaign=store.campaign(raceId)}
     }
   }
   function tourSummary(row){
     if(!row.schedule.tourId)return null
-    const rows=store.tourCampaignsForSummary(row.schedule.tourId),completed=rows.filter(stage=>stage.status==='completed').map(stage=>({
+    const rows=store.tourCampaignsForSummary(row.schedule.tourId),completed=rows.filter(stage=>stage.status==='completed'&&
+      (!stage.verificationJob||stage.verificationJob.status==='verified')).map(stage=>({
       stageNumber:stage.schedule.stageNumber,stageId:stage.stageId,name:stage.schedule.name,date:stage.schedule.date,distanceKm:stage.schedule.distanceKm,
       result:store.resultSummary(stage.raceId),conditionCarryover:stage.preparation.conditionCarryover?{
         version:stage.preparation.conditionCarryover.version,sourceStageNumber:stage.preparation.conditionCarryover.sourceStageNumber,
@@ -385,6 +443,7 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
     executionMetrics.checkpointGenerationMs+=performance.now()-checkpointStarted
     const snapshotStarted=performance.now()
     const finalSnapshot=runtime.owner.readSnapshot(),receipt=runtime.owner.readVerifiedReceipt()
+    const pendingReceipt=runtime.owner.readPendingReceipt()
     executionMetrics.snapshotProjectionMs+=performance.now()-snapshotStarted
     const newEvents=runtime.hub.readEventsAfter(runtimeEventCursor),commandUpdates=[]
     for (const row of store.commandsAtTick(raceId,opening.simulationTick)) {
@@ -399,9 +458,11 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
       return {...trace,execution:ack?{status:ack.status,reason:ack.reason,applicationTick:ack.applicationTick??null}:null}
     })
     const nextStatus=result.status==='completed'?'completed':'running'
+    const verificationCandidate=nextStatus==='completed'&&pendingReceipt
+      ?(()=>{const frozen=store.campaign(raceId);return {evidence:frozen.evidence,evidenceSha256:frozen.evidenceSha256,receipt:pendingReceipt}})():null
     try {
       const persistStarted=performance.now()
-      store.persistTransition({worker:storeWorker,expectedVersion:campaign.stateVersion,snapshot:finalSnapshot,checkpoint,receipt,
+      store.persistTransition({worker:storeWorker,expectedVersion:campaign.stateVersion,snapshot:finalSnapshot,checkpoint,receipt,verificationCandidate,
         events:newEvents,commandUpdates,aiDecisionTraces,withdrawalUpdates:(finalSnapshot.state?.latestTick?.withdrawalEvents??[]).map(event=>({eventId:event.eventId,
           appliedTick:event.tickIndex})),status:nextStatus,now:now(),workerLeaseMs})
       if(checkpoint)executionMetrics.maximumCheckpointBytes=Math.max(executionMetrics.maximumCheckpointBytes,
@@ -421,20 +482,15 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
       const completedRaceId=raceId
       campaign=store.campaign(completedRaceId)
       completedStageNumber=campaign.schedule.stageNumber??1
-      finalResults=await ensureFinalized(campaign)
-      completedReceiptSha256=campaign.receiptSha256
-      if(campaign.schedule.tourId){
-        const rows=store.tourCampaignsForSummary(campaign.schedule.tourId),next=rows.find(row=>row.schedule.stageNumber===campaign.schedule.stageNumber+1)
-        if(next){store.copyTourPreparation(completedRaceId,next.raceId);raceId=next.raceId;stageId=next.stageId;campaign=store.campaignControl(raceId)
-          runtime=null;storeWorker=null;runtimeEventCursor=0;nextStage={raceId,stageId,name:campaign.schedule.name,date:campaign.schedule.date,stageNumber:campaign.schedule.stageNumber}}
-        else tourComplete=true
-      }
+      if(!campaign.verificationJob)throw new Error('Completed playable race lacks its durable independent verification job')
+      scheduleVerification(completedRaceId)
     }
     const tickApiDuration=performance.now()-tickApiStarted
     executionMetrics.maximumTickApiMs=Math.max(executionMetrics.maximumTickApiMs,tickApiDuration)
     return { status:200, body:{completed:nextStatus==='completed',status:nextStatus,stateVersion:campaign.stateVersion,
       completedTicks:finalSnapshot.simulationTick,receiptSha256:nextStatus==='completed'?completedReceiptSha256:campaign.receiptSha256,
-      finalResults:!!finalResults,stageCompleted:nextStatus==='completed',completedStageNumber,nextStage,tourComplete} }
+      finalResults:false,verificationStatus:nextStatus==='completed'?campaign.verificationJob?.status??'queued':null,
+      stageCompleted:nextStatus==='completed',completedStageNumber,nextStage,tourComplete} }
   }
 
   const roster=await loadRoster()
@@ -508,10 +564,12 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
             playbackIntervalMs:playbackIntervalMs===0?null:playbackIntervalMs,kind:campaign.schedule.kind??'one_day',
             physicalMode:campaign.status==='running'?campaign.evidence?.physicalMode:(campaign.schedule.physicalMode??'bk3'),
             individualTimeTrial:campaign.schedule.individualTimeTrial===true,
+            verificationStatus:campaign.verificationJob?.status??(campaign.receiptSha256?'verified':null),
             tacticalCommandsSupported:(campaign.schedule.physicalMode??'bk3')==='bk3',riderLifecycleEnabled:!!campaign.schedule.riderLifecycleEnabled,
             stageNumber:campaign.schedule.stageNumber??1,totalStages:campaign.schedule.totalStages??1,
             continuationBlocked:!!campaign.schedule.tourId&&campaign.schedule.stageNumber>1&&raceTeamsFor().length===0},
-          selectedRiders:prepared[managerTeam]??[],snapshot:latest,itt:ittLive,aiDecisionTrace:store.aiDecisionTrace(raceId,20),cursor:cursorState.event-1,acknowledgements,finalResults:result,tour }
+          selectedRiders:prepared[managerTeam]??[],snapshot:latest,itt:ittLive,aiDecisionTrace:store.aiDecisionTrace(raceId,20),cursor:cursorState.event-1,
+          acknowledgements,verification:campaign.verificationJob,finalResults:result,tour }
         return json(response,200,responseBody)
       }
       if (method==='GET' && url.pathname==='/api/poll') {
@@ -690,6 +748,7 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   })
   await new Promise((resolveListen,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',()=>{server.off('error',reject);resolveListen()})})
   const address=server.address();const actualPort=typeof address==='object'&&address?address.port:port
+  for(const pendingRaceId of store.recoverVerificationJobs())scheduleVerification(pendingRaceId)
   let autoplayInFlight=Promise.resolve()
   const autoplayTimer=playbackIntervalMs===0?null:setInterval(()=>{
     if(campaign.status!=='running') return
@@ -707,9 +766,11 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   let stopped=false
   const close=async()=>{
       if(stopped)return
-      stopped=true
+      stopped=true;stopping=true
       if(autoplayTimer)clearInterval(autoplayTimer)
       await autoplayInFlight
+      await Promise.all([...verificationWorkers.values()].map(worker=>worker.terminate().catch(()=>undefined)))
+      store.recoverVerificationJobs()
       if(storeWorker) { try{store.releaseWorker(storeWorker,now())}catch{} }
       await new Promise((resolveClose,reject)=>server.close(error=>error?reject(error):resolveClose()))
       store.close()
@@ -717,7 +778,8 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   return Object.freeze({server,store,address:`http://127.0.0.1:${actualPort}`,credentials:Object.freeze(initialCredentials),
     scenario:Object.freeze({name:scenarioName,distanceKm,playbackIntervalMs}),
     diagnostics:()=>({execution:{...executionMetrics},persistence:store.persistenceDiagnostics()}),
-    readCampaign:()=>store.campaign(raceId),readRuntime:()=>runtime,
+    readCampaign:()=>store.campaign(raceId),readRuntime:()=>runtime?Object.freeze({...runtime,owner:Object.freeze({...runtime.owner,
+      readVerifiedReceipt:()=>{const current=store.campaign(raceId);return current?.verificationJob?.status==='verified'?current.receipt:runtime.owner.readVerifiedReceipt()}})}):null,
     close})
 }
 

@@ -12,6 +12,10 @@ async function request(base,path,{method='GET',cookie,body}={}){
  const text=await response.text();let value=null;try{value=JSON.parse(text)}catch{}
  return {status:response.status,value,text}
 }
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+async function waitForState(base,cookie,predicate){const deadline=Date.now()+15_000;let value
+ while(Date.now()<deadline){value=(await request(base,'/api/state',{cookie})).value;if(predicate(value))return value;await pause(20)}
+ assert.fail(`timed out waiting for verification state transition: ${JSON.stringify(value?.race)}`)}
 async function startRace(server,base,cookie,credentials,alreadyPrepared=false){
  let state=(await request(base,'/api/state',{cookie})).value
  if(!alreadyPrepared){const own=state.identity.squad.slice(0,3).map(row=>row.riderId)
@@ -66,6 +70,7 @@ test('playable standalone ITT and multistage ITT use audited BK6 starts, recover
   assert.equal(completed.status,200,JSON.stringify(completed.value));if(completed.value.completed)break
  }
  assert.equal(completed?.value.completed,true,'standalone staggered race reaches audited finalization')
+ await waitForState(base,cookie,value=>value.verification?.status==='verified'&&!!value.finalResults)
  campaign=server.readCampaign();const receipt=campaign.receipt
  assert.equal(receipt.receiptVersion,'043BK6_ITT_physical_receipt_v1')
  const starts=receipt.ticks.flatMap(tick=>tick.individualStartEvents??[])
@@ -84,7 +89,7 @@ test('playable standalone ITT and multistage ITT use audited BK6 starts, recover
  const persisted=server.store.resultSummary(campaign.raceId)
  assert.ok(persisted);assert.equal(persisted.stageResults.length,schedule.entries.length)
  assert.ok(persisted.stageResults.every(row=>row.status==='finished'&&Number.isFinite(row.elapsed_seconds)))
- assert.equal(server.readRuntime().owner.readVerifiedReceipt().hash,receipt.hash,'runtime returns the same independently audited receipt')
+ assert.equal(server.readCampaign().verificationJob.status,'verified','durable job completed mandatory audit and replay')
  console.log('PASS playable standalone ITT: staggered BK6 movement, no drafting, elapsed classification, AI opposition and restart recovery')
 
  const tourDb=join(scratch,'tour','.uranius-local','sandbox.sqlite')
@@ -123,6 +128,8 @@ test('playable standalone ITT and multistage ITT use audited BK6 starts, recover
    assert.equal(result.status,200,JSON.stringify(result.value));if(result.value.completed)break
   }
   assert.equal(result?.value.completed,true,`tour stage ${stage} is audited and advanced`)
+  if(stage<3)tourState=await waitForState(tourBase,tourCookie,value=>value.race.stageNumber===stage+1)
+  else tourState=await waitForState(tourBase,tourCookie,value=>value.tour.complete)
   if(stage===2){stage2Receipt=tour.store.campaign(active.raceId).receipt
    const results=tour.store.resultSummary(active.raceId)
    assert.ok(results.stageResults.filter(row=>row.status==='finished').every(row=>Number.isFinite(row.elapsed_seconds)))

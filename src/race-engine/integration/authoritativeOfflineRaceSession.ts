@@ -61,6 +61,8 @@ export type BL4AConfig = Readonly<{
   now: () => number
   /** Local durable adapter recovery only; validated against the frozen evidence before use. */
   restoreCheckpoint?: Readonly<{ checkpoint: CombinedFullScaleCheckpoint; stateVersion: number; fencingToken?: number }>
+  /** Local durable server audits this candidate in its isolated worker thread. */
+  deferCompletionAudit?: boolean
 }>
 
 export type BL4AdvanceResult = Readonly<{
@@ -85,6 +87,8 @@ export interface AuthoritativeOfflineRaceSession {
   interrupt(lease: BL4ALease, expectedStateVersion: number): BL4Snapshot
   readCheckpoint(): CombinedFullScaleCheckpoint | null
   readTacticalHistory(): Readonly<{ records: readonly unknown[]; decisions: readonly unknown[] }>
+  /** Private local finalization handoff; never expose this through browser APIs. */
+  readPendingReceipt(): CombinedFullScaleReceipt | null
   readVerifiedReceipt(): CombinedFullScaleReceipt | null
 }
 
@@ -133,6 +137,7 @@ export function createAuthoritativeOfflineRaceSession(config: BL4AConfig): Autho
   let session: CombinedFullScalePhysicsSession | null = null
   let savedCheckpoint: CombinedFullScaleCheckpoint | null = config.restoreCheckpoint ? clone(config.restoreCheckpoint.checkpoint) : null
   let verifiedReceipt: CombinedFullScaleReceipt | null = null
+  let pendingReceipt: CombinedFullScaleReceipt | null = null
   const workerIds = new Set(config.workerIds)
   const now = () => {
     const time = config.now()
@@ -162,8 +167,11 @@ export function createAuthoritativeOfflineRaceSession(config: BL4AConfig): Autho
   const verifyCompletion = () => {
     fail(session?.isComplete(), 'race session has not reached a terminal state')
     const receipt = session!.finalize()
-    auditCombinedFullScaleReceipt(evidence, receipt)
-    verifiedReceipt = freezeTree(clone(receipt))
+    if (config.deferCompletionAudit === true) pendingReceipt = freezeTree(clone(receipt))
+    else {
+      auditCombinedFullScaleReceipt(evidence, receipt)
+      verifiedReceipt = freezeTree(clone(receipt))
+    }
     status = 'completed'
     activeLease = null
     stateVersion += 1
@@ -260,6 +268,7 @@ export function createAuthoritativeOfflineRaceSession(config: BL4AConfig): Autho
     readCheckpoint: () => savedCheckpoint ? clone(savedCheckpoint) : null,
     readTacticalHistory: () => Object.freeze({ records: clone(session?.getTacticalCommandHistory() ?? []),
       decisions: clone(session?.getTacticalCommandDecisions() ?? []) }),
+    readPendingReceipt: () => pendingReceipt ? clone(pendingReceipt) : null,
     readVerifiedReceipt: () => verifiedReceipt ? clone(verifiedReceipt) : null,
   })
 }

@@ -45,6 +45,11 @@ try{
     }))
     peakRss=Math.max(peakRss,process.memoryUsage().rss)
   }
+  const verificationDeadline=Date.now()+30_000
+  while(clients.some(client=>client.server.readCampaign().verificationJob?.status!=='verified')&&Date.now()<verificationDeadline)
+    await new Promise(resolve=>setTimeout(resolve,25))
+  assert.ok(clients.every(client=>client.server.readCampaign().verificationJob?.status==='verified'),
+    'concurrent races expose their receipts only after each background audit and replay pass')
   const results=clients.map(client=>{
     const receipt=client.server.readRuntime().owner.readVerifiedReceipt()
     assert.ok(receipt&&receipt.classification.length===20)

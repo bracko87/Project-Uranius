@@ -17,6 +17,10 @@ const request=async(address,path,{method='GET',cookie,body}={})=>{
  const value=await response.json(),setCookie=response.headers.get('set-cookie')
  return {status:response.status,value,cookie:setCookie?.split(';')[0]??null}
 }
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+async function waitForState(address,cookie,predicate){const deadline=Date.now()+15_000;let value
+ while(Date.now()<deadline){value=(await request(address,'/api/state',{cookie})).value;if(predicate(value))return value;await pause(20)}
+ assert.fail(`timed out waiting for authoritative verification/state transition; last race=${JSON.stringify(value?.race)}`)}
 const login=async(address,username,password)=>{
  const result=await request(address,'/api/login',{method:'POST',body:{username,password}})
  assert.equal(result.status,200)
@@ -62,8 +66,9 @@ try{
    assert.equal(tick.status,200,JSON.stringify(tick.value));completed=tick.value;if(completed.completed)break
   }
   assert.ok(completed?.completed,`stage ${stage} reaches its verified finish within the bounded loop`)
-  if(stage<3)assert.equal(completed.nextStage.stageNumber,stage+1)
-  else assert.equal(completed.tourComplete,true)
+  if(stage<3){const advanced=await waitForState(address,cookieA,value=>value.race.stageNumber===stage+1)
+   assert.equal(advanced.race.stageNumber,stage+1)}
+  else await waitForState(address,cookieA,value=>value.tour.complete)
  }
  const tourState=(await request(tourServer.address,'/api/state',{cookie:await login(tourServer.address,'manager-a',creds['manager-a'])})).value
  assert.equal(tourState.tour.complete,true);assert.equal(tourState.tour.completedStages,3);assert.ok(tourState.tour.general.length>=4)
@@ -90,7 +95,9 @@ try{
   assert.equal(tick.status,200);complete=tick.value;if(complete.completed)break
  }
  assert.equal(complete.completed,true)
- const receipt=aiServer.readRuntime().owner.readVerifiedReceipt()
+ const verified=await waitForState(aiServer.address,aiCookie,value=>value.verification?.status==='verified'&&!!value.finalResults)
+ const receipt=aiServer.readCampaign().receipt
+ assert.equal(verified.verification.status,'verified')
  assert.ok(receipt.tacticalCommands?.records.some(row=>row.ownerId==='00000000-0000-4000-8000-000000009002'&&row.outcome.status==='applied'),
   'deterministic AI submits a tactical command that BK6 records and verifies')
  const aiCookieB=await login(aiServer.address,'manager-b',aiCreds['manager-b'])
@@ -141,14 +148,17 @@ try{
     energy:rider.condition.startingEnergy,fatigue:rider.condition.fatigueBeforeStage}))
    assert.deepEqual(restored,globalThis.tourStage2Opening,'restart retains carried condition without applying overnight recovery twice')
   }
+  const completedStageRaceId=aiTourState.race.raceId
   for(let n=0;n<80;n++){
    aiTourState=(await request(aiTourAddress,'/api/state',{cookie:aiTourCookie})).value
    done=await request(aiTourAddress,'/api/tick',{method:'POST',cookie:aiTourCookie,body:{expectedStateVersion:aiTourState.snapshot.stateVersion}})
    assert.equal(done.status,200);if(done.value.completed)break
   }
   assert.equal(done?.value.completed,true,`AI tour stage ${stage} completes`)
+  if(stage<3)aiTourState=await waitForState(aiTourAddress,aiTourCookie,value=>value.race.stageNumber===stage+1)
+  else aiTourState=await waitForState(aiTourAddress,aiTourCookie,value=>value.tour.complete)
   if(stage<3){
-   const completed=aiTourServer.store.campaign(aiTourState.race.raceId),carryover=completed.preparation.conditionCarryover
+   const completed=aiTourServer.store.campaign(completedStageRaceId),carryover=completed.preparation.conditionCarryover
    assert.equal(carryover.version,'uranius_playable_tour_condition_v1');assert.equal(carryover.sourceStageNumber,stage)
    assert.ok(/^[a-f0-9]{64}$/.test(carryover.sha256))
    assert.equal(carryover.rows.length,completed.evidence.stage.riders.length)
@@ -245,6 +255,8 @@ try{
    assert.equal(advanced.status,200,JSON.stringify(advanced.value));complete=advanced.value;if(complete.completed)break
   }
   assert.equal(complete?.completed,true,`time-limit scenario stage ${stage} completes`)
+  if(stage<3)await waitForState(otlTourServer.address,otlCookie,value=>value.race.stageNumber===stage+1)
+  else await waitForState(otlTourServer.address,otlCookie,value=>value.tour.complete)
   const completedStage=otlTourServer.store.campaignsForTour(stageIds[0].schedule.tourId)[stage-1]
   assert.ok(completedStage.receipt,'physical receipt is retained alongside sporting classification')
   const result=otlTourServer.store.resultSummary(completedStage.raceId)

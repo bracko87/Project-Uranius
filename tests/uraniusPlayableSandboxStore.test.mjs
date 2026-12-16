@@ -136,7 +136,7 @@ test('playable archive checkpoints retain complete tick evidence once in the ord
   } finally { rmSync(dir,{recursive:true,force:true}) }
 })
 
-test('playable store v1 to v4 lifecycle migration preserves existing race state and extends result statuses', () => {
+test('playable store v3 to v5 verification-job migration preserves existing race state and extends result statuses', () => {
   const { dir, path } = fixture()
   let store
   try {
@@ -152,7 +152,7 @@ test('playable store v1 to v4 lifecycle migration preserves existing race state 
     store.db.prepare('INSERT INTO stage_results VALUES(?,?,?,?,?,?,?,?)').run(id(21),id(22),id(31),id(11),'finished',1,100,0)
     store.db.prepare("UPDATE project_identity SET schema_version='uranius_local_playable_v3' WHERE singleton=1").run()
     store.close();store=createPlayableSandboxStore(path)
-    assert.equal(store.db.prepare('SELECT schema_version FROM project_identity WHERE singleton=1').get().schema_version,'uranius_local_playable_v4')
+    assert.equal(store.db.prepare('SELECT schema_version FROM project_identity WHERE singleton=1').get().schema_version,'uranius_local_playable_v5')
     assert.deepEqual(store.campaign(id(21)).preparation,{selections:{keep:[id(31)]}})
     assert.equal(store.managers().length,1)
     assert.equal(store.db.prepare('SELECT status FROM stage_results WHERE race_id=?').get(id(21)).status,'finished')

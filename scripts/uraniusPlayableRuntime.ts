@@ -2,7 +2,7 @@ import { bindBK6TourStageReadiness } from './uranius-frozen-readiness-review.mjs
 import { carryoverDigest } from './uranius-multistage-carryover-review.mjs'
 import { PLAYABLE_TOUR_INCIDENT_POLICY, PLAYABLE_TOUR_RESOURCE_POLICY, playableTourSupplyUse, validatePlayableTourResourceOpening } from './uranius-playable-tour-resources.mjs'
 import { validateStageInput } from '../src/race-engine/validation/validateStageInput'
-import { COMBINED_FULL_SCALE_POLICY, COMBINED_CROSSWIND_ECHELON_POLICY, expandCombinedFullScaleArchivedCheckpoint,
+import { auditCombinedFullScaleReceipt, COMBINED_FULL_SCALE_POLICY, COMBINED_CROSSWIND_ECHELON_POLICY, expandCombinedFullScaleArchivedCheckpoint,
   type CombinedFullScaleEvidence, type CombinedFullScaleCheckpoint, type CombinedFullScaleArchivedCheckpoint } from '../src/race-engine/simulation/combinedSurfacePhysicalStage'
 import { BK6_DEFAULT_EFFORT_MODEL } from '../src/race-engine/simulation/bk6TacticalCommandContract'
 import { createBK6ITTStartSchedule } from '../src/race-engine/simulation/bk6IndividualTimeTrialContract'
@@ -226,9 +226,10 @@ function buildSegments(distanceKm: number, corners: readonly { fromKm: number; t
 
 export function openPlayableRuntime(args: Readonly<{ evidence: CombinedFullScaleEvidence; runId: string; scheduledStartMs: number;
   workerId: string; restore?: { checkpoint: CombinedFullScaleCheckpoint; stateVersion: number; fencingToken: number };
-  initialEventSequence?: number; initialCommandSequence?: number; pending?: readonly any[] }>) {
+  initialEventSequence?: number; initialCommandSequence?: number; pending?: readonly any[]; deferCompletionAudit?: boolean }>) {
   const owner: AuthoritativeOfflineRaceSession = createAuthoritativeOfflineRaceSession({ evidence: args.evidence, runId: args.runId,
     scheduledStartMs: args.scheduledStartMs, leaseDurationMs: 120_000, workerIds: [args.workerId], now: () => Date.now(),
+    deferCompletionAudit: args.deferCompletionAudit===true,
     ...(args.restore ? { restoreCheckpoint: args.restore } : {}) })
   let lease = owner.claim(args.workerId, owner.readSnapshot().stateVersion)
   const owners = args.evidence.tacticalAuthority!.ownerByTeam
@@ -247,6 +248,11 @@ export function openPlayableRuntime(args: Readonly<{ evidence: CombinedFullScale
     lease = owner.renew(lease, expectedStateVersion)
     return lease
   }, hub, clientByManager })
+}
+
+/** Invoked only by the durable local verification worker after it loads the persisted candidate. */
+export function auditPlayablePhysicalReceipt(evidence: CombinedFullScaleEvidence, receipt: unknown): true {
+  return auditCombinedFullScaleReceipt(evidence, receipt as any)
 }
 
 /** Local SQLite recovery expands its compact checkpoint only after the store

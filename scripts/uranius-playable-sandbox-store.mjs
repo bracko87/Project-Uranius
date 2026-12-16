@@ -3,8 +3,8 @@ import { mkdirSync } from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-export const PLAYABLE_STORE_VERSION = 'uranius_local_playable_v4'
-const PREVIOUS_PLAYABLE_STORE_VERSIONS = ['uranius_local_playable_v1','uranius_local_playable_v2','uranius_local_playable_v3']
+export const PLAYABLE_STORE_VERSION = 'uranius_local_playable_v5'
+const PREVIOUS_PLAYABLE_STORE_VERSIONS = ['uranius_local_playable_v1','uranius_local_playable_v2','uranius_local_playable_v3','uranius_local_playable_v4']
 export const LOCAL_PROJECT_ID = 'uranius-local-sandbox'
 const digest = value => createHash('sha256').update(value, 'utf8').digest('hex')
 const json = value => JSON.stringify(value)
@@ -82,6 +82,14 @@ export function createPlayableSandboxStore(path) {
       race_id TEXT NOT NULL REFERENCES campaign(race_id), simulation_tick INTEGER NOT NULL, team_id TEXT NOT NULL,
       trace_json TEXT NOT NULL, trace_sha256 TEXT NOT NULL, created_at INTEGER NOT NULL,
       PRIMARY KEY(race_id,simulation_tick,team_id)
+    );
+    CREATE TABLE IF NOT EXISTS verification_jobs (
+      race_id TEXT PRIMARY KEY REFERENCES campaign(race_id), job_id TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL CHECK(status IN ('queued','running','verified','failed')),
+      candidate_receipt_json TEXT NOT NULL, candidate_receipt_sha256 TEXT NOT NULL,
+      expected_receipt_hash TEXT NOT NULL, evidence_sha256 TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0, phase TEXT NOT NULL, error_code TEXT,
+      updated_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS commands_race_tick_idx ON commands(race_id,submitted_tick);
     CREATE TABLE IF NOT EXISTS result_finalizations (
@@ -228,6 +236,11 @@ export function createPlayableSandboxStore(path) {
       if (result.changes !== 1) throw new Error('Race is not in the prepared state')
     })
   }
+  function verificationJob(raceId) {
+    const row=db.prepare('SELECT job_id,status,candidate_receipt_sha256,evidence_sha256,attempts,phase,error_code,updated_at FROM verification_jobs WHERE race_id=?').get(raceId)
+    return row?{jobId:row.job_id,status:row.status,receiptSha256:row.candidate_receipt_sha256,evidenceSha256:row.evidence_sha256,
+      attempts:row.attempts,phase:row.phase,errorCode:row.error_code,updatedAt:row.updated_at}:null
+  }
   function campaign(raceId = null) {
     const started = performance.now()
     const row = raceId ? db.prepare('SELECT * FROM campaign WHERE race_id=?').get(raceId)
@@ -240,7 +253,8 @@ export function createPlayableSandboxStore(path) {
       preparation: clone(row.preparation_json), evidence: clone(row.evidence_json), evidenceSha256: row.evidence_sha256,
       stateVersion: row.state_version, snapshot: clone(row.snapshot_json), checkpoint: clone(row.checkpoint_json), checkpointSha256: row.checkpoint_sha256,
       receipt: clone(row.receipt_json), receiptSha256: row.receipt_sha256, classification: clone(row.classification_json),
-      finalization: clone(row.finalization_json), workerId: row.worker_id, workerEpoch: row.worker_epoch, workerLeaseUntil: row.worker_lease_until }
+      finalization: clone(row.finalization_json), verificationJob: verificationJob(row.race_id),
+      workerId: row.worker_id, workerEpoch: row.worker_epoch, workerLeaseUntil: row.worker_lease_until }
     persistenceMetrics.campaignReadMs += performance.now() - started
     return value
   }
@@ -248,14 +262,16 @@ export function createPlayableSandboxStore(path) {
     const row = db.prepare('SELECT race_id,stage_id,run_id,status,schedule_json,preparation_json,state_version,snapshot_json,worker_id,worker_epoch,worker_lease_until FROM campaign WHERE race_id=?').get(raceId)
     if (!row) return null
     return { raceId:row.race_id,stageId:row.stage_id,runId:row.run_id,status:row.status,schedule:clone(row.schedule_json),
-      preparation:clone(row.preparation_json),stateVersion:row.state_version,snapshot:clone(row.snapshot_json),workerId:row.worker_id,workerEpoch:row.worker_epoch,workerLeaseUntil:row.worker_lease_until }
+      preparation:clone(row.preparation_json),stateVersion:row.state_version,snapshot:clone(row.snapshot_json),verificationJob:verificationJob(row.race_id),
+      workerId:row.worker_id,workerEpoch:row.worker_epoch,workerLeaseUntil:row.worker_lease_until }
   }
   function tourCampaignsForSummary(tourId) {
     const started=performance.now()
     const rows=db.prepare('SELECT race_id,stage_id,run_id,status,schedule_json,preparation_json FROM campaign WHERE json_extract(schedule_json,\'$.tourId\')=? ORDER BY CAST(json_extract(schedule_json,\'$.stageNumber\') AS INTEGER)').all(tourId)
     persistenceMetrics.tourReads+=1
     for(const row of rows)persistenceMetrics.tourJsonBytesCloned+=Buffer.byteLength(row.schedule_json,'utf8')+Buffer.byteLength(row.preparation_json,'utf8')
-    const value=rows.map(row=>({raceId:row.race_id,stageId:row.stage_id,runId:row.run_id,status:row.status,schedule:clone(row.schedule_json),preparation:clone(row.preparation_json)}))
+    const value=rows.map(row=>({raceId:row.race_id,stageId:row.stage_id,runId:row.run_id,status:row.status,schedule:clone(row.schedule_json),
+      preparation:clone(row.preparation_json),verificationJob:verificationJob(row.race_id)}))
     persistenceMetrics.tourReadMs+=performance.now()-started
     return value
   }
@@ -281,6 +297,8 @@ export function createPlayableSandboxStore(path) {
       if (!source || !target || sourceSchedule.tourId !== targetSchedule.tourId ||
           targetSchedule.stageNumber !== sourceSchedule.stageNumber + 1 || target.status !== 'scheduled' ||
           !['completed'].includes(source.status)) throw new Error('Tour preparation carryover is not an adjacent completed stage')
+      const sourceVerification=db.prepare('SELECT status FROM verification_jobs WHERE race_id=?').get(sourceRaceId)
+      if(sourceVerification&&sourceVerification.status!=='verified')throw new Error('Tour progression is blocked until the source stage passes independent verification')
       const prior = clone(source.preparation_json), next = clone(target.preparation_json)
       const condition = prior.conditionCarryover
       if (!condition || condition.version !== 'uranius_playable_tour_condition_v1' || condition.provenance !== 'synthetic_review_fixture' ||
@@ -381,7 +399,7 @@ export function createPlayableSandboxStore(path) {
       if (result.changes !== 1) throw new Error('Stale local worker cannot release its lease')
     })
   }
-  function persistTransition({ worker, expectedVersion, snapshot, checkpoint = null, receipt = null, events = [], commandUpdates = [], aiDecisionTraces = [], withdrawalRequests = [], withdrawalUpdates = [], status,
+  function persistTransition({ worker, expectedVersion, snapshot, checkpoint = null, receipt = null, verificationCandidate = null, events = [], commandUpdates = [], aiDecisionTraces = [], withdrawalRequests = [], withdrawalUpdates = [], status,
     now = Date.now(), workerLeaseMs = 60_000 }) {
     const transactionStarted = performance.now()
     const result = transaction(() => {
@@ -391,7 +409,7 @@ export function createPlayableSandboxStore(path) {
       // epoch and expected state version are still current under this write
       // transaction. Any takeover increments the epoch and rejects this write.
       renewWorkerFence(worker,now,workerLeaseMs,false)
-      const current = db.prepare('SELECT state_version,race_id,checkpoint_json,checkpoint_sha256 FROM campaign WHERE race_id=?').get(worker.raceId)
+      const current = db.prepare('SELECT state_version,race_id,stage_id,checkpoint_json,checkpoint_sha256 FROM campaign WHERE race_id=?').get(worker.raceId)
       if (!current || current.state_version !== expectedVersion) throw new Error(`Stale state version; stored=${current?.state_version}`)
       const next = snapshot.stateVersion
       if (!Number.isSafeInteger(next) || next <= expectedVersion || snapshot.raceId !== current.race_id) throw new Error('Non-monotonic or foreign authoritative transition')
@@ -421,6 +439,26 @@ export function createPlayableSandboxStore(path) {
       db.prepare(`UPDATE campaign SET status=?,state_version=?,snapshot_json=?,checkpoint_json=COALESCE(?,checkpoint_json),
         checkpoint_sha256=COALESCE(?,checkpoint_sha256),receipt_json=COALESCE(?,receipt_json),receipt_sha256=COALESCE(?,receipt_sha256),updated_at=? WHERE race_id=?`)
         .run(status, next, snapshotJson, cpJson, cpHash, receiptJson, receiptHash, now, current.race_id)
+      if (verificationCandidate !== null) {
+        const invalid=[]
+        if(status!=='completed')invalid.push('terminal_status');if(receipt!==null)invalid.push('premature_receipt')
+        if(!verificationCandidate.evidence||!verificationCandidate.receipt)invalid.push('missing_payload')
+        if(verificationCandidate.evidence?.stage?.raceId!==current.race_id)invalid.push('race_identity')
+        if(verificationCandidate.evidence?.stage?.stageId!==current.stage_id)invalid.push('stage_identity')
+        if(playableStoreDigest(verificationCandidate.evidence)!==verificationCandidate.evidenceSha256)invalid.push('frozen_evidence_digest')
+        if(JSON.stringify(verificationCandidate.receipt?.evidence)!==JSON.stringify(verificationCandidate.evidence))invalid.push('receipt_evidence_binding')
+        if(typeof verificationCandidate.receipt?.evidenceSha256!=='string')invalid.push('physical_evidence_digest')
+        if(!/^[0-9a-f]{16}$/.test(verificationCandidate.receipt?.hash??''))invalid.push('physical_receipt_hash')
+        if(invalid.length)throw new Error(`Deferred verification candidate is not bound to the completed frozen race (${invalid.join(',')})`)
+        const receiptText=json(verificationCandidate.receipt)
+        const receiptSha256=digest(receiptText),jobId=`${current.race_id}:${receiptSha256}`
+        const priorJob=db.prepare('SELECT job_id,candidate_receipt_sha256 FROM verification_jobs WHERE race_id=?').get(current.race_id)
+        if(priorJob&&(priorJob.job_id!==jobId||priorJob.candidate_receipt_sha256!==receiptSha256))
+          throw new Error('Conflicting final verification job already exists')
+        db.prepare(`INSERT OR IGNORE INTO verification_jobs(race_id,job_id,status,candidate_receipt_json,candidate_receipt_sha256,
+          expected_receipt_hash,evidence_sha256,attempts,phase,error_code,updated_at) VALUES(?,?,'queued',?,?,?,?,0,'physical_audit_and_replay',NULL,?)`)
+          .run(current.race_id,jobId,receiptText,receiptSha256,verificationCandidate.receipt.hash,verificationCandidate.evidenceSha256,now)
+      }
       const persistTickEvidence=(tickIndex,tick)=>{
         const tickJson=json(tick),tickHash=digest(tickJson)
         const priorTick=db.prepare('SELECT tick_sha256 FROM race_tick_evidence WHERE race_id=? AND simulation_tick=?').get(current.race_id,tickIndex)
@@ -577,6 +615,8 @@ export function createPlayableSandboxStore(path) {
     return transaction(() => {
       const row = db.prepare('SELECT status,receipt_sha256,finalization_json,schedule_json,preparation_json FROM campaign WHERE race_id=?').get(raceId)
       if (!row || row.status !== 'completed' || row.receipt_sha256 !== receiptSha256) throw new Error('Finalization requires the persisted completed race receipt')
+      const verification=db.prepare('SELECT status FROM verification_jobs WHERE race_id=?').get(raceId)
+      if(verification&&verification.status!=='verified')throw new Error('Finalization is blocked until independent physical verification succeeds')
       const schedule = clone(row.schedule_json)
       if (tourConditionCarryover !== null) {
         const { sha256, ...body } = tourConditionCarryover
@@ -664,6 +704,58 @@ export function createPlayableSandboxStore(path) {
     return { receiptSha256: row.receipt_sha256, result: clone(row.result_json), policyVersion: row.policy_version,
       finalizedAt: row.finalized_at, stageResults, classifications, balances, ledger }
   }
+  function recoverVerificationJobs() {
+    transaction(()=>db.prepare("UPDATE verification_jobs SET status='queued',phase='recovered_after_restart',updated_at=? WHERE status='running'").run(Date.now()))
+    return db.prepare("SELECT race_id FROM verification_jobs WHERE status='queued' ORDER BY updated_at,race_id").all().map(row=>row.race_id)
+  }
+  function claimVerificationJob(raceId, now=Date.now()) {
+    return transaction(()=>{
+      const job=db.prepare("SELECT * FROM verification_jobs WHERE race_id=? AND status='queued'").get(raceId)
+      if(!job)return null
+      const campaignRow=db.prepare('SELECT status,evidence_json,evidence_sha256 FROM campaign WHERE race_id=?').get(raceId)
+      if(!campaignRow||campaignRow.status!=='completed'||!campaignRow.evidence_json||digest(campaignRow.evidence_json)!==campaignRow.evidence_sha256||
+        digest(job.candidate_receipt_json)!==job.candidate_receipt_sha256)throw new Error('Persisted verification inputs failed integrity checks')
+      const changed=db.prepare("UPDATE verification_jobs SET status='running',phase='independent_audit_and_replay',attempts=attempts+1,error_code=NULL,updated_at=? WHERE race_id=? AND status='queued'").run(now,raceId)
+      if(changed.changes!==1)return null
+      return {jobId:job.job_id,raceId,receiptSha256:job.candidate_receipt_sha256,expectedReceiptHash:job.expected_receipt_hash,
+        evidenceSha256:job.evidence_sha256,evidence:clone(campaignRow.evidence_json),receipt:clone(job.candidate_receipt_json)}
+    })
+  }
+  function completeVerificationJob({raceId,jobId,receiptSha256,evidenceSha256,receiptHash,now=Date.now()}) {
+    return transaction(()=>{
+      const job=db.prepare("SELECT status,candidate_receipt_json,candidate_receipt_sha256,expected_receipt_hash,evidence_sha256 FROM verification_jobs WHERE race_id=? AND job_id=?").get(raceId,jobId)
+      const campaignRow=db.prepare('SELECT status,evidence_sha256,receipt_json FROM campaign WHERE race_id=?').get(raceId)
+      if(!job||job.status!=='running'||!campaignRow||campaignRow.status!=='completed'||campaignRow.receipt_json!==null||
+        job.candidate_receipt_sha256!==receiptSha256||job.evidence_sha256!==evidenceSha256||campaignRow.evidence_sha256!==evidenceSha256||
+        job.expected_receipt_hash!==receiptHash||digest(job.candidate_receipt_json)!==receiptSha256)
+        throw new Error('Independent verification attestation does not match the durable job inputs')
+      const updated=db.prepare("UPDATE verification_jobs SET status='verified',phase='complete',error_code=NULL,updated_at=? WHERE race_id=? AND job_id=? AND status='running'").run(now,raceId,jobId)
+      if(updated.changes!==1)throw new Error('Verification job completion lost its durable claim')
+      const saved=db.prepare('UPDATE campaign SET receipt_json=?,receipt_sha256=?,updated_at=? WHERE race_id=? AND receipt_json IS NULL')
+        .run(job.candidate_receipt_json,receiptSha256,now,raceId)
+      if(saved.changes!==1)throw new Error('Verified receipt could not be published atomically to the completed campaign')
+      return verificationJob(raceId)
+    })
+  }
+  function failVerificationJob({raceId,jobId,errorCode='independent_verification_failed',now=Date.now()}) {
+    if(!/^[a-z0-9_]{1,64}$/.test(errorCode))errorCode='independent_verification_failed'
+    return transaction(()=>{
+      const changed=db.prepare("UPDATE verification_jobs SET status='failed',phase='failed',error_code=?,updated_at=? WHERE race_id=? AND job_id=? AND status='running'")
+        .run(errorCode,now,raceId,jobId)
+      if(changed.changes!==1)throw new Error('Only the active durable verification job may fail')
+      return verificationJob(raceId)
+    })
+  }
+  function failQueuedVerificationJob({raceId,errorCode='verification_worker_failed',now=Date.now()}) {
+    if(!/^[a-z0-9_]{1,64}$/.test(errorCode))errorCode='verification_worker_failed'
+    return transaction(()=>{
+      const changed=db.prepare("UPDATE verification_jobs SET status='failed',phase='failed',error_code=?,updated_at=? WHERE race_id=? AND status='queued'")
+        .run(errorCode,now,raceId)
+      if(changed.changes!==1)throw new Error('Only a queued durable verification job may be failed before claim')
+      return verificationJob(raceId)
+    })
+  }
+  function queuedVerificationJobs(){return db.prepare("SELECT race_id FROM verification_jobs WHERE status='queued' ORDER BY updated_at,race_id").all().map(row=>row.race_id)}
   function withdrawalRequest(raceId,eventId){
     const row=db.prepare('SELECT * FROM rider_withdrawal_requests WHERE race_id=? AND event_id=?').get(raceId,eventId)
     return row?{raceId:row.race_id,eventId:row.event_id,managerId:row.manager_id,teamId:row.team_id,riderId:row.rider_id,reason:row.reason,
@@ -673,7 +765,9 @@ export function createPlayableSandboxStore(path) {
   return Object.freeze({ db, path: databasePath, close: () => db.close(), transaction,
     createManager, createManagers, managerByUsername, managerById, managers, managerBalance, verifyPassword, createSession, sessionManager, deleteSession,
     saveCampaign, freezeCampaignEvidence, campaign, campaignsForTour, copyTourPreparation, updatePreparation, claimWorker, assertWorker, releaseWorker, persistTransition,
-    campaignControl, tourCampaignsForSummary, eventBounds, insertCommand, pendingCommands, commandsAtTick, commandsForManager, commandHistory, readEvents, tickEvidence, recordEvents, commandSequenceState, updateCommandAck, aiDecisionTrace, finalizeRace, resultSummary,withdrawalRequest,
+    campaignControl, tourCampaignsForSummary, eventBounds, insertCommand, pendingCommands, commandsAtTick, commandsForManager, commandHistory, readEvents, tickEvidence, recordEvents, commandSequenceState, updateCommandAck, aiDecisionTrace,
+    verificationJob, recoverVerificationJobs, claimVerificationJob, completeVerificationJob, failVerificationJob, failQueuedVerificationJob,
+    queuedVerificationJobs, finalizeRace, resultSummary,withdrawalRequest,
     persistenceDiagnostics: () => ({ ...persistenceMetrics }) })
 }
 
