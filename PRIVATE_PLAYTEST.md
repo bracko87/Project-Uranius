@@ -47,3 +47,7 @@ For your first solo run, select 5, sign in as manager-a, select two riders, lock
 SQLite and worker threads provide local recovery only. Credits and equipment coefficients are synthetic. No distributed durability, hosted security, original payouts or production readiness is established. This run needs local CPU, RAM and disk. No hosting cost estimate has been validated.
 
 Keep a stopped copy of the complete .uranius-local folder with its matching source revision for rollback. Restore them together in isolation. Never open upgraded data with an older server. Future migration requires evidence for the original schema, payout contracts, access controls, worker fencing and recovery, followed by isolated parity tests, a rollback rehearsal and separate approval. No release tag or owner acceptance is implied.
+
+## Long race expectations
+
+The three mixed AI road fixtures passed with 100 riders at 150 km, 150 at 160 km and 200 at 180 km. The largest took about 17 minutes 44 seconds in the Linux harness without a playback delay. Its last request took 18 seconds and independent audit took another 187 seconds. Windows hardware and playback settings will change these times. Leave the terminal open and allow verification to finish. A slow finish alone does not mean you should reset the database.

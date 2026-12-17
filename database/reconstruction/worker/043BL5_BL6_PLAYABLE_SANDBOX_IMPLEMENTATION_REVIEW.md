@@ -276,3 +276,23 @@ node tests\uraniusPlayableProfessionalITTAcceptance.mjs
 ```
 
 Set `URANIUS_ITT_DISTANCE_KM` to 20 or 40 and `URANIUS_ITT_FIELD_SIZE` to 20, 50, 100, 150 or 200 for bounded runs. The committed acceptance test enforces time and local storage/RSS bounds; 40 km was only completed up through 50 riders here.
+
+## 2026-12-17 — Review of the eleven previously outstanding criteria
+
+This supersedes earlier pending lists. The matching test report contains run details. Changes apply only to the isolated review branch.
+
+| Criterion | Status and current evidence | Missing implementation or tests | External dependency |
+|---|---|---|---|
+| U5.02 | Blocked. SQLite v6 and partial schema inventory | Full clock, accepted schedule, migrations and source parity | Original schema and function evidence, restricted access |
+| U5.03 | In progress. 20 teams, 200 synthetic riders and race profiles | Complete world seed with all original assets and integrity smoke tests | Source contracts for world and calendar |
+| U5.04 | In progress. Recovery journal, frozen state, command fencing and exactly-once synthetic credits | Complete target database integration and cross-store rollback | Isolated target schema and approvals |
+| U5.05 | In progress. Local credentials, ownership checks, unauthorized and forged input refusals | Hosted RLS, realtime and storage negative tests | Hosting outside current scope |
+| U5.06 | In progress. Worker restart, interrupted job, explicit pre-claim and post-claim retries | Distributed scheduling and worker ownership tests | Deployment prohibited |
+| U5.07 | In progress. Private live UI, preparation and results tested | Full clone adapters, engine switch and deployed fallback demonstration | Separate sandbox deployment approval |
+| U5.08 | PASS. Exact zero-command offline parity, concurrent commands, future snapshots and published results across two courses (d8d5bd0) | None for the stated local criterion | None |
+| U5.09 | In progress. Tour condition, inventory, repair, OTL, withdrawal and audited GC | Complete original secondary classifications, injury and settlement parity tests | Private policy evidence in BLOCKERS.md |
+| U5.10 | In progress. Serial field tests, regression, recovery and browser evidence | CPU, load and latency budget acceptance, unrelated-game regression and comparable original-engine benchmark | Approved budgets and isolated reference |
+| U5.11 | In progress. Launcher, owner cases and local accounts available | Owner review, defect closure and sign-off | Owner decision |
+| U5.12 | In progress. Operating guide, limits, rollback and migration outline | Final gated tag, operating costs and release package | U5 gates including owner acceptance |
+
+The 400 km evidence comes from the supplied report, not a second run. Stage three had no eligible energy-qualified AI effort. Every one of 324 decisions was withheld below 35 energy. This behavior needs no forced commands. Short incident, abandonment and OTL scenarios separately cover those events. No claim is made that every scenario occurred during the 400 km run.

@@ -565,3 +565,11 @@ Professional BK6 ITT passed at 20 km with fields 20/50/100/150/200, and at 40 km
 The updated 50-rider 400 km AI tour passed current async final verification with six permanent OTL exclusions and stage-2 restart. The stage-3 trace contains 324 energy-threshold decisions (all observed energy <=17.1253 against threshold 35), explaining zero applied stage-3 commands without indicating a scheduling or authorization failure. Do not force tactical actions at depleted energy.
 
 Still outstanding: current full 37-suite regression matrix, final exact-base TypeScript diagnostic comparison, final production/translation gate, and full 40 km ITT at 100–200 riders. 200-rider/180 km async final-audit responsiveness was not rerun. TypeScript remains inherited/non-clean; latest historical parity is 2,485/2,485 with zero normalized delta. Financial policies remain synthetic pending the private award configuration and original function-body evidence. No owner/checklist count changes (338/338; 49/60).
+
+## 2026-12-17 — Private sandbox disposition
+
+U5.08 passed local end-to-end testing. Formal acceptance is 50/60. Ten requirements remain. See the latest review table in the BL5/BL6 implementation review. The professional ITT distance progression, 37 physics suites, build, translations, 28 local gameplay checks and normalized base diagnostics no longer block local review.
+
+The final physical request still occupies the server for seconds before asynchronous verification takes over. The observed time includes physical finalization, receipt creation and the durable transition. The worker does not make that request asynchronous. A reliable unattended multi-host service and approved latency and resource limits remain unproven.
+
+Original finance is independent of playtesting. Required evidence includes the exact owner-private 13,541-byte snapshot covering 10 categories, 40 prize buckets, 281 ranking rows and prize tax configuration, deployed definitions of generate_race_prize_awards_v1 and race_engine_pay_prize_awards_v1, race-specific fund inputs, ordinary beneficiary and eligibility rules, transaction codes and tax semantics. Supply redacted schema/configuration evidence privately. No live account, player or transaction data is needed. No hosted database was queried. Sandbox credits and equipment coefficients remain synthetic.

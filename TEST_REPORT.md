@@ -2899,3 +2899,17 @@ The playable bundle passed. The two-manager parity rerun reproduced all four rec
 Chromium on loopback exercised the bundled quick AI UI with 200 starters and 300 ms automatic ticks. The UI now reads classification.general and displays each synthetic transaction once instead of listing each ledger posting. The browser observed the pending audit with results withheld, then 200 classified riders and five awards. With inline Node ES module launch, the worker originally failed before claim because it used CommonJS require. The worker now imports worker_threads dynamically and uses the global timer. The final inline browser run passed with a maximum 116 ms interval on a 50 ms UI timer and 7175 ms from visible pending state through results checks. No browser errors were observed. Startup faults before claim are now durable technical failures with no settlement. Tests separately inject failure before and after the claim and verify recovery, refusal of unauthorized requests and exactly-once settlement.
 
 Windows CMD execution and private owner sign-off are outstanding. These checks were local on Linux without deployment, external database access or original financial settlement.
+
+## 2026-12-17 — Final asynchronous road runs
+
+Serial isolated tests on 276e3a2. Each completed restart, full audit and deterministic replay before publication. Time is in seconds. Peak RSS is sampled in MiB.
+
+| Riders / km | Classified | Ticks | Restart tick / seconds | Physical finish | Last request | Store | Audit | Max poll | RSS | Total |
+|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 150 / 160 | 150 | 762 | 376 / 14.67 | 363.671 | 10.575 | 1.428 | 102.790 | 0.180 | 2260.1 | 474.49 |
+| 200 / 180 | 200 | 865 | 423 / 21.53 | 861.969 | 18.194 | 4.095 | 187.293 | 2.867 | 3353.3 | 1064.20 |
+
+150 riders produced 1290 applied AI commands, 153166237 receipt bytes, physical hash `1a5dc39b92cd5522` and SHA-256 `4674f56855bf56962117970d8b321488f80942bc067fa45715cf0cf5478d0ad5`.
+200 riders produced 1863 applied AI commands, 233293770 receipt bytes, physical hash `3efc80bbceb27ac5` and SHA-256 `65ea6b242aace5426edbedd52a63532b60067898b2ae79b5c119e1d85581c196`.
+
+The last 200-rider physical tick peaked at 13.865 seconds. The 18.194-second terminal request includes that computation and 4.095 seconds of persistence. A 2.867-second maximum HTTP poll occurred during verification/publication. No hard UI responsiveness guarantee is supported. Preserve the journal and receipt atomicity during any further work.
