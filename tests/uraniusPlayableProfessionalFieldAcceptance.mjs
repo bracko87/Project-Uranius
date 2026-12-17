@@ -46,15 +46,21 @@ try{
   state=(await request(server.address,'/api/state',{cookie})).value
   let version=state.snapshot.stateVersion,completed=null,ticks=0,eventCursor=0,eventBytes=0,pollMs=0
   let restart=null,restarted=false
-  const executionBefore=server.diagnostics().execution
+  let terminalTickRequestMs,terminalPersistenceMs,physicalFinishMs,maximumStatePollMs=0
   while(!completed?.completed){
     assert.ok(performance.now()-raceStarted<deadlineMs,`complete ${requestedField}-rider stage within 45 minutes (elapsed ${Math.round(performance.now()-raceStarted)}ms, tick ${ticks})`)
+    const tickStart=performance.now(),before=server.diagnostics().execution.transitionPersistenceMs
     let tick=await request(server.address,'/api/tick',{method:'POST',cookie,body:{expectedStateVersion:version}})
     if(tick.status===409&&tick.value.error==='stale_tick_request'){
       state=(await request(server.address,'/api/state',{cookie})).value;version=state.snapshot.stateVersion
       tick=await request(server.address,'/api/tick',{method:'POST',cookie,body:{expectedStateVersion:version}})
     }
     assert.equal(tick.status,200,JSON.stringify(tick.value));completed=tick.value;version=tick.value.stateVersion;ticks++
+    if(completed.completed){
+      physicalFinishMs=performance.now()-raceStarted
+      terminalTickRequestMs=performance.now()-tickStart
+      terminalPersistenceMs=server.diagnostics().execution.transitionPersistenceMs-before
+    }
     const usage=process.memoryUsage();memory.rss=Math.max(memory.rss,usage.rss);memory.heap=Math.max(memory.heap,usage.heapUsed)
     const dbBytes=await databaseFootprint()
     assert.ok(dbBytes<=maxDatabaseBytes,`local SQLite files exceeded 4 GiB budget (${dbBytes} bytes)`)
@@ -85,6 +91,23 @@ try{
     }
   }
   assert.ok(restarted,'race completed with an actual mid-race process restart')
+  const verificationDeadline=performance.now()+3600000
+  do{
+    const pollStart=performance.now(),poll=await request(server.address,'/api/state',{cookie})
+    maximumStatePollMs=Math.max(maximumStatePollMs,performance.now()-pollStart)
+    assert.equal(poll.status,200)
+    state=poll.value
+    assert.notEqual(state.verification?.status,'failed',JSON.stringify(state.verification))
+    const usage=process.memoryUsage()
+    memory.rss=Math.max(memory.rss,usage.rss);memory.heap=Math.max(memory.heap,usage.heapUsed)
+    assert.ok(memory.rss<=maxRssBytes,'audit exceeded memory budget')
+    if(state.verification?.status==='verified'&&state.finalResults)break
+    await new Promise(resolve=>setTimeout(resolve,100))
+  }while(performance.now()<verificationDeadline)
+  assert.equal(state.verification?.status,'verified')
+  assert.ok(state.finalResults)
+  const auditAndReplayMs=server.diagnostics().verification[state.race.raceId]?.auditAndReplayMs
+  assert.ok(Number.isFinite(auditAndReplayMs))
   const receipt=server.readRuntime().owner.readVerifiedReceipt()
   assert.ok(receipt,'standard BK6 independent audit and mandatory deterministic replay complete')
   assert.equal(receipt.classification.length,requestedField)
@@ -100,7 +123,7 @@ try{
   const footprint=await databaseFootprint(),diagnostics=server.diagnostics(),execution=diagnostics.execution
   const journalBytes=server.store.db.prepare('SELECT COALESCE(SUM(length(tick_json)),0) AS bytes FROM race_tick_evidence WHERE race_id=?').get(campaign.raceId).bytes
   const events=server.store.readEvents(campaign.raceId,0),eventJournalBytes=server.store.db.prepare('SELECT COALESCE(SUM(length(payload_json)),0) AS bytes FROM race_events WHERE race_id=?').get(campaign.raceId).bytes
-  const report={fieldSize:requestedField,teamCount:requestedField/10,distanceKm,raceId:campaign.raceId,ticks,classifiedRiders:receipt.classification.length,
+  const report={physicalFinishMs,terminalTickRequestMs,terminalPersistenceMs,maximumStatePollMs,auditAndReplayMs,fieldSize:requestedField,teamCount:requestedField/10,distanceKm,raceId:campaign.raceId,ticks,classifiedRiders:receipt.classification.length,
     otl:result.stageResults.filter(row=>row.status==='otl').length,dnf:result.stageResults.filter(row=>row.status==='dnf').length,
     splits:receipt.ticks.reduce((n,tick)=>n+(tick.separations?.length??0),0),contacts:receipt.ticks.reduce((n,tick)=>n+(tick.contacts?.length??0),0),
     incidents:receipt.incidentEvents?.length??0,aiCommandsApplied:applied.length,receiptBytes:Buffer.byteLength(JSON.stringify(receipt)),
