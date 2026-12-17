@@ -9,16 +9,17 @@ test('playable course selection admits quick, flat, mountain and mixed road prof
     scenario:'quick',distanceKm:4,name:'Quick mixed single-day playtest',
   })
   assert.deepEqual(runtime.resolvePlayableScenario('itt',undefined),{
-    scenario:'itt',distanceKm:4,name:'Short staggered individual time trial',
+    scenario:'itt',distanceKm:4,name:'Staggered individual time trial',
   })
   assert.throws(()=>runtime.resolvePlayableScenario('multistage',undefined),/multistage races are not admitted/)
   assert.throws(()=>runtime.resolvePlayableScenario('__proto__',undefined),/URANIUS_PLAYABLE_SCENARIO must be/)
   assert.throws(()=>runtime.resolvePlayableScenario('flat','99'),/100\.\.250/)
+  for(const km of [5,19,21,30,41])assert.throws(()=>runtime.resolvePlayableScenario('itt',String(km)),/4, 20 or 40/)
   const owners=Object.fromEntries(runtime.PLAYABLE_TEAMS.map((team,index)=>[team,runtime.PLAYABLE_MANAGERS[index]]))
   const selections=Object.fromEntries(runtime.PLAYABLE_TEAMS.map((team,index)=>[
     team,runtime.playableRoster().filter(row=>row.teamId===team).slice(0,2).map(row=>row.riderId),
   ]))
-  const cases=[['quick',4],['flat',100],['mountain',160],['mixed',140],['itt',4]]
+  const cases=[['quick',4],['flat',100],['mountain',160],['mixed',140],['itt',4],['itt',20],['itt',40]]
   for(const [scenario,distanceKm] of cases){
     const evidence=runtime.buildPlayableEvidence({raceId:id(9300),stageId:id(9301),runId:id(9399),ownerByTeam:owners,
       selections,scheduleDate:'2026-12-13',scenario,distanceKm,individualTimeTrial:scenario==='itt',riderLifecycleEnabled:scenario==='itt'})

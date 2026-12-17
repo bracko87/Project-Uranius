@@ -1,6 +1,6 @@
 # Project Uranius private playtest
 
-This guide covers the committed c9580329 menu. Local edits to the launcher, physics and professional time trials still need reconciliation. Keep the game on the same PC. Use Node 24, installed project dependencies and a terminal without hosted service credentials.
+This guide covers the private BL5/BL6 review branch on 2026-12-17. Keep the game on the same PC. Use Node 24, installed project dependencies and a terminal without hosted service credentials.
 
 ## Windows CMD
 
@@ -10,10 +10,10 @@ From the review checkout run the following for a short two-manager race.
 START_URANIUS_PLAYABLE_SANDBOX.cmd
 ```
 
-For the scenario menu use a fresh CMD window in that folder.
+For the 15-option menu, use a fresh CMD window in the review folder. The launcher checks Node and the local build dependency. On a fresh checkout install dependencies once with `npm ci`. Never reinstall over a shared dependency junction.
 
 ```cmd
-call scripts\start-uranius-realistic-sandbox.cmd
+START_URANIUS_PRIVATE.cmd
 ```
 
 Wait for the build and server to finish starting. Save the first-run passwords privately. Open http://127.0.0.1:4179/ and sign in as manager-a. For two players use a separate browser profile for manager-b. Never forward the port. Leave CMD open until you stop the server with Ctrl+C.
@@ -24,12 +24,15 @@ Wait for the build and server to finish starting. Save the first-run passwords p
 | 4–5 | 4 km quick race with two managers or AI | Use 5 for a first solo test |
 | 6–7 | Three 4 km stages with two managers or AI | Check energy, fatigue, supplies, equipment and GC at each transition |
 | 8–9 | AI field on 4 km or realistic mixed route | Start at 20 riders |
-| 10 | AI tour over 100, 160 and 140 km | Historical run used 50 riders. Updated architecture awaits validation |
+| 10 | AI tour over 100, 160 and 140 km | The supplied 50-rider run finished with 44 riders in GC and six OTL exclusions |
 | 11 | Incident tour | Check repair kit and equipment carryover. The incident stage does not accept tactics |
 | 12 | Withdrawal tour | Withdraw an active rider. Check exclusion from future starts and GC |
 | 13–14 | Short solo ITT or ITT within an AI tour | Check staggered starts and elapsed-time order |
+| 15 | Professional AI time trial, 20 or 40 km | Select ten riders. Check 30-second start spacing, no drafting, elapsed-time results and withdrawal |
 
-Options 8–10 offer 20, 50, 100, 150 and 200 riders. Only the short AI race has reported asynchronous coverage across all five sizes. Run large events one at a time. Professional ITT and updated full-distance performance remain open.
+Options 8–10 and 15 offer 20, 50, 100, 150 and 200 riders. The 4 km AI race and the 20 and 40 km ITTs have evidence at each size. The 400 km tour has evidence at 50 starters only. Run large events one at a time. A selectable size does not establish performance at that distance. The default tour time limit is 5%. Automatic playback is a target interval. A slow physical tick delays progression.
+
+For your first solo run, select 5, sign in as manager-a, select two riders, lock the selection and press Start race. Use a second browser profile for manager-b only in two-manager modes. If credentials are lost or a completed scenario needs a new campaign, first stop the server. Run `scripts\reset-uranius-playable-sandbox.cmd` only if you intend to archive and reset all local sandbox races. Check the printed backup location before restarting.
 
 ## Owner checks
 

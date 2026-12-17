@@ -46,6 +46,8 @@ export function resolvePlayableScenario(value: string | undefined, requestedDist
   }
   const policy = PLAYABLE_SCENARIOS[scenario]
   const distanceKm = requestedDistance === undefined || requestedDistance === '' ? policy.distanceKm : Number(requestedDistance)
+  if (scenario === 'itt' && ![4,20,40].includes(distanceKm))
+    throw new Error('itt distance must be 4, 20 or 40 km')
   if (!Number.isFinite(distanceKm) || distanceKm < policy.minimumDistanceKm || distanceKm > policy.maximumDistanceKm)
     throw new Error(`${scenario} distance must be ${policy.minimumDistanceKm}..${policy.maximumDistanceKm} km`)
   return Object.freeze({ scenario, distanceKm, name: policy.name })
