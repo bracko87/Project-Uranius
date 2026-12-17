@@ -167,7 +167,11 @@ export function createAuthoritativeOfflineRaceSession(config: BL4AConfig): Autho
   const verifyCompletion = () => {
     fail(session?.isComplete(), 'race session has not reached a terminal state')
     const receipt = session!.finalize()
-    if (config.deferCompletionAudit === true) pendingReceipt = freezeTree(clone(receipt))
+    if (config.deferCompletionAudit === true) {
+      // finalize() already returns a detached structured clone. Freeze once and
+      // share only this immutable candidate with the local persistence layer.
+      pendingReceipt = freezeTree(receipt)
+    }
     else {
       auditCombinedFullScaleReceipt(evidence, receipt)
       verifiedReceipt = freezeTree(clone(receipt))
@@ -268,7 +272,7 @@ export function createAuthoritativeOfflineRaceSession(config: BL4AConfig): Autho
     readCheckpoint: () => savedCheckpoint ? clone(savedCheckpoint) : null,
     readTacticalHistory: () => Object.freeze({ records: clone(session?.getTacticalCommandHistory() ?? []),
       decisions: clone(session?.getTacticalCommandDecisions() ?? []) }),
-    readPendingReceipt: () => pendingReceipt ? clone(pendingReceipt) : null,
+    readPendingReceipt: () => pendingReceipt,
     readVerifiedReceipt: () => verifiedReceipt ? clone(verifiedReceipt) : null,
   })
 }

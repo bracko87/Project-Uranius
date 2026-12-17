@@ -2856,3 +2856,14 @@ The current 50-rider AI tour completed all three stages through the playable arc
 Hash-verified stage-three AI tracing resolved the earlier no-command observation. It recorded 324 decisions over 2,916 energy observations. All 324 decisions were withheld because selected active AI riders were below the frozen 35-energy threshold (observed range 0–17.1253); no candidate command existed to reject for timing, authority or application conflict. Stage 1/2/3 applied AI counts were 225/201/0. Stage 2 additionally had 190 threshold and nine no-active-selected-rider decisions. No policy change was warranted.
 
 The complete 37-suite matrix, final production/translation build, exact-base TypeScript diagnostic comparison and consolidated final review remain outstanding. Historical exact-base TypeScript parity is 2,485/2,485 diagnostics with zero normalized delta, not a clean typecheck. Historical professional road-race evidence is not invalidated by the ITT-only group-bound correction, but a full-distance road race has not been rerun with the current asynchronous verifier. Owner acceptance remains 338/338 and formal progress remains 49/60.
+
+## 2026-12-17 — U5.08 local manager acceptance
+
+Starting point b45f3003583e3faee4072ba6b4b72e03f6d31352. Build the private runtime with `node scripts/uranius-build-playable-sandbox.mjs`, then run `node tests/uraniusPlayableManagerParityAcceptance.mjs`. Each scenario uses a fresh loopback SQLite race, four synthetic riders and two authenticated sessions. The empty-command control must match the complete independent offline run from the same frozen inputs by JSON SHA-256. The active run must change the first post-command group view and final physical and published times. Both HTTP clients must agree on each sampled snapshot and all final results.
+
+| 100 km route | Ticks | Empty receipt hash | Concurrent receipt hash | Empty / active elapsed seconds |
+|---|---:|---|---|---:|
+| Flat | 463 | 91bdf8a7bdd9314f | c67b8b84cb3f57cc | 13862 / 13861 |
+| Mountain | 523 | 27da38ee7077941d | 992317fe1884fc25 | 15680 / 15679 |
+
+All four cases passed. In both active races, the two owners submitted increased effort concurrently before tick one. Both commands were applied. Clients agreed at the opening, after the commands, after the first tick, every 50 ticks and at publication. All four riders finished together within each fixture. This establishes command effects on the group and final time, without claiming rank changes or live hosted authority. No original financial policy is inferred.
