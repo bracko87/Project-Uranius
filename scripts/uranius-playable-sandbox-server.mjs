@@ -65,7 +65,7 @@ function assertEnvironment() {
 export async function startPlayableSandboxServer({ port=4179, databasePath=join(root,'.uranius-local','sandbox.sqlite'), webRoot=join(root,'.uranius-local','web'),
   log=console.log, now=()=>Date.now(), workerLeaseMs=120_000, scenarioName=process.env.URANIUS_PLAYABLE_SCENARIO??'quick',
   requestedDistance=process.env.URANIUS_PLAYABLE_DISTANCE_KM, playbackIntervalMs=0, verificationWorkerTestDelayMs=0,
-  verificationWorkerFailFirstAttemptForAcceptance=false,
+  verificationWorkerFailFirstAttemptForAcceptance=false,verificationWorkerFailBeforeClaimForAcceptance=false,
   opponentMode=process.env.URANIUS_PLAYABLE_OPPONENT_MODE??(scenarioName==='quick-ai'?'ai':'managers'),
   tourTimeLimitPercent=process.env.URANIUS_PLAYABLE_TOUR_TIME_LIMIT_PERCENT===undefined?5:Number(process.env.URANIUS_PLAYABLE_TOUR_TIME_LIMIT_PERCENT),
   fieldSize=process.env.URANIUS_PLAYABLE_FIELD_SIZE===''?undefined:(process.env.URANIUS_PLAYABLE_FIELD_SIZE===undefined?undefined:Number(process.env.URANIUS_PLAYABLE_FIELD_SIZE)) }={}) {
@@ -261,8 +261,8 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   }
   function scheduleVerification(raceIdForJob) {
     if(verificationWorkers.has(raceIdForJob)){verificationRescheduleRequested.add(raceIdForJob);return verificationWorkers.get(raceIdForJob)}
-    const source=`const {parentPort,workerData}=require('node:worker_threads');
-      (async()=>{let store=null,job=null,phase='worker_start',auditDurationMs=null;try{
+    const source=`(async()=>{const {parentPort,workerData}=await import('node:worker_threads');
+      let store=null,job=null,phase='worker_start',auditDurationMs=null;try{
         const {createPlayableSandboxStore}=await import(workerData.storeModuleUrl);
         store=createPlayableSandboxStore(workerData.databasePath);
         phase='claim';
@@ -272,9 +272,9 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
         if(workerData.failFirstAttempt&&job.attempts===1){phase='runtime_load';throw new Error('Injected local acceptance runtime-load fault')}
         const runtime=await import(workerData.runtimeUrl);
         phase='audit';
-        const auditStarted=require('node:perf_hooks').performance.now();
+        const auditStarted=performance.now();
         runtime.auditPlayablePhysicalReceipt(job.evidence,job.receipt);
-        auditDurationMs=require('node:perf_hooks').performance.now()-auditStarted;
+        auditDurationMs=performance.now()-auditStarted;
         phase='publish';
         store.completeVerificationJob({raceId:job.raceId,jobId:job.jobId,receiptSha256:job.receiptSha256,
           evidenceSha256:job.evidenceSha256,receiptHash:job.expectedReceiptHash});
@@ -289,17 +289,25 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
         parentPort.postMessage({kind:'failed',failureClass,persisted,auditDurationMs});
       }
       finally{store?.close()}})();`
-    const worker=new Worker(source,{eval:true,workerData:{databasePath,raceId:raceIdForJob,
+    const failBeforeClaim=()=>{
+      try{store.failQueuedVerificationJob({raceId:raceIdForJob,errorCode:'verification_worker_start_failed'})}
+      catch{log('Could not mark verification startup failure. Results remain blocked pending recovery.')}
+    }
+    let worker
+    try{
+      worker=new Worker(verificationWorkerFailBeforeClaimForAcceptance?'throw new Error("Injected startup interruption")':source,
+        {eval:true,workerData:{databasePath,raceId:raceIdForJob,
       storeModuleUrl:new URL('./uranius-playable-sandbox-store.mjs',import.meta.url).href,
       runtimeUrl:new URL('../.uranius-local/runtime.mjs',import.meta.url).href,delayMs:verificationWorkerTestDelayMs,
       failFirstAttempt:verificationWorkerFailFirstAttemptForAcceptance}})
+    }catch{failBeforeClaim();return null}
     verificationWorkers.set(raceIdForJob,worker)
     worker.on('message',message=>{
       if(message?.kind==='verified'){verificationMetrics.set(raceIdForJob,{auditAndReplayMs:message.auditDurationMs});
         void afterVerification(raceIdForJob).catch(()=>log('Verified receipt finalization is queued for safe local recovery.'))}
       else if(message?.kind==='failed'){
         if(Number.isFinite(message.auditDurationMs))verificationMetrics.set(raceIdForJob,{auditAndReplayMs:message.auditDurationMs})
-        if(!message.persisted){try{const job=store.verificationJob(raceIdForJob);if(job?.status==='running')store.failVerificationJob({raceId:raceIdForJob,
+        if(!message.persisted){try{const job=store.verificationJob(raceIdForJob);if(job?.status==='queued')failBeforeClaim();else if(job?.status==='running')store.failVerificationJob({raceId:raceIdForJob,
           jobId:job.jobId,errorCode:'verification_worker_failed',failureClass:message.failureClass==='evidence_rejected'?'evidence_rejected':'technical_retryable'})}catch{}}
         log(message.failureClass==='evidence_rejected'
           ?'Independent physical evidence was rejected; the job is not retryable and no results or settlement were published.'
@@ -312,8 +320,12 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
       if(code!==0&&!stopping){try{const job=store.verificationJob(raceIdForJob);if(job?.status==='running')store.failVerificationJob({raceId:raceIdForJob,
         jobId:job.jobId,errorCode:'verification_worker_interrupted',failureClass:'technical_retryable'})}catch{}}
       const current=store.verificationJob(raceIdForJob)
-      if(!stopping&&(verificationRescheduleRequested.has(raceIdForJob)||current?.status==='queued')){
-        verificationRescheduleRequested.delete(raceIdForJob);scheduleVerification(raceIdForJob)
+      if(!stopping&&current?.status==='queued'&&!verificationRescheduleRequested.has(raceIdForJob)){
+        failBeforeClaim()
+        return
+      }
+      if(!stopping&&verificationRescheduleRequested.delete(raceIdForJob)&&current?.status==='queued'){
+        scheduleVerification(raceIdForJob)
       }
     })
     return worker

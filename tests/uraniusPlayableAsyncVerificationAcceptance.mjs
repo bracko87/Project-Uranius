@@ -104,10 +104,10 @@ test('failed independent verification remains visible and blocks result publicat
   assert.equal(retry.data.error,'evidence_rejected')
 })
 
-test('technical verification failure can be retried after restart exactly once without duplicate settlement',async t=>{
+for(const beforeClaim of [false,true])test(`technical failure ${beforeClaim?'before':'after'} claim retries after restart without duplicate settlement`,async t=>{
   const retryDb=join(root,'.uranius-local','async-verification-retry-tests',randomUUID(),'.uranius-local','sandbox.sqlite')
   let app=await startPlayableSandboxServer({port:0,databasePath:retryDb,scenarioName:'quick-ai',opponentMode:'ai',
-    verificationWorkerFailFirstAttemptForAcceptance:true,log:()=>{}})
+    verificationWorkerFailFirstAttemptForAcceptance:!beforeClaim,verificationWorkerFailBeforeClaimForAcceptance:beforeClaim,log:()=>{}})
   t.after(async()=>{if(app)await app.close()})
   const credentials=Object.fromEntries(app.credentials.map(row=>[row.username,row.password]))
   const login=async(base,username='manager-a')=>{const {response}=await request(base,'/api/login',{method:'POST',body:{username,password:credentials[username]}})
@@ -126,6 +126,7 @@ test('technical verification failure can be retried after restart exactly once w
   assert.equal(state.verification.status,'failed')
   assert.equal(state.verification.failureClass,'technical_retryable')
   assert.equal(app.store.resultSummary(raceId),null,'technical failure still blocks all result publication')
+  assert.equal(state.verification.attempts,beforeClaim?0:1)
   const jobId=state.verification.jobId
   await app.close();app=null
   app=await startPlayableSandboxServer({port:0,databasePath:retryDb,scenarioName:'quick-ai',opponentMode:'ai',log:()=>{}})
@@ -143,7 +144,7 @@ test('technical verification failure can be retried after restart exactly once w
   // The verifier commits before the server publishes the settlement. Wait for both.
   while((state.verification?.status!=='verified'||!state.finalResults)&&Date.now()<deadline){await pause(20);state=(await request(app.address,'/api/state',{cookie})).data}
   assert.equal(state.verification.status,'verified')
-  assert.equal(state.verification.attempts,2,'retry reran the mandatory verifier once after the first technical attempt')
+  assert.equal(state.verification.attempts,beforeClaim?1:2,'retry reran the mandatory verifier once after the first technical attempt')
   assert.ok(state.finalResults)
   const settlement=app.store.resultSummary(raceId),ledgerRows=settlement.ledger.length,balance=app.store.managerBalance(state.identity.teamId)
   const afterVerified=await request(app.address,'/api/verification/retry',{method:'POST',cookie,body:{expectedJobId:jobId}})
