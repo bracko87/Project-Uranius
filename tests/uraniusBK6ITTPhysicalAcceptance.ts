@@ -11,7 +11,7 @@ import {DEFAULT_ECHELON_REVIEW_POLICY} from '../src/race-engine/simulation/echel
 
 const uid=(n:number)=>`80000000-0000-4000-8000-${String(n).padStart(12,'0')}`
 const teamId=uid(1)
-const riders:StageInput['riders']=Array.from({length:3},(_,index)=>({riderId:uid(index+2),teamId,riderName:`ITT rider ${index+1}`,
+const riders=Array.from({length:3},(_,index)=>({riderId:uid(index+2),teamId,riderName:`ITT rider ${index+1}`,
  teamName:'ITT synthetic team',role:'domestique' as const,condition:{startingEnergy:80,fatigueBeforeStage:0,morale:50,availabilityStatus:'fit' as const},
  attributes:{flat:70,sprint:65,climbing:70,stamina:75,resistance:70,recovery:70,acceleration:70,teamwork:70,timeTrial:80,raceIq:70}}))
 const distanceKm=2
@@ -165,6 +165,7 @@ assert.deepEqual(restoredWithdrawalReceipt,withdrawalReceipt)
 assert.equal(withdrawnRow.status,'withdrawn')
 assert.ok(withdrawalReceipt.ticks.slice(1).every((tick:any)=>tick.groups.every((row:any)=>!row.riderIds.includes(riders[0].riderId))))
 assert.equal(withdrawalReceipt.terminalEnergy[riders[0].riderId],withdrawalReceipt.withdrawalEvents?.[0]?.energy)
-assert.ok(withdrawalState.individualTimeTrial?.finishedRiderIds.length>=0)
+assert.deepEqual(withdrawalReceipt.classification.filter((r:any)=>r.status==='finished').map((r:any)=>r.riderId).sort(),
+ riders.slice(1).map(r=>r.riderId).sort())
 assert.equal(auditCombinedFullScaleReceipt(evidence,withdrawalReceipt),true)
 console.log('PASS ITT-03 independent ITT audit, adversarial receipts, checkpoint restoration, tactical continuity and withdrawal recovery')

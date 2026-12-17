@@ -22,7 +22,7 @@ export type BK6RiderLifecycleState=Readonly<{
  statusByRider:Readonly<Record<string,BK6PhysicalRiderStatus>>;events:readonly BK6RiderLifecycleEvent[];sha256:string
 }>
 
-const fail=(ok:unknown,message:string):asserts ok=>{if(!ok)throw new Error(`BK6 rider lifecycle: ${message}`)}
+function fail(ok:unknown,message:string):asserts ok {if(!ok)throw new Error(`BK6 rider lifecycle: ${message}`)}
 const exact=(value:object,keys:readonly string[])=>Object.keys(value).sort().join(',')===keys.slice().sort().join(',')
 const validId=(value:unknown):value is string=>typeof value==='string'&&value.length>0&&value.trim()===value&&value.length<=128
 const reasons:readonly BK6WithdrawalReason[]=['voluntary','medical','mechanical']

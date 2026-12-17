@@ -105,13 +105,15 @@ const rehash=(copy:any)=>{const digest={receiptVersion:copy.receiptVersion,evide
  ...(copy.tacticalCommands?{tacticalCommands:copy.tacticalCommands}:{}),...(copy.riderLifecycle?{riderLifecycle:copy.riderLifecycle,
  withdrawalEvents:copy.withdrawalEvents,terminalLifecycleEvents:copy.terminalLifecycleEvents}:{}),official:false,hostedWriteAllowed:false,sportingAllowed:false,accountingAllowed:false}
  return {...copy,hash:deterministicHashValue(digest)}}
-const omitted=structuredClone(receipt);omitted.withdrawalEvents=[]
+const omitted={...receipt,withdrawalEvents:[]}
 assert.throws(()=>auditCombinedFullScaleReceipt(evidence,rehash(omitted)),/lifecycle|withdrawal/i,'rehashed omitted withdrawal is independently rejected')
-const forgedLifecycle=structuredClone(receipt);forgedLifecycle.riderLifecycle.events[0].reason='voluntary'
+assert.ok(receipt.riderLifecycle)
+const forgedLifecycle={...receipt,riderLifecycle:{...receipt.riderLifecycle,
+ events:receipt.riderLifecycle.events.map((e,i)=>i===0?{...e,reason:'voluntary'}:e)}}
 forgedLifecycle.riderLifecycle.sha256=deterministicHashValue({version:forgedLifecycle.riderLifecycle.version,tickIndex:forgedLifecycle.riderLifecycle.tickIndex,
  raceSecond:forgedLifecycle.riderLifecycle.raceSecond,statusByRider:forgedLifecycle.riderLifecycle.statusByRider,events:forgedLifecycle.riderLifecycle.events})
 assert.throws(()=>auditCombinedFullScaleReceipt(evidence,rehash(forgedLifecycle)),/withdrawal|lifecycle/i,'rehashed false withdrawal reason is rejected')
-const falseReserve=structuredClone(receipt);falseReserve.terminalEnergy[riderIds[1]]-=1
+const falseReserve={...receipt,terminalEnergy:{...receipt.terminalEnergy}};falseReserve.terminalEnergy[riderIds[1]]-=1
 assert.throws(()=>auditCombinedFullScaleReceipt(evidence,rehash(falseReserve)),/terminal reserve|classification|receipt/i,
  'rehashed incorrect frozen withdrawal energy is rejected')
 const moved=structuredClone(receipt),lastWithdrawalTick=moved.ticks.find((tick:any)=>tick.withdrawalEvents?.length)

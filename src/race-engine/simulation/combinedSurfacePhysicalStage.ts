@@ -1869,10 +1869,11 @@ function createCombinedFullScalePhysicsSessionInternal(input:CombinedFullScaleEv
     const hasTacticalHistory=!!tacticalRuntime&&(tacticalRuntime.submissions.length>0||tacticalRuntime.records.length>0||tacticalRuntime.decisions.length>0)
     const commandState=hasTacticalHistory?{submissions:tacticalRuntime!.submissions,pending:tacticalRuntime!.pending,records:tacticalRuntime!.records,
      decisions:tacticalRuntime!.decisions,appliedIds:[...tacticalRuntime!.appliedIds],sequenceIds:[...tacticalRuntime!.sequenceIds],riderTickKeys:[...tacticalRuntime!.riderTickKeys]}:undefined
+    if(validated.individualTimeTrial)bk2Fail(Array.isArray(snap.startedRiderIds),'ITT checkpoint lacks start history')
     const runtimeState=checkpointJsonValue({groups:snap.groups,crosswindCooldown:snap.crosswindCooldown,finishedAt:snap.finishedAt,terminalEnergy:snap.terminalEnergy,
      usedIds:snap.usedIds,ticks:includeHistory?(snap.ticks??[]):[],guard:snap.guard??completedTicks,incident,randomState:{algorithm:'none' as const,version:1 as const},
      ...(commandState?{tacticalCommands:commandState}:{}),...(lifecycleRuntime?{lifecycleRuntime}: {}),
-     ...(validated.individualTimeTrial?{individualTimeTrial:{startedRiderIds:[...(snap.startedRiderIds??[...started])].sort()}}:{})})
+     ...(validated.individualTimeTrial?{individualTimeTrial:{startedRiderIds:[...snap.startedRiderIds].sort()}}:{})})
     const checkpointVersion:CombinedFullScaleCheckpoint['checkpointVersion']=validated.individualTimeTrial?
      hasTacticalHistory?'043ITT03_bk6_itt_tactical_checkpoint_v1':'043ITT03_bk6_itt_checkpoint_v1':lifecycleRuntime?
      hasTacticalHistory?'043AB03_bk6_lifecycle_tactical_checkpoint_v4':'043AB03_bk6_lifecycle_checkpoint_v3':

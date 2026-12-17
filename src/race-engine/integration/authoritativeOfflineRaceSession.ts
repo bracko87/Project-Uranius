@@ -237,7 +237,7 @@ export function createAuthoritativeOfflineRaceSession(config: BL4AConfig): Autho
       if (result.accepted) stateVersion += 1
       return Object.freeze({ ...result })
     },
-    submitRiderWithdrawal(lease: BL4ALease, expectedStateVersion: number, request) {
+    submitRiderWithdrawal(lease: BL4ALease, expectedStateVersion: number, request: Parameters<AuthoritativeOfflineRaceSession['submitRiderWithdrawal']>[2]) {
       assertLease(lease); assertVersion(expectedStateVersion)
       fail(status === 'running' && session !== null, 'withdrawal requests are closed outside a running race')
       fail(evidence.physicalMode === 'bk3' && evidence.riderLifecycleVersion === '043AB01_bk6_rider_lifecycle_v1',

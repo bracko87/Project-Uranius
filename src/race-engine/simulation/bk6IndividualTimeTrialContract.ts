@@ -24,7 +24,7 @@ export type BK6ITTFinish=Readonly<{riderId:string;finishRaceSecond:number}>
 export type BK6ITTClassificationRow=Readonly<{riderId:string;startOrder:number;startRaceSecond:number;finishRaceSecond:number|null;
  elapsedSeconds:number|null;status:'finished'|'dnf';rank:number|null}>
 
-const fail=(ok:unknown,message:string):asserts ok=>{if(!ok)throw new Error(`BK6 ITT contract: ${message}`)}
+function fail(ok:unknown,message:string):asserts ok {if(!ok)throw new Error(`BK6 ITT contract: ${message}`)}
 const exact=(value:object,keys:readonly string[])=>Object.keys(value).sort().join(',')===keys.slice().sort().join(',')
 const validId=(value:unknown):value is string=>typeof value==='string'&&value.length>0&&value.trim()===value&&value.length<=128
 const body=(schedule:Omit<BK6ITTStartSchedule,'sha256'>|BK6ITTStartSchedule)=>({version:schedule.version,tickSeconds:schedule.tickSeconds,

@@ -53,13 +53,23 @@ assert.equal(state.tickSnapshots.length,2)
 assert.equal(state.snapshot.simulationTick,2)
 const cp=owner.checkpoint(leaseA,state.snapshot.stateVersion)
 assert.equal(cp.completedTicks,2)
+const savedVersion=owner.readSnapshot().stateVersion
 state=owner.advance(leaseA,owner.readSnapshot().stateVersion,1)
 assert.equal(state.snapshot.simulationTick,3)
 const staleLease=leaseA
 nowValue.value=leaseA.expiresAtMs+1
 const leaseB=owner.claim(workerB,state.snapshot.stateVersion)
 assert.ok(leaseB.fencingToken>staleLease.fencingToken)
-assert.equal(owner.readSnapshot().simulationTick,2,'lease recovery resumes the last committed checkpoint')
+assert.equal(owner.readSnapshot().simulationTick,3,'replacing a lease must not roll back an already observed live tick')
+assert.equal(owner.readCheckpoint()?.completedTicks,2)
+const restored=createAuthoritativeOfflineRaceSession({...config,restoreCheckpoint:{
+ checkpoint:cp,stateVersion:savedVersion,fencingToken:staleLease.fencingToken}})
+const recoveryLease=restored.claim(workerB,savedVersion)
+assert.equal(restored.readSnapshot().simulationTick,2,'fresh owner resumes last committed checkpoint')
+assert.ok(recoveryLease.fencingToken>staleLease.fencingToken)
+assert.throws(()=>restored.advance(staleLease,restored.readSnapshot().stateVersion,1),/stale, expired|lease/i)
+for(let i=0;i<100&&restored.readSnapshot().status!=='completed';i++)
+ restored.advance(recoveryLease,restored.readSnapshot().stateVersion,1)
 assert.throws(()=>owner.advance(staleLease,owner.readSnapshot().stateVersion,1),/stale, expired|lease/i)
 let safety=0
 while(owner.readSnapshot().status!=='completed'&&safety++<100){
@@ -72,6 +82,7 @@ assert.equal(completed.status,'completed')
 assert.equal(completed.receiptHash,owner.readVerifiedReceipt()?.hash)
 const receipt=owner.readVerifiedReceipt()!
 assert.equal(auditCombinedFullScaleReceipt(evidence,receipt),true)
+assert.deepEqual(restored.readVerifiedReceipt(),receipt,'fresh restart and live lease replacement must converge')
 assert.equal(deterministicHashValue(evidence),baseHash)
 assert.deepEqual(receipt,runCombinedFullScalePhysicalStage(evidence),
  'recovery from the explicit checkpoint produces the canonical uninterrupted receipt')
