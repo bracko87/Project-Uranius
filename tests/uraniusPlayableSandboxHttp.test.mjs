@@ -102,9 +102,11 @@ test('two-manager race is private, resumable, audited and transactionally finali
 test('abrupt Node process loss recovers after lease expiry without losing a pending command',async t=>{
   const dbPath=join(root,'.uranius-local','sandbox-process-tests',randomUUID(),'.uranius-local','sandbox.sqlite')
   const entryUrl=new URL('../scripts/uranius-playable-sandbox-server.mjs',import.meta.url).href
-  const source=`import {startPlayableSandboxServer} from ${JSON.stringify(entryUrl)}; const app=await startPlayableSandboxServer({port:0,databasePath:${JSON.stringify(dbPath)},workerLeaseMs:100}); console.log('READY_JSON='+JSON.stringify({address:app.address,credentials:app.credentials}));`
-  async function launch(){
-    const child=spawn(process.execPath,['--input-type=module','-e',source],{cwd:root,env:{...process.env,URANIUS_PLAYABLE_WORKER_LEASE_MS:'100'},stdio:['ignore','pipe','pipe']})
+  // Only the killed worker needs a short lease. Recovery includes password hashing
+  // and multiple HTTP requests before the first tick, so use the server default there.
+  async function launch(options={}){
+    const source=`import {startPlayableSandboxServer} from ${JSON.stringify(entryUrl)}; const app=await startPlayableSandboxServer({port:0,databasePath:${JSON.stringify(dbPath)},...${JSON.stringify(options)}}); console.log('READY_JSON='+JSON.stringify({address:app.address,credentials:app.credentials}));`
+    const child=spawn(process.execPath,['--input-type=module','-e',source],{cwd:root,stdio:['ignore','pipe','pipe']})
     const lines=[];let stderr=''
     child.stderr.setEncoding('utf8');child.stderr.on('data',chunk=>{stderr+=chunk})
     child.stdout.setEncoding('utf8')
@@ -116,7 +118,7 @@ test('abrupt Node process loss recovers after lease expiry without losing a pend
     })
     const value=await ready;return {child,value,lines,stderr:()=>stderr}
   }
-  let first=await launch(),second=null
+  let first=await launch({workerLeaseMs:100}),second=null
   try{
     const creds=Object.fromEntries(first.value.credentials.map(row=>[row.username,row.password]))
     const login=async(base,name)=>{const {response}=await request(base,'/api/login',{method:'POST',body:{username:name,password:creds[name]}});assert.equal(response.status,200);return takeCookie(response)}

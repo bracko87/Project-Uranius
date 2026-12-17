@@ -52,7 +52,7 @@ test('completed race verification is durable, backgrounded, restartable and gate
   cookie=await login(app.address)
   const deadline=Date.now()+15_000
   let recovered=(await request(app.address,'/api/state',{cookie})).data
-  while(recovered.verification?.status!=='verified'&&Date.now()<deadline){await pause(25);recovered=(await request(app.address,'/api/state',{cookie})).data}
+  while((recovered.verification?.status!=='verified'||!recovered.finalResults)&&Date.now()<deadline){await pause(25);recovered=(await request(app.address,'/api/state',{cookie})).data}
   assert.equal(recovered.race.status,'completed')
   assert.equal(recovered.verification.status,'verified')
   assert.ok(recovered.finalResults,'verified result should be finalized after resumed audit succeeds')
@@ -140,7 +140,8 @@ test('technical verification failure can be retried after restart exactly once w
   assert.equal(repeated.response.status,200);assert.equal(repeated.data.duplicate,true,'repeated requests reuse the same job')
   assert.equal(repeated.data.verification.jobId,jobId)
   state=(await request(app.address,'/api/state',{cookie})).data
-  while(state.verification?.status!=='verified'&&Date.now()<deadline){await pause(20);state=(await request(app.address,'/api/state',{cookie})).data}
+  // The verifier commits before the server publishes the settlement. Wait for both.
+  while((state.verification?.status!=='verified'||!state.finalResults)&&Date.now()<deadline){await pause(20);state=(await request(app.address,'/api/state',{cookie})).data}
   assert.equal(state.verification.status,'verified')
   assert.equal(state.verification.attempts,2,'retry reran the mandatory verifier once after the first technical attempt')
   assert.ok(state.finalResults)
