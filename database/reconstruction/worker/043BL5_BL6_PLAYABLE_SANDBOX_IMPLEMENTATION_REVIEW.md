@@ -238,3 +238,41 @@ The explicit `tour3-incident` sandbox scenario now exercises a genuine audited B
 The repair-kit inventory and wheelset delta are newly designed synthetic sandbox policy, not original rules. The current scenario automatically executes the frozen repair; it does not offer a repair/replacement choice. The BK4 incident stage explicitly refuses tactical commands since only BK3 command-aware physics is supported. Focused incident tour, AI/OTL tour, store (8/8), BK4 incident/equipment acceptance (4/4), hashes (3/3), build/translations, runtime/UI bundle and TypeScript exact-base parity (2,485/2,485; zero normalized delta) passed. This is a focused milestone only: no 37-suite rerun, realistic-distance BK4 tour benchmark, abandonment, ITT or async-finalization acceptance is claimed. Formal progress remains 49/60 and owner acceptance 338/338.
 
 AB-01 progress: a separate opt-in BK6 rider lifecycle module now records digest-bound active, finished and withdrawn states and enforces monotonic completed-tick boundaries, explicit withdrawal reasons, deterministic same-boundary ordering and no terminal re-entry. Its focused acceptance passed. It is not yet wired to runner topology, workload, physical receipt auditors, checkpoints or playable sporting results; those remain the next implementation steps. No existing BK6 receipt schema/hash changed. No checklist PASS or owner count changed.
+
+## 2026-12-16 final private-sandbox evidence review
+
+The FV-03 retry path passed 14/14 async/HTTP/store tests. FV-04 short-field profiling found no material 4 km browser responsiveness issue; large-receipt road-race terminal persistence remains unmeasured with the async worker.
+
+Professional ITT was completed through the playable canonical BK6 service at 20 km with fields of 20, 50, 100, 150 and 200, and at 40 km with fields of 20 and 50. Every run exercised staggered starts, sole-rider paths (no competitor drafting), effort command, one actual withdrawal, tick-10 process restart, individual elapsed classification, complete independent audit and mandatory deterministic replay. Results/resource measurements and preserved database paths are recorded in TEST_REPORT.md. A defect found on the first 20 km/20-rider run incorrectly imposed the mass-start eight-group checkpoint bound on ITT solo groups. The versioned ITT validator now uses the admitted maximum-rider bound; standard mass-start validation is unchanged. The failing restart case and all later ITT matrix runs passed.
+
+The current 50-rider three-stage AI tour (100/160/140 km) completed 1,925 total ticks with stage-2 restart, current local asynchronous finalization, independent physical audit/replay, six permanent OTL exclusions and 44 final GC riders. Stage 3 retained 324 hash-verified AI decision records. All decisions were withheld because active selected riders had energy at or below 35 (observed 0–17.1253); this explains the zero applied commands and no policy was changed to force effort at depleted energy. Stage 1/2/3 applied counts were 225/201/0.
+
+### Outstanding U5.02–U5.12 status after this evidence
+
+| Requirement | Evidence added | Remaining reason for open status |
+|---|---|---|
+| U5.02 | None; prior source review remains | Exact source-shaped DB/Overview/clock and original payout parity absent; source evidence boundary remains. |
+| U5.03 | 20-team/200-rider synthetic roster and playable schedules remain exercised | Full source-shaped original world/asset lifecycle is not established. |
+| U5.04 | Current SQLite runs, tick journals, checkpoints, verification jobs and retry exercised | Full original DB/run/result contracts and cross-store acceptance remain absent; no hosted adapter authorized. |
+| U5.05 | Current local owner checks, retry security, commands, ITT and loopback service exercised | Hosted Auth/RLS/storage and final current security regression matrix remain unverified. |
+| U5.06 | Current worker restart/lease recovery and local async verifier exercised | Distributed/deployed worker ownership and durability are not proven or authorized. |
+| U5.07 | Realistic single-day profiles, BK4 incident tour, abandonment and standalone/tour ITT are playable locally | This remains a bounded sandbox, not the complete original application clone. |
+| U5.08 | Current 400 km AI tour, commands, recovery, OTL and ITT end-to-end pass | Final 37-suite matrix, no-command invariance and consolidated multi-client release acceptance remain open. |
+| U5.09 | Current 400 km sporting/condition lifecycle and stage-three AI trace pass | Original financial and secondary-rule parity remains unavailable; awards stay synthetic. |
+| U5.10 | FV-03/04, 20 km fields through 200, 40 km through 50, and current 400 km tour measured | 37-suite final matrix, exact-base compiler parity, full build gate, larger 40 km ITT and long-receipt async profile remain. |
+| U5.11 | Historical owner acceptance evidence remains 338/338 | Explicit final owner approval for this complete sandbox has not been given. |
+| U5.12 | Updated local launcher and retained result artifacts | Final owner manual/future migration plan still needs consolidated review; no production migration authority. |
+
+Financial-policy blocker is unchanged: the private 13,541-byte prize/ranking/tax snapshot and verified original award-generation/payment function bodies, per-race prize-fund inputs, beneficiary eligibility and complete tax/transaction mapping are still required. Synthetic awards must remain disclosed. No production, hosted database, deployment, push or merge actions were taken. Formal checklist remains 49/60 and owner acceptance remains 338/338.
+
+### Reproduction of the newly completed ITT runs
+
+```cmd
+cd /d C:\Users\Aleks\Desktop\Project-Uranius\.uranius-bl5bl6-review
+set URANIUS_ITT_DISTANCE_KM=20
+set URANIUS_ITT_FIELD_SIZE=200
+set URANIUS_ITT_PRESERVE_EVIDENCE=1
+node tests\uraniusPlayableProfessionalITTAcceptance.mjs
+```
+
+Set `URANIUS_ITT_DISTANCE_KM` to 20 or 40 and `URANIUS_ITT_FIELD_SIZE` to 20, 50, 100, 150 or 200 for bounded runs. The committed acceptance test enforces time and local storage/RSS bounds; 40 km was only completed up through 50 riders here.

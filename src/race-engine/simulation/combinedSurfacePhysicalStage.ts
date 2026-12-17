@@ -2154,7 +2154,8 @@ function validateCombinedFullScaleCheckpoint(e:CombinedFullScaleEvidence,checkpo
  bk2Fail(finishedIds&&finishedIds.every((id:string)=>idSet.has(id))&&groupFinished.every((id:string)=>finishedSet.has(id))&&
   eq(activeMembers.slice().sort(),expectedActive)&&new Set(members).size===members.length,
   `BK6 checkpoint active/finished topology does not conserve the frozen rider roster (active=${activeMembers.length}, expected=${expectedActive.length})`)
- bk2Fail(runtime.groups.filter((group:any)=>!group.finished).length<=COMBINED_FULL_SCALE_POLICY.maximumActiveGroups&&
+ const checkpointActiveGroupLimit=isITTCheckpoint?COMBINED_FULL_SCALE_POLICY.maximumRiders:COMBINED_FULL_SCALE_POLICY.maximumActiveGroups
+ bk2Fail(runtime.groups.filter((group:any)=>!group.finished).length<=checkpointActiveGroupLimit&&
   (runtime.groups.some((group:any)=>!group.finished)||isITTCheckpoint&&runtime.individualTimeTrial.startedRiderIds.length<ids.length),
   'BK6 checkpoint active topology is complete or exceeds its bound')
  bk2Fail(runtime.finishedAt&&finishedIds.every((id:string)=>Number.isFinite(runtime.finishedAt[id])&&runtime.finishedAt[id]>0&&runtime.finishedAt[id]<=nextSecond),

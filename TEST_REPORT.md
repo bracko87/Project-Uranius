@@ -2828,3 +2828,31 @@ FV-04 profile, all values from the same serial 4 km quick-AI acceptance on this 
 | 200 | 423.30 ms | 63.57 ms | 13.04 ms | 6,004.56 ms | 84.61 ms | 430.0 MiB | 6,657,729 / 45,032,192 B |
 
 The audit column is measured inside the worker around `auditCombinedFullScaleReceipt`, which includes deterministic replay; terminal response-to-verified wall time was 6.43 seconds at 200 riders. Terminal receipt serialization, SHA-256 and SQLite commit remain on the tick request thread. The measurements show no material pause for this short fixture, so no speculative storage redesign was made. They do **not** close realistic-distance 100–200 rider responsiveness: the 200-rider/180 km historical run's terminal audit was over nine minutes before offloading, and the new architecture has not yet been profiled on that full receipt. The full 20/50/100/150/200 quick-field matrix and 50-rider three-stage quick tour passed with this version; all 45 continuing GC riders were classified after 5 actual OTL exclusions in this run. Local worker recovery is not a distributed durability claim.
+
+## 2026-12-16 — FV-03/FV-04, professional ITT and current realistic tour
+
+FV-03 safe retry acceptance passed 14/14 async, HTTP and store tests, covering retryable worker failure, restart recovery, authenticated/idempotent retry, evidence-tamper rejection and exactly-once settlement. FV-04 serial short-field measurements remain above; no speculative persistence optimization was made.
+
+The selectable professional ITT accepts 20 or 40 km and fields of 20/50/100/150/200. Each run used canonical BK6, one human versus AI teams, an applied effort command, one actual withdrawal, tick-10 process restart, elapsed classification, independent receipt audit and mandatory deterministic replay. Runs were serial under 45-minute and 4 GiB RSS/database limits.
+
+| Distance | Riders | Ticks | Finished / withdrawn | Physical completion | Audit + replay | Receipt bytes | SQLite+WAL bytes | Peak sampled RSS | Restart |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 20 km | 20 | 106 | 19 / 1 | 3.18 s | 1.03 s | 4,944,128 | 27,763,960 | 245.3 MiB | 71 ms |
+| 40 km | 20 | 197 | 19 / 1 | 10.92 s | 2.00 s | 9,960,833 | 55,582,192 | 375.9 MiB | 53 ms |
+| 20 km | 50 | 136 | 49 / 1 | 11.46 s | 3.07 s | 12,808,424 | 71,300,336 | 423.9 MiB | 103 ms |
+| 20 km | 100 | 187 | 99 / 1 | 35.76 s | 6.95 s | 26,063,128 | 172,542,992 | 596.0 MiB | 113 ms |
+| 20 km | 150 | 236 | 149 / 1 | 72.44 s | 12.45 s | 39,336,702 | 262,402,744 | 651.1 MiB | 129 ms |
+| 20 km | 200 | 285 | 199 / 1 | 197.72 s | 24.63 s | 52,593,934 | 353,587,424 | 999.7 MiB | 224 ms |
+| 40 km | 50 | 227 | 49 / 1 | 35.34 s | 5.32 s | 25,692,888 | 167,513,856 | 592.0 MiB | 59 ms |
+
+Remaining riders started at their scheduled absolute boundary, did not move before starting, used solo movement rows, and had correctly calculated elapsed-time classification. The 20 km progression reached 200 riders; 40 km was verified through 50 riders only. This is not a 40 km/200-rider claim. The 20 km/200-rider terminal request and persistence took 10.93 s and 1.54 s. That run stayed within its memory and storage guards.
+
+The initial 20 km/20-rider run exposed a checkpoint bug: the general eight-active-group cap was incorrectly applied to solo ITT paths. Versioned ITT checkpoints now use the runner's maximum-rider bound; mass-start checkpoints retain the eight-group bound. The failing restart-at-tick-10 case and every subsequent professional ITT restoration passed. No movement coefficients or historical command-free receipt fields changed.
+
+Preserved ITT evidence directories: `.uranius-local/professional-itt-20km-20r-384a2c49-1b4c-40b2-9e87-7e007090950b`, `.uranius-local/professional-itt-40km-20r-725dfce7-fdcf-4482-8b7f-3c6f1e151437`, `.uranius-local/professional-itt-20km-50r-ef6fb4fd-b10f-492c-855f-9cd0365c0a39`, `.uranius-local/professional-itt-20km-100r-d7483cfa-c5d3-4e06-a4f7-16b84f3e5cfa`, `.uranius-local/professional-itt-20km-150r-3384aafc-4de3-43ee-856c-0408dd39c035`, `.uranius-local/professional-itt-20km-200r-0bfe2ac6-cdcb-4ae5-92ef-90ba4fb79839`, and `.uranius-local/professional-itt-40km-50r-5152aacd-d26e-4c23-a87a-f75079bff71d`.
+
+The current 50-rider AI tour completed all three stages through the playable architecture: 100/160/140 km, 1,925 total ticks, stage-2 restart at tick 2, and independent physical audit plus mandatory replay on every stage. Stage results were 50 starters/4 OTL/474 ticks, 46/2/802, and 44/0/649; final GC had 44 riders and six OTL exclusions were permanently absent. Stage receipts were 31,951,228, 49,795,610 and 36,062,821 bytes; audit/replay took 8.82, 15.53 and 11.93 seconds; stage sampled peak RSS was 647.8, 812.7 and 719.3 MiB. Evidence is retained in `.uranius-local/realistic-tour-c031e8f3-14c5-4195-b0dd-edfc1af4fac8` (`sandbox.sqlite`, per-stage `progress.json`, and `result.json`).
+
+Hash-verified stage-three AI tracing resolved the earlier no-command observation. It recorded 324 decisions over 2,916 energy observations. All 324 decisions were withheld because selected active AI riders were below the frozen 35-energy threshold (observed range 0–17.1253); no candidate command existed to reject for timing, authority or application conflict. Stage 1/2/3 applied AI counts were 225/201/0. Stage 2 additionally had 190 threshold and nine no-active-selected-rider decisions. No policy change was warranted.
+
+The complete 37-suite matrix, final production/translation build, exact-base TypeScript diagnostic comparison and consolidated final review remain outstanding. Historical exact-base TypeScript parity is 2,485/2,485 diagnostics with zero normalized delta, not a clean typecheck. Historical professional road-race evidence is not invalidated by the ITT-only group-bound correction, but a full-distance road race has not been rerun with the current asynchronous verifier. Owner acceptance remains 338/338 and formal progress remains 49/60.

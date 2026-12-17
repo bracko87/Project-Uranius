@@ -21,7 +21,7 @@ export const PLAYABLE_TEAM_POOL = Object.freeze(Array.from({ length: 20 }, (_, i
 export const PLAYABLE_MANAGERS = Object.freeze([id(9001), id(9002)])
 export const PLAYABLE_SCENARIOS = Object.freeze({
   quick: Object.freeze({ name: 'Quick mixed single-day playtest', distanceKm: 4, minimumDistanceKm: 4, maximumDistanceKm: 4 }),
-  itt: Object.freeze({ name: 'Short staggered individual time trial', distanceKm: 4, minimumDistanceKm: 4, maximumDistanceKm: 4 }),
+  itt: Object.freeze({ name: 'Staggered individual time trial', distanceKm: 4, minimumDistanceKm: 4, maximumDistanceKm: 40 }),
   flat: Object.freeze({ name: 'Flat road race', distanceKm: 100, minimumDistanceKm: 100, maximumDistanceKm: 250 }),
   mountain: Object.freeze({ name: 'Mountain road race', distanceKm: 160, minimumDistanceKm: 100, maximumDistanceKm: 250 }),
   mixed: Object.freeze({ name: 'Mixed-terrain road race', distanceKm: 140, minimumDistanceKm: 100, maximumDistanceKm: 250 }),

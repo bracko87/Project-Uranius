@@ -92,17 +92,19 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   const requiredTeams=humanTeamIds.length
   const distanceKm=requestedDistance===undefined||requestedDistance===''?scenarioPolicy.distanceKm:Number(requestedDistance)
   const minDistance=['quick','quick-ai','itt','tour3','tour3-itt','tour3-abandon','tour3-incident'].includes(scenarioName)?4:100
-  if(!Number.isFinite(distanceKm)||distanceKm<minDistance||distanceKm>250||(['quick','quick-ai','itt','tour3','tour3-itt','tour3-abandon','tour3-incident'].includes(scenarioName)&&distanceKm!==4)||
-    scenarioName==='tour3-realistic'&&distanceKm!==100)
-    throw new Error(`${scenarioName} distance must be ${minDistance}..250 km${['quick','quick-ai','tour3'].includes(scenarioName)?' (fixed at 4 km)':scenarioName==='tour3-realistic'?' (fixed 100/160/140 km stage profile)':''}`)
+  const maxDistance=scenarioName==='itt'?40:250
+  if(!Number.isFinite(distanceKm)||distanceKm<minDistance||distanceKm>maxDistance||(['quick','quick-ai','tour3','tour3-itt','tour3-abandon','tour3-incident'].includes(scenarioName)&&distanceKm!==4)||
+    scenarioName==='itt'&&![4,20,40].includes(distanceKm)||scenarioName==='tour3-realistic'&&distanceKm!==100)
+    throw new Error(`${scenarioName} distance must be ${minDistance}..${maxDistance} km${['quick','quick-ai','tour3'].includes(scenarioName)?' (fixed at 4 km)':scenarioName==='itt'?' (accepted 4, 20, or 40 km test distances)':scenarioName==='tour3-realistic'?' (fixed 100/160/140 km stage profile)':''}`)
   if(!Number.isSafeInteger(playbackIntervalMs)||playbackIntervalMs<0||(playbackIntervalMs!==0&&(playbackIntervalMs<250||playbackIntervalMs>10_000)))
     throw new Error('URANIUS_PLAYABLE_AUTOPLAY_MS must be 0 (manual) or 250..10000 milliseconds')
   if(!Number.isSafeInteger(verificationWorkerTestDelayMs)||verificationWorkerTestDelayMs<0||verificationWorkerTestDelayMs>5_000)
     throw new Error('Verification worker acceptance delay must be within 0..5000 milliseconds')
   if(typeof verificationWorkerFailFirstAttemptForAcceptance!=='boolean')throw new Error('Verification worker acceptance failure flag must be boolean')
-  const legacyRaceId=`00000000-0000-4000-8000-${String(9300+scenarioPolicy.index*10).padStart(12,'0')}`
+  const ittDistanceTag=scenarioName==='itt'&&distanceKm!==4?1_000_000+Math.round(distanceKm*1000):0
+  const legacyRaceId=`00000000-0000-4000-8000-${String(9300+scenarioPolicy.index*10+ittDistanceTag).padStart(12,'0')}`
   const isTour=scenarioName==='tour3'||scenarioName==='tour3-itt'||scenarioName==='tour3-abandon'||scenarioName==='tour3-incident'||scenarioName==='tour3-realistic'
-  const baseRaceId=fieldSize===undefined?legacyRaceId:`00000000-0000-4000-8000-${String(isTour?23000+scenarioPolicy.index*100+fieldSize:10000+scenarioPolicy.index*300+fieldSize).padStart(12,'0')}`
+  const baseRaceId=fieldSize===undefined?legacyRaceId:`00000000-0000-4000-8000-${String((isTour?23000+scenarioPolicy.index*100+fieldSize:10000+scenarioPolicy.index*300+fieldSize)+ittDistanceTag).padStart(12,'0')}`
   const localRoot=resolve(root,'.uranius-local')
   const resolvedDatabase=resolve(databasePath)
   if (!resolvedDatabase.startsWith(`${localRoot}${process.platform==='win32'?'\\':'/'}`) || !resolvedDatabase.endsWith(`${process.platform==='win32'?'\\':'/'}sandbox.sqlite`))
@@ -128,7 +130,8 @@ export async function startPlayableSandboxServer({ port=4179, databasePath=join(
   }
   fail(managerRows.length===2 && managerRows.every((manager,index)=>manager.managerId===managerIds[index]&&manager.teamId===accountTeamIds[index]),
     'local sandbox database contains unexpected manager identities or team mappings')
-  let raceId=baseRaceId,stageId=`00000000-0000-4000-8000-${String(9301+scenarioPolicy.index*10).padStart(12,'0')}`
+  let raceId=baseRaceId,stageId=`00000000-0000-4000-8000-${String(9301+scenarioPolicy.index*10+ittDistanceTag+
+    (scenarioName==='itt'&&fieldSize!==undefined?fieldSize*100:0)).padStart(12,'0')}`
   let campaign
   if(isTour){
     const realistic=scenarioName==='tour3-realistic'

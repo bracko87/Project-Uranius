@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict'
-import { mkdir, rm, stat } from 'node:fs/promises'
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { startPlayableSandboxServer } from '../scripts/uranius-playable-sandbox-server.mjs'
 
 const root=resolve(fileURLToPath(new URL('..',import.meta.url))),webRoot=join(root,'.uranius-local','web')
 const base=join(root,'.uranius-local',`realistic-tour-${randomUUID()}`)
+const preserve=process.env.URANIUS_PRESERVE_EVIDENCE==='1'
 await mkdir(base,{recursive:true})
+if(preserve)console.log(`REALISTIC_TOUR_EVIDENCE_DIRECTORY ${base}`)
 const request=async(address,path,{method='GET',cookie,body}={})=>{
   const started=performance.now()
   for(let attempt=0;;attempt++){
@@ -79,6 +82,22 @@ try{
     const aiTeamIds=new Set(stored.schedule.aiTeamIds??[])
     const aiStarters=stored.evidence.stage.riders.filter(row=>aiTeamIds.has(row.teamId)).length
     const applied=server.store.commandHistory(stored.raceId).filter(row=>aiTeamIds.has(row.teamId)&&row.status==='applied')
+    const traceRows=server.store.db.prepare('SELECT trace_json,trace_sha256 FROM ai_decision_trace WHERE race_id=? ORDER BY simulation_tick,team_id').all(stored.raceId)
+    const traces=traceRows.map(row=>{
+      assert.equal(createHash('sha256').update(row.trace_json,'utf8').digest('hex'),row.trace_sha256,'AI decision trace digest is intact')
+      return JSON.parse(row.trace_json)
+    })
+    const rejectionReasons=Object.fromEntries([...new Set(traces.flatMap(row=>[row.rejectionReason,row.execution?.status==='rejected'?row.execution.reason:null]).filter(Boolean))]
+      .sort().map(reason=>[reason,traces.filter(row=>row.rejectionReason===reason||row.execution?.status==='rejected'&&row.execution.reason===reason).length]))
+    const evaluated=traces.flatMap(row=>row.evaluatedRiders),traceSummary={traceRows:traces.length,
+      candidateCommands:traces.filter(row=>row.candidateCommand).length,
+      candidateQueued:traces.filter(row=>row.decision==='command_queued').length,
+      appliedCommandCount:applied.length,rejectedDecisions:traces.filter(row=>row.decision==='rejected').length,
+      rejectionReasons,evaluatedRiderObservations:evaluated.length,
+      energyEligibilityThresholds:[...new Set(traces.map(row=>row.energyEligibilityThreshold))].sort((a,b)=>a-b),
+      evaluatedEnergyMin:evaluated.length?Math.min(...evaluated.map(row=>row.energy)):null,
+      evaluatedEnergyMax:evaluated.length?Math.max(...evaluated.map(row=>row.energy)):null}
+    if(stage===3)assert.ok(traces.length>0,'the current realistic tour retains hash-verified third-stage AI decisions')
     if(stage===1&&aiStarters>0)assert.ok(applied.length>0,'AI teams perform a verified tactical action when entering the tour with full energy')
     const result=server.store.resultSummary(stored.raceId),nonfinishers=result.stageResults.filter(row=>row.status!=='finished').map(row=>row.rider_id)
     if(stage===1)for(const id of nonfinishers)neverReenter.add(id)
@@ -107,8 +126,10 @@ try{
       checkpointBytes:Buffer.byteLength(JSON.stringify(stored.checkpoint)),
       databaseAndWalBytes:databaseBytes+walBytes,tickJournalBytes:server.store.db.prepare('SELECT COALESCE(SUM(length(tick_json)),0) AS bytes FROM race_tick_evidence WHERE race_id=?').get(stored.raceId).bytes,
       sync:{samples:syncSamples.length,meanResponseBytes:syncSamples.length?Math.round(syncSamples.reduce((sum,row)=>sum+row.responseBytes,0)/syncSamples.length):0,
-        p95DurationMs:profilePercentile(.95)},aiCommandsApplied:applied.length})
+        p95DurationMs:profilePercentile(.95)},auditAndMandatoryReplayMs:server.diagnostics().verification[stored.raceId]?.auditAndReplayMs??null,
+      aiCommandsApplied:applied.length,aiDecisionTrace:traceSummary})
     console.log(`REALISTIC_TOUR_STAGE ${JSON.stringify(reports.at(-1))}`)
+    if(preserve)await writeFile(join(base,'progress.json'),JSON.stringify({completedStages:stage,reports},null,2)+'\n')
   }
   state=(await request(server.address,'/api/state',{cookie})).value
   assert.equal(state.tour.complete,true);assert.equal(state.tour.completedStages,3)
@@ -116,9 +137,11 @@ try{
   assert.ok(reports.some(report=>report.aiCommandsApplied>0),'AI tactical execution is retained in the completed tour evidence')
   assert.ok([...neverReenter].every(id=>!state.tour.general.some(row=>row.riderId===id)),'nonfinishers never enter cumulative GC')
   console.log(`PASS realistic one-manager AI tour: ${reports.filter(row=>row.stage).map(row=>row.distanceKm).join('/')} km, ${reports.filter(row=>row.stage).reduce((sum,row)=>sum+row.distanceKm,0)} km total`)
-  console.log(`REALISTIC_TOUR_RESULTS ${JSON.stringify({fieldSize:50,aiTeams:4,stages:reports.filter(row=>row.stage),recovery:reports.find(row=>row.recovery)?.recovery,
-    finalGCRiders:state.tour.general.length,permanentlyExcluded:neverReenter.size})}`)
+  const result={fieldSize:50,aiTeams:4,stages:reports.filter(row=>row.stage),recovery:reports.find(row=>row.recovery)?.recovery,
+    finalGCRiders:state.tour.general.length,permanentlyExcluded:neverReenter.size}
+  if(preserve)await writeFile(join(base,'result.json'),JSON.stringify(result,null,2)+'\n',{flag:'wx'})
+  console.log(`REALISTIC_TOUR_RESULTS ${JSON.stringify(result)}`)
 }finally{
   await server?.close()
-  await rm(base,{recursive:true,force:true})
+  if(!preserve)await rm(base,{recursive:true,force:true})
 }
