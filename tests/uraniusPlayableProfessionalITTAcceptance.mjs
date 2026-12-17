@@ -58,7 +58,7 @@ try{
     if(ticks===1){
       const active=state.snapshot.groups.flatMap(group=>group.riders).find(row=>row.teamId===state.identity.teamId)
       assert.ok(active,'first scheduled human ITT rider becomes active')
-      effortCommandId=randomUUID()
+      effortCommandId='professional-itt-effort'
       const command=await request(server.address,'/api/command',{method:'POST',cookie,body:{commandId:effortCommandId,riderId:active.riderId,
         kind:'effort',payload:{level:'increased'}}})
       assert.equal(command.status,200);assert.ok(command.value.accepted)
@@ -96,7 +96,7 @@ try{
     const pollStarted=performance.now(),poll=await request(server.address,'/api/state',{cookie})
     maxStatePollMs=Math.max(maxStatePollMs,performance.now()-pollStarted);assert.equal(poll.status,200);verifiedState=poll.value
     memory.rss=Math.max(memory.rss,process.memoryUsage().rss);memory.heap=Math.max(memory.heap,process.memoryUsage().heapUsed)
-    if(verifiedState.verification?.status==='verified')break
+    if(verifiedState.verification?.status==='verified'&&verifiedState.finalResults)break
     if(verifiedState.verification?.status==='failed')assert.fail(`ITT audit rejected: ${JSON.stringify(verifiedState.verification)}`)
     await pause(25)
   }

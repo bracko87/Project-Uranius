@@ -2867,3 +2867,19 @@ Starting point b45f3003583e3faee4072ba6b4b72e03f6d31352. Build the private runti
 | Mountain | 523 | 27da38ee7077941d | 992317fe1884fc25 | 15680 / 15679 |
 
 All four cases passed. In both active races, the two owners submitted increased effort concurrently before tick one. Both commands were applied. Clients agreed at the opening, after the commands, after the first tick, every 50 ticks and at publication. All four riders finished together within each fixture. This establishes command effects on the group and final time, without claiming rank changes or live hosted authority. No original financial policy is inferred.
+
+## 2026-12-17 — Professional ITT, asynchronous verification and reproducibility
+
+The 2026-12-16 table above supplies five 20 km cases and the first two 40 km cases. Three additional serial runs on the uploaded code (b45f300) completed the 40 km progression. Each had one withdrawal, tick-10 restart, solo start and movement checks, an energy-consuming effort, elapsed classification, independent audit and mandatory replay. Physical finish includes the terminal request. Polling measures the HTTP state API during verification. RSS is sampled.
+
+| 40 km riders | Ticks | Finished | Physical ms | Terminal ms | Persistence ms | Audit and replay ms | Max poll ms | Peak MiB | Restart ms |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 279 | 99 | 56051.3 | 4127 | 407.7 | 7700 | 30.32 | 1124.5 | 118.2 |
+| 150 | 329 | 149 | 137634.5 | 6433.6 | 688.3 | 13952.7 | 569.17 | 1458.6 | 128.9 |
+| 200 | 379 | 199 | 262064.9 | 9567.2 | 872.4 | 19808.1 | 54.76 | 1685.5 | 162.9 |
+
+The original test generated a random effort command ID on each execution. That ID belongs to the receipt. The two earlier 100-rider databases were lost on workspace restart, so their exact differences cannot be reconstructed. This test now uses a stable effort ID in each fresh isolated database and waits for publication after verification.
+
+Two new runs with URANIUS_ITT_DISTANCE_KM=40 and URANIUS_ITT_FIELD_SIZE=100 both produced 52,055,754 bytes and SHA-256 92f998d27a36d6b385007a8267631a32ac0edcd4117f5e6a2d528b918c5854bf. Both completed in 279 ticks with 99 classified and one withdrawn. Physical finish 55942.2 / 54919.9 ms, terminal request 3262.4 / 3826.9 ms, terminal persistence 440.7 / 781.7 ms, audit and replay 9160.4 / 8511.7 ms, peak sampled RSS 981.7 / 1060.9 MiB. The candidate reuses the detached, deeply frozen physical receipt. No durability or audit check was removed. Terminal work still takes seconds. The 200-rider measurement predates removal of redundant copies.
+
+The recorded 37-suite matrix ended with PASS in all 37 logs before the final ITT history guard and type corrections. Short AI scaling 20/50/100/150/200 and 50-rider three-stage quick tour passed. At 200 riders over 4 km the final tick took 488.05 ms, storage 52.33 ms, serialization 17.39 ms, worker audit 4840.16 ms, maximum state poll 56.48 ms and sampled peak RSS 463.9 MiB. The tour finished with 45 in GC and OTL counts 3/2/0. The supplied 400 km report is retained above and the expensive tour was not repeated.
